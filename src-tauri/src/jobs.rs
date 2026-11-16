@@ -1,0 +1,764 @@
+//! File work as jobs: adding, deleting, moving and putting back, one at a time so they never fight
+//! over the drive. Each job is written down before it starts and after every book, so a crash or a
+//! closed window leaves nothing half done that can't be told apart: on the next start the one
+//! unfinished file is cleaned up and the job waits for you to carry on or let it go.
+//!
+//! Every change itself goes through files.rs, and is written in the file log you can read (and
+//! undo from) in Settings.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Condvar, Mutex};
+
+use anyhow::{bail, Result};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+use crate::files;
+use crate::intake::Source;
+use crate::Shared;
+
+pub fn migrate(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS jobs(
+           id INTEGER PRIMARY KEY,
+           kind TEXT NOT NULL,
+           title TEXT NOT NULL,
+           state TEXT NOT NULL,
+           note TEXT,
+           created INTEGER NOT NULL,
+           finished INTEGER,
+           spec TEXT NOT NULL,
+           done INTEGER NOT NULL DEFAULT 0,
+           total INTEGER NOT NULL DEFAULT 0,
+           total_bytes INTEGER NOT NULL DEFAULT 0,
+           part TEXT,
+           result TEXT
+         );
+         CREATE TABLE IF NOT EXISTS file_log(
+           id INTEGER PRIMARY KEY,
+           at INTEGER NOT NULL,
+           job INTEGER,
+           action TEXT NOT NULL,
+           path TEXT NOT NULL,
+           from_path TEXT,
+           size INTEGER,
+           books TEXT,
+           undone INTEGER NOT NULL DEFAULT 0
+         );
+         CREATE INDEX IF NOT EXISTS file_log_at ON file_log(at);",
+    )?;
+    Ok(())
+}
+
+// ---------- what a job is ----------
+
+/// One book to add.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AddItem {
+    pub from: Source,
+    /// Where it goes, inside the comics folder.
+    pub dest: String,
+    pub size: u64,
+    /// Put the file already at `dest` in the Recycle Bin and this one in its place.
+    pub replace: bool,
+    /// The dropped file or folder it came from, for putting originals in the Recycle Bin after.
+    pub origin: String,
+}
+
+/// One book or series folder to move, inside the comics folder.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct MoveItem {
+    pub book: Option<i64>,
+    pub series: Option<i64>,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Spec {
+    Add { items: Vec<AddItem>, originals: Vec<String> },
+    Delete { books: Vec<i64>, files: Vec<String>, folders: Vec<String>, bytes: u64 },
+    Move { items: Vec<MoveItem>, folders: Vec<String> },
+    Undo { log: Vec<i64> },
+}
+
+impl Spec {
+    fn total(&self) -> usize {
+        match self {
+            Spec::Add { items, .. } => items.len(),
+            Spec::Delete { files, .. } => files.len(),
+            Spec::Move { items, .. } => items.len(),
+            Spec::Undo { log } => log.len(),
+        }
+    }
+    fn kind(&self) -> &'static str {
+        match self {
+            Spec::Add { .. } => "add",
+            Spec::Delete { .. } => "delete",
+            Spec::Move { .. } => "move",
+            Spec::Undo { .. } => "undo",
+        }
+    }
+}
+
+/// Something about one book: why it was left out or failed.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub name: String,
+    pub why: String,
+    /// Where it is, to show it.
+    pub path: Option<String>,
+    /// Which item of the job, to try it again.
+    pub item: Option<usize>,
+}
+
+/// How a job went.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    pub added: usize,
+    pub moved: usize,
+    pub binned: usize,
+    pub restored: usize,
+    pub originals_binned: usize,
+    pub skipped: Vec<Note>,
+    pub failed: Vec<Note>,
+    /// The series the books went into, for the summary.
+    pub places: Vec<String>,
+    /// Its entries in the file log, for Undo.
+    pub log: Vec<i64>,
+}
+
+/// A job as the activity panel shows it.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub id: i64,
+    pub kind: String,
+    pub title: String,
+    /// "queued", "running", "paused", "waiting", "stopped" (the app closed during it), "done",
+    /// "failed" or "cancelled".
+    pub state: String,
+    /// Why it's paused or waiting ("drive", "space", "you", "other-window"), or why it failed.
+    pub note: Option<String>,
+    pub created: i64,
+    pub finished: Option<i64>,
+    pub done: usize,
+    pub total: usize,
+    pub total_bytes: u64,
+    pub outcome: Outcome,
+    /// For a delete: the books, so Undo can say what comes back.
+    pub can_undo: bool,
+}
+
+// ---------- the queue ----------
+
+/// How the window steers the job that's running.
+#[derive(Default)]
+pub struct Control {
+    /// A job is being worked on (the folder watcher waits, so the library isn't rescanned mid-job).
+    pub busy: AtomicBool,
+    /// You paused it.
+    pub paused: AtomicBool,
+    /// Jobs to stop: the one running finishes the book it's on (or cleans it up) and stops.
+    cancel: Mutex<HashSet<i64>>,
+    wake: (Mutex<bool>, Condvar),
+    /// Bytes of the book being copied, for the progress bar (not worth a database write each time).
+    pub bytes: AtomicI64,
+    pub current: Mutex<String>,
+}
+
+impl Control {
+    pub fn poke(&self) {
+        let (m, c) = &self.wake;
+        *m.lock().unwrap() = true;
+        c.notify_all();
+    }
+    fn nap(&self, secs: u64) {
+        let (m, c) = &self.wake;
+        let g = m.lock().unwrap();
+        let (mut g, _) = c.wait_timeout_while(g, std::time::Duration::from_secs(secs), |woken| !*woken).unwrap();
+        *g = false;
+    }
+    pub fn cancel(&self, id: i64) {
+        self.cancel.lock().unwrap().insert(id);
+        self.poke();
+    }
+    fn cancelled(&self, id: i64) -> bool {
+        self.cancel.lock().unwrap().contains(&id)
+    }
+}
+
+pub fn now() -> i64 {
+    crate::scan::now()
+}
+
+/// Put a job in the queue. Returns its number.
+pub fn queue(conn: &Connection, title: &str, spec: &Spec) -> Result<i64> {
+    let total_bytes: u64 = match spec {
+        Spec::Add { items, .. } => items.iter().map(|i| i.size).sum(),
+        Spec::Delete { bytes, .. } => *bytes,
+        _ => 0,
+    };
+    conn.execute(
+        "INSERT INTO jobs(kind, title, state, created, spec, total, total_bytes, result) VALUES(?1, ?2, 'queued', ?3, ?4, ?5, ?6, '{}')",
+        params![spec.kind(), title, now(), serde_json::to_string(spec)?, spec.total() as i64, total_bytes as i64],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Jobs to show: anything not finished, and what finished in the last day.
+pub fn views(conn: &Connection) -> Result<Vec<View>> {
+    let mut st = conn.prepare(
+        "SELECT id, kind, title, state, note, created, finished, done, total, total_bytes, result FROM jobs
+         WHERE finished IS NULL OR finished > ?1 ORDER BY id DESC LIMIT 40",
+    )?;
+    let rows = st.query_map([now() - 86_400], |r| {
+        let result: Option<String> = r.get(10)?;
+        let kind: String = r.get(1)?;
+        let state: String = r.get(3)?;
+        let outcome: Outcome = result.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let can_undo = state == "done" && matches!(kind.as_str(), "delete" | "move") && !outcome.log.is_empty();
+        Ok(View {
+            id: r.get(0)?,
+            kind,
+            title: r.get(2)?,
+            state,
+            note: r.get(4)?,
+            created: r.get(5)?,
+            finished: r.get(6)?,
+            done: r.get::<_, i64>(7)? as usize,
+            total: r.get::<_, i64>(8)? as usize,
+            total_bytes: r.get::<_, i64>(9)? as u64,
+            outcome,
+            can_undo,
+        })
+    })?;
+    let mut out: Vec<View> = rows.collect::<rusqlite::Result<_>>()?;
+    // Undo only while what it would bring back is all still undone.
+    for v in out.iter_mut().filter(|v| v.can_undo) {
+        let undone: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM file_log WHERE job=?1 AND undone=1",
+            [v.id],
+            |r| r.get(0),
+        )?;
+        v.can_undo = undone == 0;
+    }
+    Ok(out)
+}
+
+/// After a crash or the window closing mid-job: clean up the one unfinished file and leave the job
+/// waiting for you. Returns the jobs that stopped.
+pub fn recover(conn: &Connection, root: Option<&Path>) -> Result<Vec<i64>> {
+    let open: Vec<(i64, Option<String>)> = conn
+        .prepare("SELECT id, part FROM jobs WHERE state IN ('running', 'paused', 'waiting', 'queued')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, part) in &open {
+        if let (Some(part), Some(root)) = (part, root) {
+            let p = PathBuf::from(part);
+            let ours = part.ends_with(".aion-part") || part.ends_with(".aion-new");
+            if ours && p.exists() && files::inside(root, &p).is_ok() {
+                let _ = std::fs::remove_file(&p);
+            }
+        }
+        conn.execute("UPDATE jobs SET state='stopped', note=NULL, part=NULL WHERE id=?1", [id])?;
+    }
+    Ok(open.into_iter().map(|(id, _)| id).collect())
+}
+
+/// Carry on with a stopped or paused job, or one that failed partway.
+pub fn resume(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE jobs SET state='queued', note=NULL, finished=NULL WHERE id=?1 AND state IN ('stopped', 'paused', 'failed')", [id])?;
+    Ok(())
+}
+
+/// Let a stopped job go without finishing it.
+pub fn dismiss(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("UPDATE jobs SET state='cancelled', finished=?2 WHERE id=?1 AND state IN ('stopped', 'queued', 'paused')", params![id, now()])?;
+    Ok(())
+}
+
+/// One entry in the file log, as Settings shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogEntry {
+    pub id: i64,
+    pub at: i64,
+    pub job: Option<i64>,
+    /// "added", "binned" (to the Recycle Bin), "moved", "restored" (from the Recycle Bin).
+    pub action: String,
+    pub path: String,
+    pub from_path: Option<String>,
+    pub size: Option<i64>,
+    pub undone: bool,
+}
+
+pub fn log_list(conn: &Connection, limit: i64) -> Result<Vec<LogEntry>> {
+    let mut st = conn.prepare("SELECT id, at, job, action, path, from_path, size, undone FROM file_log ORDER BY id DESC LIMIT ?1")?;
+    let rows = st.query_map([limit], |r| {
+        Ok(LogEntry {
+            id: r.get(0)?,
+            at: r.get(1)?,
+            job: r.get(2)?,
+            action: r.get(3)?,
+            path: r.get(4)?,
+            from_path: r.get(5)?,
+            size: r.get(6)?,
+            undone: r.get::<_, i64>(7)? != 0,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn log(conn: &Connection, job: i64, action: &str, path: &Path, from: Option<&Path>, size: Option<u64>, books: &[i64]) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO file_log(at, job, action, path, from_path, size, books) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            now(),
+            job,
+            action,
+            path.to_string_lossy(),
+            from.map(|p| p.to_string_lossy().into_owned()),
+            size.map(|s| s as i64),
+            serde_json::to_string(books)?
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+// ---------- the worker ----------
+
+/// The one thread that does file jobs, for as long as the app runs.
+pub fn start(app: AppHandle, state: Shared) {
+    std::thread::spawn(move || {
+        let Ok(conn) = crate::db::open(&state.db_path) else { return };
+        let lock_path = state.data_dir.join("files.lock");
+        loop {
+            let next: Option<i64> = conn
+                .query_row("SELECT id FROM jobs WHERE state IN ('queued', 'waiting') ORDER BY id LIMIT 1", [], |r| r.get(0))
+                .optional()
+                .unwrap_or(None);
+            let Some(id) = next else {
+                state.jobs.nap(30);
+                continue;
+            };
+            // Another AionComics open on the same library (the project build beside the installed
+            // one, say) does its file work first; this one waits its turn.
+            let lock = std::fs::File::options().create(true).truncate(false).write(true).open(&lock_path);
+            let Ok(lock) = lock else {
+                state.jobs.nap(3);
+                continue;
+            };
+            if lock.try_lock().is_err() {
+                let _ = conn.execute("UPDATE jobs SET state='waiting', note='other-window' WHERE id=?1", [id]);
+                emit(&app, &conn);
+                state.jobs.nap(3);
+                continue;
+            }
+            state.jobs.busy.store(true, Ordering::SeqCst);
+            state.jobs.paused.store(false, Ordering::SeqCst);
+            let _awake = files::Awake::hold();
+            let _ = conn.execute("UPDATE jobs SET state='running', note=NULL WHERE id=?1", [id]);
+            emit(&app, &conn);
+            let result = run(&app, &state, &conn, id);
+            let (st, note) = match &result {
+                Ok(Finish::Done) => ("done", None),
+                Ok(Finish::Cancelled) => ("cancelled", None),
+                Ok(Finish::Paused(why)) => ("paused", Some(why.to_string())),
+                Err(e) => ("failed", Some(e.to_string())),
+            };
+            let finished = matches!(st, "done" | "cancelled" | "failed").then(now);
+            let _ = conn.execute(
+                "UPDATE jobs SET state=?2, note=?3, finished=?4, part=NULL WHERE id=?1",
+                params![id, st, note, finished],
+            );
+            state.jobs.cancel.lock().unwrap().remove(&id);
+            drop(_awake);
+            drop(lock);
+            *state.jobs.current.lock().unwrap() = String::new();
+            state.jobs.busy.store(false, Ordering::SeqCst);
+            emit(&app, &conn);
+            // What changed, into the library: the scan knows moved and returning books by their numbers.
+            crate::start_scan(&app, &state);
+            if st == "paused" {
+                // Paused for the drive or for room: look again in a while, or when you say.
+                state.jobs.nap(10);
+                if note.as_deref() != Some("you") {
+                    let _ = conn.execute("UPDATE jobs SET state='queued' WHERE id=?1 AND state='paused'", [id]);
+                }
+            }
+        }
+    });
+}
+
+pub fn emit(app: &AppHandle, conn: &Connection) {
+    if let Ok(v) = views(conn) {
+        let _ = app.emit("jobs", v);
+    }
+}
+
+enum Finish {
+    Done,
+    Cancelled,
+    Paused(&'static str),
+}
+
+/// Before each book: stop, pause, or wait for the drive and room as needed.
+fn gate(state: &Shared, root: &Path, id: i64, need: u64) -> Option<Finish> {
+    if state.jobs.cancelled(id) {
+        return Some(Finish::Cancelled);
+    }
+    if state.jobs.paused.load(Ordering::SeqCst) {
+        return Some(Finish::Paused("you"));
+    }
+    if !files::answers(root) {
+        return Some(Finish::Paused("drive"));
+    }
+    if need > 0 && files::drive(root).is_some_and(|d| d.free < need + files::SPARE) {
+        return Some(Finish::Paused("space"));
+    }
+    None
+}
+
+fn save(conn: &Connection, id: i64, done: usize, out: &Outcome) -> Result<()> {
+    conn.execute("UPDATE jobs SET done=?2, result=?3, part=NULL WHERE id=?1", params![id, done as i64, serde_json::to_string(out)?])?;
+    Ok(())
+}
+
+fn name_of(rel: &str) -> String {
+    rel.rsplit(['/', '\\']).next().unwrap_or(rel).to_string()
+}
+
+fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Finish> {
+    let (spec, done, result): (String, i64, Option<String>) =
+        conn.query_row("SELECT spec, done, result FROM jobs WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let spec: Spec = serde_json::from_str(&spec)?;
+    let mut out: Outcome = result.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let root = state.root().ok_or_else(|| anyhow::anyhow!("No comics folder set"))?;
+    let start = done as usize;
+    let progress = |done: usize, current: &str| {
+        *state.jobs.current.lock().unwrap() = current.to_string();
+        let _ = app.emit("job-progress", serde_json::json!({ "id": id, "done": done, "current": current, "bytes": state.jobs.bytes.load(Ordering::Relaxed) }));
+    };
+    match spec {
+        Spec::Add { items, originals } => {
+            for (i, item) in items.iter().enumerate().skip(start) {
+                if let Some(f) = gate(state, &root, id, item.size) {
+                    return Ok(f);
+                }
+                let dest = root.join(&item.dest);
+                let name = name_of(&item.dest);
+                state.jobs.bytes.store(0, Ordering::Relaxed);
+                progress(i, &name);
+                let mut last = std::time::Instant::now();
+                let mut noted = |p: &Path| {
+                    let _ = conn.execute("UPDATE jobs SET part=?2 WHERE id=?1", params![id, p.to_string_lossy()]);
+                };
+                let mut moved = |n: u64| {
+                    state.jobs.bytes.fetch_add(n as i64, Ordering::Relaxed);
+                    if last.elapsed().as_millis() >= 200 {
+                        last = std::time::Instant::now();
+                        progress(i, &name);
+                    }
+                };
+                let result = files::rel_ok(&item.dest).and_then(|_| files::inside(&root, &dest)).and_then(|_| {
+                    if item.replace {
+                        replace(state, conn, id, &root, &dest, &item.from, &mut noted, &mut moved)
+                    } else if dest.exists() {
+                        bail!("Something with this name got there first")
+                    } else {
+                        files::write_new(&dest, &mut noted, &mut |part| crate::intake::write_book(&item.from, part, &mut moved))
+                    }
+                });
+                match result {
+                    Ok(()) => {
+                        out.added += 1;
+                        let place = item.dest.rsplit_once('/').map(|(d, _)| d.replace('/', " › ")).unwrap_or_default();
+                        if !out.places.contains(&place) {
+                            out.places.push(place);
+                        }
+                        out.log.push(log(conn, id, "added", &dest, Some(Path::new(&item.origin)), Some(item.size), &[])?);
+                    }
+                    Err(e) if e.to_string().contains("got there first") => {
+                        out.skipped.push(Note { name, why: e.to_string(), path: Some(dest.to_string_lossy().into_owned()), item: None })
+                    }
+                    Err(e) => out.failed.push(Note { name, why: plain(&e), path: Some(item.origin.clone()), item: Some(i) }),
+                }
+                save(conn, id, i + 1, &out)?;
+            }
+            // Originals into the Recycle Bin, when you asked, and only those whose every book is in.
+            let failed: HashSet<&str> = out
+                .failed
+                .iter()
+                .filter_map(|n| n.item.and_then(|i| items.get(i)).map(|it| it.origin.as_str()))
+                .collect();
+            for origin in &originals {
+                if failed.contains(origin.as_str()) || !items.iter().any(|it| &it.origin == origin) {
+                    continue;
+                }
+                let p = PathBuf::from(origin);
+                let size = size_of(&p);
+                if !files::bin(&p).fits(size) {
+                    out.skipped.push(Note { name: name_of(origin), why: "Its Recycle Bin has no room, so the original stays".into(), path: Some(origin.clone()), item: None });
+                    continue;
+                }
+                match files::recycle(&p) {
+                    Ok(()) => {
+                        out.originals_binned += 1;
+                        out.log.push(log(conn, id, "binned", &p, None, Some(size), &[])?);
+                    }
+                    Err(e) => out.skipped.push(Note { name: name_of(origin), why: plain(&e), path: Some(origin.clone()), item: None }),
+                }
+            }
+            save(conn, id, items.len(), &out)?;
+        }
+        Spec::Delete { books, files: places, folders, bytes } => {
+            // Checked again now: the Recycle Bin may have filled since you said yes.
+            if start == 0 && !files::bin(&root).fits(bytes) {
+                bail!("too-big");
+            }
+            for id_ in &books {
+                state.archives.release(*id_);
+            }
+            let ids_of = |rel: &str| -> Vec<i64> {
+                conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten().into_iter().collect()
+            };
+            for (i, rel) in places.iter().enumerate().skip(start) {
+                if let Some(f) = gate(state, &root, id, 0) {
+                    return Ok(f);
+                }
+                progress(i, &name_of(rel));
+                let p = root.join(rel);
+                let r = files::rel_ok(rel).and_then(|_| files::inside(&root, &p)).and_then(|_| {
+                    if !p.exists() {
+                        return Ok(None);
+                    }
+                    let size = p.metadata().map(|m| m.len()).unwrap_or(0);
+                    files::recycle(&p).map(|_| Some(size))
+                });
+                match r {
+                    Ok(Some(size)) => {
+                        out.binned += 1;
+                        out.log.push(log(conn, id, "binned", &p, None, Some(size), &ids_of(rel))?);
+                    }
+                    Ok(None) => {}
+                    Err(e) => out.failed.push(Note { name: name_of(rel), why: plain(&e), path: Some(p.to_string_lossy().into_owned()), item: Some(i) }),
+                }
+                save(conn, id, i + 1, &out)?;
+            }
+            // Folders left with nothing in them, deepest first. Never one with anything inside.
+            let mut folders = folders.clone();
+            folders.sort_by_key(|f| std::cmp::Reverse(f.matches('/').count()));
+            for f in &folders {
+                if files::rel_ok(f).is_ok() && files::inside(&root, &root.join(f)).is_ok() {
+                    files::remove_if_empty(&root.join(f));
+                }
+            }
+            // The books whose files really went, kept as missing so Undo brings them back whole.
+            let gone: Vec<i64> = {
+                let mut v = Vec::new();
+                for b in &books {
+                    let rel: Option<String> = conn.query_row("SELECT rel_path FROM comics WHERE id=?1", [b], |r| r.get(0)).optional()?;
+                    if rel.is_some_and(|r| !root.join(r).exists()) {
+                        v.push(*b);
+                    }
+                }
+                v
+            };
+            crate::missing::set_aside(conn, &gone, "deleted", now())?;
+            for b in &gone {
+                let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{b}.jpg")));
+            }
+            save(conn, id, places.len(), &out)?;
+        }
+        Spec::Move { items, folders } => {
+            for (i, item) in items.iter().enumerate().skip(start) {
+                if let Some(f) = gate(state, &root, id, 0) {
+                    return Ok(f);
+                }
+                progress(i, &name_of(&item.from));
+                let (from, to) = (root.join(&item.from), root.join(&item.to));
+                if let Some(b) = item.book {
+                    state.archives.release(b);
+                }
+                let r = files::rel_ok(&item.from)
+                    .and_then(|_| files::rel_ok(&item.to))
+                    .and_then(|_| files::inside(&root, &from))
+                    .and_then(|_| files::inside(&root, &to))
+                    .and_then(|_| {
+                        if let Some(dir) = to.parent() {
+                            std::fs::create_dir_all(crate::intake::as_folder(dir))?;
+                        }
+                        files::rename_new(&from, &to)
+                    });
+                match r {
+                    Ok(()) => {
+                        moved_in_db(conn, item)?;
+                        out.moved += 1;
+                        let place = item.to.rsplit_once('/').map(|(d, _)| d.replace('/', " › ")).unwrap_or_default();
+                        if !out.places.contains(&place) {
+                            out.places.push(place);
+                        }
+                        let books: Vec<i64> = item.book.into_iter().collect();
+                        out.log.push(log(conn, id, "moved", &to, Some(&from), None, &books)?);
+                    }
+                    Err(e) => out.failed.push(Note { name: name_of(&item.from), why: plain(&e), path: Some(from.to_string_lossy().into_owned()), item: Some(i) }),
+                }
+                save(conn, id, i + 1, &out)?;
+            }
+            for f in &folders {
+                if files::rel_ok(f).is_ok() && files::inside(&root, &root.join(f)).is_ok() {
+                    files::remove_if_empty(&root.join(f));
+                }
+            }
+        }
+        Spec::Undo { log: entries } => {
+            for (i, entry) in entries.iter().enumerate().skip(start) {
+                if let Some(f) = gate(state, &root, id, 0) {
+                    return Ok(f);
+                }
+                let row: Option<(String, String, Option<String>, String, i64)> = conn
+                    .query_row("SELECT action, path, from_path, COALESCE(books, '[]'), undone FROM file_log WHERE id=?1", [entry], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                    })
+                    .optional()?;
+                let Some((action, path, from, books, undone)) = row else { continue };
+                if undone != 0 {
+                    continue;
+                }
+                progress(i, &name_of(&path));
+                let p = PathBuf::from(&path);
+                let r: Result<()> = match action.as_str() {
+                    "binned" => match files::unrecycle(std::slice::from_ref(&p)) {
+                        Ok(1) => {
+                            out.restored += 1;
+                            out.log.push(log(conn, id, "restored", &p, None, None, &[])?);
+                            Ok(())
+                        }
+                        Ok(_) if p.exists() => Err(anyhow::anyhow!("Something else is at its old place now, so it stays in the Recycle Bin")),
+                        Ok(_) => Err(anyhow::anyhow!("It's not in the Recycle Bin any more (it may have been emptied)")),
+                        Err(e) => Err(e),
+                    },
+                    "moved" => (|| {
+                        let back = PathBuf::from(from.clone().unwrap_or_default());
+                        files::inside(&root, &p)?;
+                        files::inside(&root, &back)?;
+                        if let Some(dir) = back.parent() {
+                            std::fs::create_dir_all(crate::intake::as_folder(dir))?;
+                        }
+                        let ids: Vec<i64> = serde_json::from_str(&books).unwrap_or_default();
+                        for b in &ids {
+                            state.archives.release(*b);
+                        }
+                        files::rename_new(&p, &back)?;
+                        let rel = |q: &Path| crate::rel_of(&root, q);
+                        let (Some(from_rel), Some(to_rel)) = (rel(&p), rel(&back)) else { bail!("Outside the comics folder") };
+                        moved_in_db(conn, &MoveItem { book: ids.first().copied(), series: None, from: from_rel, to: to_rel })?;
+                        out.moved += 1;
+                        out.log.push(log(conn, id, "moved", &back, Some(&p), None, &ids)?);
+                        Ok(())
+                    })(),
+                    _ => Ok(()),
+                };
+                match r {
+                    Ok(()) => {
+                        conn.execute("UPDATE file_log SET undone=1 WHERE id=?1", [entry])?;
+                    }
+                    Err(e) => out.failed.push(Note { name: name_of(&path), why: plain(&e), path: Some(path.clone()), item: Some(i) }),
+                }
+                save(conn, id, i + 1, &out)?;
+            }
+            // Folders a move left empty, made again by moving back, are fine; nothing else to tidy.
+        }
+    }
+    Ok(Finish::Done)
+}
+
+/// Replace the file at `dest`: the new one is written and checked under a second name first, then
+/// the old one goes to the Recycle Bin, then the new one takes the name. Never the other way round.
+#[allow(clippy::too_many_arguments)]
+fn replace(
+    state: &Shared,
+    conn: &Connection,
+    job: i64,
+    root: &Path,
+    dest: &Path,
+    from: &Source,
+    noted: &mut dyn FnMut(&Path),
+    moved: &mut dyn FnMut(u64),
+) -> Result<()> {
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let staged = dest.with_file_name(format!("{name}.aion-new"));
+    if staged.exists() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    files::write_new(&staged, noted, &mut |part| crate::intake::write_book(from, part, moved))?;
+    noted(&staged);
+    let old_size = dest.metadata().map(|m| m.len()).unwrap_or(0);
+    if dest.exists() {
+        if !files::bin(root).fits(old_size) {
+            let _ = std::fs::remove_file(&staged);
+            bail!("The Recycle Bin has no room for the one it would replace, so nothing was changed");
+        }
+        let book: Option<i64> = crate::rel_of(root, dest)
+            .and_then(|rel| conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten());
+        if let Some(b) = book {
+            state.archives.release(b);
+            // The new file's cover, not the old one's.
+            let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{b}.jpg")));
+        }
+        if let Err(e) = files::recycle(dest) {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e);
+        }
+        log(conn, job, "binned", dest, None, Some(old_size), &book.into_iter().collect::<Vec<_>>())?;
+    }
+    files::rename_new(&staged, dest)
+}
+
+/// The database follows a move, so the book (or series) keeps its number and everything with it.
+fn moved_in_db(conn: &Connection, item: &MoveItem) -> Result<()> {
+    if let Some(b) = item.book {
+        conn.execute("UPDATE comics SET rel_path=?2 WHERE id=?1", params![b, item.to])?;
+    }
+    if let Some(s) = item.series {
+        conn.execute("UPDATE series SET rel_path=?2 WHERE id=?1", params![s, item.to])?;
+    }
+    if item.book.is_none() {
+        // A whole folder: everything under it.
+        let from = format!("{}/", item.from);
+        conn.execute(
+            "UPDATE comics SET rel_path=?2 || substr(rel_path, ?3) WHERE substr(rel_path, 1, ?4)=?1",
+            params![from, format!("{}/", item.to), from.chars().count() as i64 + 1, from.chars().count() as i64],
+        )?;
+    }
+    Ok(())
+}
+
+fn size_of(p: &Path) -> u64 {
+    if p.is_file() {
+        return p.metadata().map(|m| m.len()).unwrap_or(0);
+    }
+    walkdir::WalkDir::new(p).into_iter().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+}
+
+/// An error as a sentence for the activity panel.
+fn plain(e: &anyhow::Error) -> String {
+    let s = format!("{e:#}");
+    if s.contains("couldn't be read") || s.contains("Unrecognized archive") || s.contains("has no pages") {
+        return "The file is damaged or isn't a comic, so nothing was copied for it".into();
+    }
+    if s.contains("os error 32") || s.contains("Another program") {
+        return "Another program has it open".into();
+    }
+    if s.contains("os error 112") {
+        return "The drive is full".into();
+    }
+    s
+}

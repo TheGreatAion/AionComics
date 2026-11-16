@@ -15,7 +15,7 @@ use std::sync::{Arc, LazyLock};
 use anyhow::{bail, Result};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::archive::EXTENSIONS;
 
@@ -72,7 +72,7 @@ pub fn watch(root: &Path, changes: Arc<Changes>) -> Result<notify::RecommendedWa
 // ---------- dropping files in ----------
 
 /// Where one book's bytes come from.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Source {
     /// A comic file, copied as it is.
     File(PathBuf),
@@ -90,14 +90,24 @@ pub enum Source {
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Placement {
+    /// Its place in the plan, for choices made about it.
+    pub index: usize,
     pub source: String,
+    /// The file or folder that was dropped or picked, that it came from.
+    pub origin: String,
     pub file_name: String,
     /// Folder inside the comics folder ("DC/Absolute Batman"), when one could be chosen.
     pub folder: Option<String>,
     /// "add", "exists" (already there), "name-taken" (a different file has that name there; left
-    /// alone rather than renaming either), "new-series" (a folder will be made), "no-place" (open
-    /// a collection first), or "not-comic".
+    /// alone unless you choose otherwise), "new-series" (a folder will be made), "no-place" (open
+    /// a collection first), "not-comic", or "refused" (the comics folder itself, or a whole drive).
     pub status: &'static str,
+    /// What's wrong with it ("refused"), or with its name for Windows.
+    pub problem: Option<String>,
+    /// A name the copy could have instead, when Windows won't take its own.
+    pub fixed_name: Option<String>,
+    /// The size of the file already there, for a name that's taken.
+    pub there_size: Option<u64>,
     /// "copy", "unpack" (out of a .zip or .rar of several books) or "pack" (a folder of pages).
     pub how: &'static str,
     /// How many bytes it takes, when known.
@@ -162,7 +172,7 @@ pub(crate) fn safe_folder(name: &str) -> String {
 /// Folder of a series: its own, or the collection's for a single book sitting there. A single book
 /// straight in the comics folder gets a folder for its series when more arrive; it joins them there
 /// by name (see `scan::lay_out`).
-fn series_folder(rel: &str, root: &Path) -> String {
+pub(crate) fn series_folder(rel: &str, root: &Path) -> String {
     if is_comic(Path::new(rel)) || root.join(rel).is_file() {
         rel.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_else(|| safe_folder(&series_guess(rel)))
     } else {
@@ -310,8 +320,23 @@ pub fn gather(src: &str) -> Vec<Found> {
 
 /// Every dropped path with the books in it, looked for before the database is touched: a big folder
 /// takes a while, and the app stays usable meanwhile.
-pub fn gather_all(paths: &[String]) -> Vec<(String, Vec<Found>)> {
-    paths.iter().map(|p| (p.clone(), gather(p))).collect()
+pub fn gather_all(paths: &[String], root: &Path) -> Vec<(String, Vec<Found>)> {
+    paths.iter().map(|p| (p.clone(), if refused(p, root).is_some() { Vec::new() } else { gather(p) })).collect()
+}
+
+/// Why something dropped can't be taken at all: the comics folder itself or a folder that holds it
+/// (everything would be "added" to itself), or a whole drive.
+pub fn refused(src: &str, root: &Path) -> Option<&'static str> {
+    let p = Path::new(src);
+    if p.parent().is_none() || p.components().count() <= 1 || (src.len() <= 3 && src.contains(':')) {
+        return Some("That's a whole drive. Drop the folders with comics in them instead.");
+    }
+    let real = std::fs::canonicalize(p).ok()?;
+    let root = std::fs::canonicalize(root).ok()?;
+    if root.starts_with(&real) {
+        return Some("That's your comics folder (or holds it). What's in it is already in your library.");
+    }
+    None
 }
 
 /// Where each dropped path goes. `series` is the series page you dropped on, `collection` the
@@ -357,7 +382,21 @@ pub fn plan(
     for (src, books) in found {
         if books.is_empty() {
             let file_name = last_part(&src).to_string();
-            out.push(Placement { source: src.clone(), file_name, folder: None, status: "not-comic", how: "copy", size: 0, from: None });
+            let why = refused(&src, root);
+            out.push(Placement {
+                index: out.len(),
+                source: src.clone(),
+                origin: src.clone(),
+                file_name,
+                folder: None,
+                status: if why.is_some() { "refused" } else { "not-comic" },
+                how: "copy",
+                size: 0,
+                problem: why.map(str::to_string),
+                fixed_name: None,
+                there_size: None,
+                from: None,
+            });
             continue;
         }
         for b in books {
@@ -366,13 +405,19 @@ pub fn plan(
                 Source::Zipped { .. } | Source::Rarred { .. } | Source::SevenZipped { .. } => "unpack",
                 Source::Pages(_) => "pack",
             };
+            let index = out.len();
             let place = |folder: Option<String>, status| Placement {
+                index,
                 source: b.source.clone(),
+                origin: src.clone(),
                 file_name: b.file_name.clone(),
                 folder,
                 status,
                 how,
                 size: b.size,
+                problem: None,
+                fixed_name: None,
+                there_size: None,
                 from: Some(b.from.clone()),
             };
             // A name like "v01.cbz" says nothing: the folder it came in names the series.
@@ -439,10 +484,81 @@ pub fn plan(
             } else {
                 "add"
             };
-            out.push(place(Some(folder), status));
+            let mut p = place(Some(folder), status);
+            check_place(&mut p, root);
+            out.push(p);
         }
     }
     Ok(out)
+}
+
+/// A placement's name checked against what Windows takes, and what's there already noted.
+fn check_place(p: &mut Placement, root: &Path) {
+    let Some(folder) = &p.folder else { return };
+    let dir = root.join(folder);
+    let room = files_room(&dir);
+    if let Some((why, fixed)) = crate::files::bad_name(&p.file_name, room) {
+        p.problem = Some(why.to_string());
+        p.fixed_name = Some(fixed);
+    }
+    if p.status == "name-taken" {
+        p.there_size = dir.join(&p.file_name).metadata().map(|m| m.len()).ok();
+    }
+}
+
+/// How many characters a file name can have in `dir` before the whole path is too long.
+fn files_room(dir: &Path) -> usize {
+    crate::files::LONGEST_PATH.saturating_sub(dir.to_string_lossy().chars().count() + 1)
+}
+
+/// Send some of a plan's books somewhere else (the series picked under "Change"), and work out again
+/// whether each is new there, already there, or has its name taken.
+pub fn retarget(
+    conn: &Connection,
+    root: &Path,
+    places: &mut [Placement],
+    indices: &[usize],
+    series: Option<i64>,
+    name: Option<&str>,
+    collection: Option<i64>,
+) -> Result<()> {
+    let folder = match (series, name.map(str::trim).filter(|n| !n.is_empty())) {
+        (Some(id), _) => {
+            let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [id], |r| r.get(0))?;
+            series_folder(&rel, root)
+        }
+        (None, Some(name)) => {
+            let col: Option<(String, bool)> = match collection {
+                Some(id) => conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+                None => None,
+            };
+            let safe = safe_folder(name);
+            if safe.is_empty() {
+                bail!("That name can't be a folder");
+            }
+            match col {
+                Some((c, false)) => format!("{c}/{safe}"),
+                _ => safe,
+            }
+        }
+        _ => bail!("Pick a series or type a name"),
+    };
+    for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
+        let dest = root.join(&folder).join(&p.file_name);
+        p.status = if dest.exists() {
+            if dest.metadata().map(|m| m.len()).ok() == Some(p.size) { "exists" } else { "name-taken" }
+        } else if !root.join(&folder).exists() {
+            "new-series"
+        } else {
+            "add"
+        };
+        p.folder = Some(folder.clone());
+        p.problem = None;
+        p.fixed_name = None;
+        p.there_size = None;
+        check_place(p, root);
+    }
+    Ok(())
 }
 
 /// A new, empty library: a folder at the top of the comics folder. Returns its id. A folder of that
@@ -471,14 +587,8 @@ pub fn new_library(conn: &Connection, root: &Path, name: &str) -> Result<i64> {
 }
 
 /// How far a copy has got, for the note at the bottom of the window.
-#[derive(Serialize, Clone, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Progress {
-    pub done: usize,
-    pub total: usize,
-    pub bytes: u64,
-    pub total_bytes: u64,
-}
+#[cfg(test)]
+pub struct Progress;
 
 /// Copy `r` into `w`, telling `moved` about each stretch.
 fn pour(mut r: impl Read, w: &mut impl Write, moved: &mut dyn FnMut(u64)) -> Result<()> {
@@ -494,7 +604,7 @@ fn pour(mut r: impl Read, w: &mut impl Write, moved: &mut dyn FnMut(u64)) -> Res
 }
 
 /// Write one book to `part`.
-fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64)) -> Result<()> {
+pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64)) -> Result<()> {
     match from {
         Source::File(p) => {
             let mut w = std::io::BufWriter::new(File::create(part)?);
@@ -569,63 +679,22 @@ fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64)) -> Result<
     Ok(())
 }
 
-/// Copy the placed books in, telling `progress` as it goes. Returns how many were added.
-pub fn copy_in(root: &Path, placements: &[Placement], progress: &mut dyn FnMut(&Progress)) -> Result<usize> {
-    let root_real = std::fs::canonicalize(root)?;
-    let adding: Vec<&Placement> = placements.iter().filter(|p| matches!(p.status, "add" | "new-series")).collect();
-    let mut at = Progress { total: adding.len(), total_bytes: adding.iter().map(|p| p.size).sum(), ..Default::default() };
-    let mut added = 0;
-    for p in adding {
-        let (Some(folder), Some(from)) = (&p.folder, &p.from) else { continue };
-        if folder.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
-            bail!("Refusing an odd destination: {folder}");
-        }
-        let name = Path::new(&p.file_name);
-        if name.components().count() != 1 || !matches!(name.components().next(), Some(std::path::Component::Normal(_))) {
-            bail!("Refusing an odd file name: {}", p.file_name);
-        }
-        let dir = as_folder(&root.join(folder));
-        std::fs::create_dir_all(&dir)?;
-        // Belt and braces: the folder really is inside the comics folder.
-        if !std::fs::canonicalize(&dir)?.starts_with(&root_real) {
-            bail!("Refusing to copy outside the comics folder");
-        }
-        let dest = dir.join(name);
-        let start = at.bytes;
-        // Something got there since the plan was made: leave it be.
-        if !dest.exists() {
-            // Written under a temporary name, so a half-copied file is never scanned as a comic.
-            let part = dest.with_extension("aion-part");
-            let mut last = std::time::Instant::now();
-            let written = write_book(from, &part, &mut |n| {
-                at.bytes += n;
-                if last.elapsed().as_millis() >= 150 {
-                    last = std::time::Instant::now();
-                    progress(&at);
-                }
-            });
-            match written {
-                Ok(()) => {
-                    std::fs::rename(&part, &dest)?;
-                    added += 1;
-                }
-                Err(e) => {
-                    // Only ever our own half-written file.
-                    let _ = std::fs::remove_file(&part);
-                    return Err(e.context(format!("copying {}", p.file_name)));
-                }
-            }
-        }
-        at.bytes = start + p.size;
-        at.done += 1;
-        progress(&at);
-    }
-    Ok(added)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The books a plan adds, written straight in (the jobs do this for real, through files.rs).
+    fn copy_in(root: &Path, placed: &[Placement], _: &mut dyn FnMut(&Progress)) -> Result<usize> {
+        let mut n = 0;
+        for p in placed.iter().filter(|p| matches!(p.status, "add" | "new-series")) {
+            let dir = root.join(p.folder.as_ref().unwrap());
+            std::fs::create_dir_all(as_folder(&dir))?;
+            let dest = dir.join(&p.file_name);
+            write_book(p.from.as_ref().unwrap(), &dest, &mut |_| {})?;
+            n += 1;
+        }
+        Ok(n)
+    }
 
     #[test]
     fn guesses_series() {
@@ -658,43 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn copies_without_overwriting() {
-        let base = std::env::temp_dir().join(format!("aion-intake-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let (root, src) = (base.join("Comics"), base.join("Downloads"));
-        std::fs::create_dir_all(root.join("DC/Absolute Batman")).unwrap();
-        std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(root.join("DC/Absolute Batman/Absolute Batman 018.cbz"), b"old").unwrap();
-        std::fs::write(src.join("Absolute Batman 018.cbz"), b"new one").unwrap();
-        std::fs::write(src.join("Absolute Batman 019.cbz"), b"nineteen").unwrap();
-        let place = |name: &str, status| Placement {
-            source: src.join(name).to_string_lossy().into_owned(),
-            file_name: name.into(),
-            folder: Some("DC/Absolute Batman".into()),
-            status,
-            how: "copy",
-            size: 8,
-            from: Some(Source::File(src.join(name))),
-        };
-        let copy_in = |root: &Path, p: &[Placement]| copy_in(root, p, &mut |_| {});
-        // A different file with the same name: planned as taken, and never copied or renamed.
-        let dest = root.join("DC/Absolute Batman/Absolute Batman 018.cbz");
-        assert!(dest.exists());
-        assert_eq!(copy_in(&root, &[place("Absolute Batman 018.cbz", "add")]).unwrap(), 0, "never overwrites");
-        assert_eq!(std::fs::read(&dest).unwrap(), b"old");
-        assert_eq!(std::fs::read_dir(root.join("DC/Absolute Batman")).unwrap().count(), 1, "nothing renamed or added");
-        // A new one goes in under its own name; the original stays.
-        assert_eq!(copy_in(&root, &[place("Absolute Batman 019.cbz", "add")]).unwrap(), 1);
-        assert_eq!(std::fs::read(root.join("DC/Absolute Batman/Absolute Batman 019.cbz")).unwrap(), b"nineteen");
-        assert!(src.join("Absolute Batman 019.cbz").exists(), "the original stays");
-        assert_eq!(copy_in(&root, &[place("Absolute Batman 018.cbz", "name-taken")]).unwrap(), 0);
-        let mut bad = place("Absolute Batman 019.cbz", "add");
-        bad.folder = Some("../Downloads".into());
-        assert!(copy_in(&root, &[bad]).is_err());
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn two_numbers_keep_the_first_in_the_name() {
         assert_eq!(series_guess("Spider-Man 2099 001 (2014) (Digital).cbz"), "Spider-Man 2099");
         assert_eq!(series_guess("Batman 66 012.cbz"), "Batman 66");
@@ -716,7 +748,7 @@ mod tests {
         crate::scan::scan(&mut conn, &root).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM series", [], |r| r.get(0)).unwrap();
         let paths = vec![src.join("Arrow 002.cbz").to_string_lossy().into_owned()];
-        let placed = plan(&conn, &root, gather_all(&paths), Some(id), None, None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), Some(id), None, None).unwrap();
         assert_eq!(copy_in(&root, &placed, &mut |_| {}).unwrap(), 1);
         assert!(std::path::Path::new(&format!("{}/DC/Arrow /Arrow 002.cbz", root.display())).exists());
         let folders: Vec<String> = std::fs::read_dir(root.join("DC")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -745,7 +777,7 @@ mod tests {
         }
         w.finish().unwrap();
         let paths = vec![bundle.to_string_lossy().into_owned()];
-        let placed = plan(&conn, &root, gather_all(&paths), None, Some(manga), None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(manga), None).unwrap();
         let got: Vec<_> = placed.iter().map(|p| (p.file_name.as_str(), p.folder.as_deref(), p.status, p.how)).collect();
         assert_eq!(got, [("Berserk v02.cbz", Some("Manga/Berserk"), "add", "unpack"), ("Berserk v03.cbz", Some("Manga/Berserk"), "add", "unpack")]);
         assert_eq!(copy_in(&root, &placed, &mut |_| {}).unwrap(), 2);
@@ -767,7 +799,7 @@ mod tests {
         }
         w.finish().unwrap();
         let paths = vec![book.to_string_lossy().into_owned(), book7.to_string_lossy().into_owned()];
-        let placed = plan(&conn, &root, gather_all(&paths), None, Some(manga), None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(manga), None).unwrap();
         let got: Vec<_> = placed.iter().map(|p| (p.file_name.as_str(), p.how)).collect();
         assert_eq!(got, [("Saga 001.cbz", "copy"), ("Saga 002.cb7", "copy")]);
         let _ = std::fs::remove_dir_all(&base);
@@ -789,23 +821,23 @@ mod tests {
         let folder = |p: Vec<Placement>| p[0].folder.clone();
         // Nothing here yet: a series straight in the comics folder, under the name asked for or its own.
         let saga = drop_in("Saga 001.cbz");
-        assert_eq!(folder(plan(&conn, &root, gather_all(&saga), None, None, None).unwrap()).as_deref(), Some("Saga"));
-        assert_eq!(folder(plan(&conn, &root, gather_all(&saga), None, None, Some("Mine")).unwrap()).as_deref(), Some("Mine"));
-        copy_in(&root, &plan(&conn, &root, gather_all(&saga), None, None, None).unwrap(), &mut |_| {}).unwrap();
+        assert_eq!(folder(plan(&conn, &root, gather_all(&saga, &root), None, None, None).unwrap()).as_deref(), Some("Saga"));
+        assert_eq!(folder(plan(&conn, &root, gather_all(&saga, &root), None, None, Some("Mine")).unwrap()).as_deref(), Some("Mine"));
+        copy_in(&root, &plan(&conn, &root, gather_all(&saga, &root), None, None, None).unwrap(), &mut |_| {}).unwrap();
         crate::scan::scan(&mut conn, &root).unwrap();
         let (id, at_top): (i64, bool) = conn.query_row("SELECT id, at_top FROM collections", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert!(at_top);
         // In the library with no folder of its own: new series stay at the top, not in a "Comics" folder.
         let maus = drop_in("Maus.cbz");
-        assert_eq!(folder(plan(&conn, &root, gather_all(&maus), None, Some(id), None).unwrap()).as_deref(), Some("Maus"));
+        assert_eq!(folder(plan(&conn, &root, gather_all(&maus, &root), None, Some(id), None).unwrap()).as_deref(), Some("Maus"));
         let more = drop_in("Saga 002.cbz");
-        assert_eq!(folder(plan(&conn, &root, gather_all(&more), None, Some(id), None).unwrap()).as_deref(), Some("Saga"));
+        assert_eq!(folder(plan(&conn, &root, gather_all(&more, &root), None, Some(id), None).unwrap()).as_deref(), Some("Saga"));
         // A loose book's series gets a folder for the next one, which it joins by name.
         std::fs::write(root.join("Bone 001.cbz"), b"PK").unwrap();
         crate::scan::scan(&mut conn, &root).unwrap();
         let bone: i64 = conn.query_row("SELECT id FROM series WHERE rel_path='Bone 001.cbz'", [], |r| r.get(0)).unwrap();
         let next = drop_in("Bone 002.cbz");
-        let placed = plan(&conn, &root, gather_all(&next), Some(bone), None, None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&next, &root), Some(bone), None, None).unwrap();
         assert_eq!(placed[0].folder.as_deref(), Some("Bone"));
         copy_in(&root, &placed, &mut |_| {}).unwrap();
         crate::scan::scan(&mut conn, &root).unwrap();
@@ -817,7 +849,7 @@ mod tests {
         assert_eq!(new_library(&conn, &root, "Favorites").unwrap(), favorites, "still empty, so the same one");
         assert!(new_library(&conn, &root, "Saga").is_err(), "that folder holds something");
         assert!(new_library(&conn, &root, "..").is_err());
-        let placed = plan(&conn, &root, gather_all(&maus), None, Some(favorites), None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&maus, &root), None, Some(favorites), None).unwrap();
         assert_eq!(placed[0].folder.as_deref(), Some("Favorites/Maus"));
         copy_in(&root, &placed, &mut |_| {}).unwrap();
         crate::scan::scan(&mut conn, &root).unwrap();
@@ -842,7 +874,7 @@ mod tests {
         crate::scan::scan(&mut conn, &root).unwrap();
         let indie: i64 = conn.query_row("SELECT id FROM collections WHERE name='Indie'", [], |r| r.get(0)).unwrap();
         let paths: Vec<String> = names.iter().map(|n| src.join(n).to_string_lossy().into_owned()).collect();
-        let placed = plan(&conn, &root, gather_all(&paths), None, Some(indie), None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(indie), None).unwrap();
         let folders: Vec<_> = placed.iter().map(|p| p.folder.as_deref()).collect();
         assert_eq!(folders, [Some("Indie/Vanya - The Lost Warrior"); 2]);
         let _ = std::fs::remove_dir_all(&base);
@@ -882,7 +914,7 @@ mod tests {
             .iter()
             .map(|n| src.join(n).to_string_lossy().into_owned())
             .collect();
-        let placed = plan(&conn, &root, gather_all(&paths), None, Some(manga), None).unwrap();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(manga), None).unwrap();
         let got: Vec<(&str, Option<&str>, &str, &str)> =
             placed.iter().map(|p| (p.file_name.as_str(), p.folder.as_deref(), p.status, p.how)).collect();
         assert_eq!(
@@ -896,9 +928,7 @@ mod tests {
                 ("notes.txt", None, "not-comic", "copy"),
             ]
         );
-        let mut last = Progress::default();
-        assert_eq!(copy_in(&root, &placed, &mut |p| last = p.clone()).unwrap(), 5);
-        assert_eq!((last.done, last.total), (5, 5));
+        assert_eq!(copy_in(&root, &placed, &mut |_| {}).unwrap(), 5);
         assert_eq!(std::fs::read(root.join("Manga/Vinland Saga/v02.cbz")).unwrap(), b"PK two");
         assert_eq!(std::fs::read(root.join("Manga/Berserk/Berserk v03.cbz")).unwrap(), b"three");
         let packed = crate::archive::open_zip(&root.join("Manga/Some Book/Some Book 01.cbz")).unwrap();
@@ -906,7 +936,7 @@ mod tests {
         assert!(src.join("Berserk bundle.zip").exists() && src.join("Some Book 01/1.jpg").exists(), "the originals stay");
         // Dropped again: all there already.
         // Named: everything goes into that one series, existing or new, and clashing names stay out.
-        let into = |name| plan(&conn, &root, gather_all(&paths[..1]), None, Some(manga), Some(name)).unwrap();
+        let into = |name| plan(&conn, &root, gather_all(&paths[..1], &root), None, Some(manga), Some(name)).unwrap();
         assert!(into(" BERSERK ").iter().all(|p| p.folder.as_deref() == Some("Manga/Berserk") && p.status == "add"));
         assert!(into("New: Name.").iter().all(|p| p.folder.as_deref() == Some("Manga/New Name") && p.status == "new-series"));
         assert!(into("..").iter().all(|p| p.status == "no-place"));
@@ -915,9 +945,9 @@ mod tests {
         std::fs::write(src.join("Two/A/01.cbz"), b"PK a").unwrap();
         std::fs::write(src.join("Two/B/01.cbz"), b"PK bigger").unwrap();
         let two = vec![src.join("Two").to_string_lossy().into_owned()];
-        let statuses: Vec<_> = plan(&conn, &root, gather_all(&two), None, Some(manga), Some("Two")).unwrap().iter().map(|p| p.status).collect();
+        let statuses: Vec<_> = plan(&conn, &root, gather_all(&two, &root), None, Some(manga), Some("Two")).unwrap().iter().map(|p| p.status).collect();
         assert_eq!(statuses, ["new-series", "name-taken"]);
-        let again = plan(&conn, &root, gather_all(&paths[..3]), None, Some(manga), None).unwrap();
+        let again = plan(&conn, &root, gather_all(&paths[..3], &root), None, Some(manga), None).unwrap();
         assert!(again.iter().all(|p| p.status == "exists"), "{:?}", again.iter().map(|p| p.status).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&base);
     }
