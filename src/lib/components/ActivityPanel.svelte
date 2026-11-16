@@ -3,7 +3,7 @@
   // with Pause, Cancel, Undo and the like. Opened from the chip in the top bar. Also here: the
   // notice when the comics drive stops answering, and when another AionComics window is busy.
   import { api, type Job } from "$lib/api";
-  import { bytes, checkDrive, clock, files, fraction, isOpen } from "$lib/files.svelte";
+  import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen } from "$lib/files.svelte";
   import { nav, undoableWith } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -44,7 +44,7 @@
     const o = j.outcome;
     if (j.state === "running") {
       const p = files.progress?.id === j.id ? files.progress : null;
-      const parts = [p?.current, j.total > 1 ? `${Math.min(j.done + 1, j.total)} of ${j.total}` : null];
+      const parts = [p?.current, j.total > 1 ? `${Math.min(doneOf(j) + 1, j.total)} of ${j.total}` : null];
       if (j.totalBytes > 50e6) parts.push(`${bytes((j.totalBytes * fraction(j)) | 0)} of ${bytes(j.totalBytes)}`);
       return parts.filter(Boolean).join(" · ");
     }
@@ -72,6 +72,15 @@
   async function retry(j: Job) {
     await api.jobRetry(j.id);
   }
+  /** Open where books went: the series in that folder, or its library. */
+  async function goTo(folder: string) {
+    files.panel = false;
+    const id = await api.seriesAt(folder).catch(() => null);
+    if (id != null) return nav.go({ name: "series", id });
+    const lib = folder.split("/")[0];
+    const c = (await api.nav()).collections.find((x) => x.name === lib);
+    if (c) nav.root({ name: "collection", id: c.id });
+  }
   async function undoJob(j: Job) {
     await undoableWith(`Putting back ${j.title}`, () => api.queueUndo({ job: j.id }, j.title), async () => {});
   }
@@ -96,7 +105,11 @@
       <Icon name={j.state === "paused" ? "pause" : j.state === "waiting" ? "lock" : bad ? "alert" : j.finished ? "check" : ICON[j.kind]} size={15} />
     </span>
     <div class="body">
-      <div class="t">{title(j)}</div>
+      {#if j.state === "done" && (j.kind === "add" || j.kind === "move") && j.outcome.folders?.length}
+        <button class="t open" title="Open it in AionComics" onclick={() => goTo(j.outcome.folders[0])}>{title(j)}</button>
+      {:else}
+        <div class="t">{title(j)}</div>
+      {/if}
       {#if detail(j)}<div class="d">{detail(j)}</div>{/if}
       {#if j.state === "running" || (j.state === "paused" && j.total > 1)}
         <div class="bar"><i style:transform="scaleX({fraction(j)})"></i></div>
@@ -121,6 +134,11 @@
             <button class="link" onclick={() => api.revealPath(j.outcome.failed[0].path!)}>Show the file</button>
           {/if}
           {#if j.canUndo}<button class="link" onclick={() => undoJob(j)}>Undo</button>{/if}
+          {#if (j.kind === "add" || j.kind === "move") && j.outcome.folders?.length && j.state === "done"}
+            {#each j.outcome.folders.slice(0, 3) as f, i (f)}
+              <button class="link go" title="Open it in AionComics" onclick={() => goTo(f)}>{j.outcome.folders.length > 1 ? `Open ${j.outcome.places[i].split(" › ").pop()}` : "Open it"}</button>
+            {/each}
+          {/if}
         {/if}
       </div>
     </div>
@@ -151,7 +169,7 @@
     {/if}
     <div class="foot">
       <span>One at a time, so the drive isn't overworked</span>
-      <button class="link" onclick={() => ((files.panel = false), nav.root({ name: "settings" }))}>All file changes</button>
+      <button class="link" onclick={() => ((files.panel = false), (files.toLog = true), nav.root({ name: "settings" }))}>All file changes</button>
     </div>
   </div>
 {/if}
@@ -236,6 +254,14 @@
     color: var(--text);
     font-size: 14px;
     line-height: 1.35;
+  }
+  button.t {
+    display: block;
+    text-align: left;
+  }
+  .open:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   .d {
     margin-top: 3px;

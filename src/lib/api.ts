@@ -616,6 +616,8 @@ export type Job = {
     skipped: JobNote[];
     failed: JobNote[];
     places: string[];
+    /** The same, as folders inside the comics folder ("DC/Saga"). */
+    folders: string[];
     log: number[];
   };
   canUndo: boolean;
@@ -680,6 +682,8 @@ export const api = {
   /** A new job for the books that failed in this one. */
   jobRetry: (id: number) => call<number>("job_retry", { id }),
   revealPath: (path: string) => call<void>("reveal_path", { path }),
+  /** The series kept in a folder of the comics folder, if any. */
+  seriesAt: (folder: string) => call<number | null>("series_at", { folder }),
   /** Undo a delete or move: a whole job, or one file log entry. Returns the job. */
   queueUndo: (t: { job?: number; entry?: number }, title: string) => call<number>("queue_undo", { job: t.job ?? null, entry: t.entry ?? null, title }),
   fileLog: () => call<FileLogEntry[]>("file_log"),

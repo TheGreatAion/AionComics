@@ -130,6 +130,9 @@ pub struct Outcome {
     pub failed: Vec<Note>,
     /// The series the books went into, for the summary.
     pub places: Vec<String>,
+    /// The same, as folders inside the comics folder ("DC/Saga"), to open them.
+    #[serde(default)]
+    pub folders: Vec<String>,
     /// Its entries in the file log, for Undo.
     pub log: Vec<i64>,
 }
@@ -524,9 +527,10 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 match result {
                     Ok(()) => {
                         out.added += 1;
-                        let place = item.dest.rsplit_once('/').map(|(d, _)| d.replace('/', " › ")).unwrap_or_default();
-                        if !out.places.contains(&place) {
-                            out.places.push(place);
+                        let folder = item.dest.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+                        if !out.folders.contains(&folder) {
+                            out.places.push(folder.replace('/', " › "));
+                            out.folders.push(folder);
                         }
                         out.log.push(log(conn, id, "added", &dest, Some(Path::new(&item.origin)), Some(item.size), &[])?);
                     }
@@ -646,9 +650,11 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                     Ok(()) => {
                         moved_in_db(conn, item)?;
                         out.moved += 1;
-                        let place = item.to.rsplit_once('/').map(|(d, _)| d.replace('/', " › ")).unwrap_or_default();
-                        if !out.places.contains(&place) {
-                            out.places.push(place);
+                        // A whole series' folder, or the folder a book went into.
+                        let folder = if item.book.is_none() { item.to.clone() } else { item.to.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() };
+                        if !out.folders.contains(&folder) {
+                            out.places.push(folder.replace('/', " › "));
+                            out.folders.push(folder);
                         }
                         let books: Vec<i64> = item.book.into_iter().collect();
                         out.log.push(log(conn, id, "moved", &to, Some(&from), None, &books)?);

@@ -1180,17 +1180,43 @@ fn job_retry(app: AppHandle, state: State<Shared>, id: i64) -> CmdResult<i64> {
 /// Show a file in Explorer (or its folder, if it's gone).
 #[tauri::command]
 fn reveal_path(path: String) -> CmdResult<()> {
-    let p = PathBuf::from(&path);
-    let mut cmd = std::process::Command::new("explorer");
-    if p.exists() {
-        cmd.arg(format!("/select,{}", p.display()));
+    let p = files::plain_path(Path::new(&path));
+    // Quoted as Explorer wants it: passed the usual way, a path with spaces makes it open your
+    // Documents (or the C: drive) instead.
+    let arg = if p.exists() {
+        format!("/select,\"{}\"", p.display())
     } else if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
-        cmd.arg(dir);
+        format!("\"{}\"", dir.display())
     } else {
         return Err("It's not there any more".into());
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("explorer").raw_arg(arg).spawn().map_err(err)?;
     }
-    cmd.spawn().map_err(err)?;
+    #[cfg(not(windows))]
+    let _ = arg;
     Ok(())
+}
+
+/// The series kept in a folder of the comics folder ("DC/Saga"), to open it after adding or moving.
+#[tauri::command]
+fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
+    use rusqlite::OptionalExtension;
+    let conn = state.conn.lock().unwrap();
+    let own: Option<i64> = conn.query_row("SELECT id FROM series WHERE rel_path=?1", [&folder], |r| r.get(0)).optional().map_err(err)?;
+    if own.is_some() {
+        return Ok(own);
+    }
+    // Books that joined a series whose place isn't that folder (a single book at the top, say).
+    conn.query_row(
+        "SELECT series_id FROM comics WHERE substr(rel_path, 1, length(?1) + 1) = ?1 || '/' LIMIT 1",
+        [&folder],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(err)
 }
 
 /// The file log, newest first.
@@ -2589,6 +2615,7 @@ pub fn run() {
             job_action,
             job_retry,
             reveal_path,
+            series_at,
             queue_undo,
             file_log,
             missing_list,
