@@ -1,4 +1,5 @@
 import { addItems } from "./add.svelte";
+import { files } from "./files.svelte";
 import { api, unitWord, type SeriesSummary } from "./api";
 import { lib, showMenu, undoableWith, type MenuItem } from "./state.svelte";
 
@@ -57,8 +58,18 @@ export function seriesMenu(e: MouseEvent, s: SeriesSummary, here: boolean) {
     { label: `Add ${unitWord(s.isManga, 2)}`, items: addItems({ series: s.id, title: name }) },
     { label: "Read as", items: readAsItems(s.reading, (r) => api.setSeriesReading(s.id, r)) },
     "separator",
+    { label: "Move to another library…", action: () => (files.move = { series: s.id, title: name, library: libraryOf(s.id) }) },
     { label: "Remove…", action: () => (removing.target = { series: s.id, title: name, detail: `${s.count.toLocaleString()} ${unitWord(s.isManga, s.count)}`, what: "its files", leaves: here }) },
   ]);
+}
+
+/** The library a series is in, from what's been loaded of the libraries. */
+let seriesHome = new Map<number, number>();
+export function noteLibrary(collection: number, series: number[]) {
+  for (const s of series) seriesHome.set(s, collection);
+}
+function libraryOf(series: number): number | undefined {
+  return seriesHome.get(series);
 }
 
 /** A library's menu, wherever it's right-clicked or its ⋯ pressed. */

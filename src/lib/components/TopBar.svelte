@@ -3,12 +3,16 @@
   import { lib, nav, search } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
   import { shortVersion, updates } from "$lib/updates.svelte";
+  import { chipText, files, fraction, headline } from "$lib/files.svelte";
   import { viewport, side, toggleSide } from "./SidePanel.svelte";
   import WindowControls from "./WindowControls.svelte";
 
   let scrolled = $state(false);
   const route = $derived(nav.current);
   const active = (id: number) => route.name === "collection" && route.id === id;
+  const job = $derived(headline());
+  const ringR = 7;
+  const ringC = 2 * Math.PI * ringR;
 </script>
 
 <svelte:window onscroll={() => (scrolled = window.scrollY > 24)} />
@@ -56,6 +60,20 @@
         <Icon name="arrived" size={15} />{shortVersion(updates.next.version)} is {updates.portable ? "out" : "ready"}
       </button>
     {/if}
+    <!-- Your files being added, deleted or moved: how far it's got, and the panel with the rest. -->
+    {#if !remote && job}
+      <button class="ready job-chip" class:on={files.panel} title="Files: what's happening and what's been done" onclick={() => (files.panel = !files.panel)}>
+        {#if job.state === "running"}
+          <svg class="ring" viewBox="0 0 18 18" aria-hidden="true">
+            <circle cx="9" cy="9" r={ringR} fill="none" stroke="rgb(var(--fg) / .18)" stroke-width="2" />
+            <circle cx="9" cy="9" r={ringR} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" transform="rotate(-90 9 9)" stroke-dasharray="{ringC * fraction(job)} {ringC}" />
+          </svg>
+        {:else}
+          <Icon name={job.state === "paused" ? "pause" : job.state === "waiting" ? "lock" : job.state === "stopped" || job.outcome.failed.length || job.state === "failed" ? "alert" : job.finished ? "check" : "arrived"} size={15} />
+        {/if}
+        {chipText(job)}
+      </button>
+    {/if}
     <button class="ico" title="Search (Ctrl K)" aria-label="Search" onclick={() => (search.open = true)}>
       <Icon name="search" size={17} />
     </button>
@@ -90,8 +108,16 @@
     font-size: 13px;
     white-space: nowrap;
   }
-  .ready:hover {
+  .ready:hover,
+  .ready.on {
     background: rgb(var(--fg) / 0.13);
+  }
+  .ring {
+    width: 17px;
+    height: 17px;
+  }
+  .ring circle:last-child {
+    transition: stroke-dasharray var(--normal) linear;
   }
   .gear {
     position: relative;

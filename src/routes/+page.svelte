@@ -27,6 +27,11 @@
   import WantToRead from "$lib/views/WantToRead.svelte";
   import Welcome from "$lib/views/Welcome.svelte";
   import UpdateSheet from "$lib/components/UpdateSheet.svelte";
+  import ActivityPanel from "$lib/components/ActivityPanel.svelte";
+  import MoveSheet from "$lib/components/MoveSheet.svelte";
+  import ReviewSheet from "$lib/components/ReviewSheet.svelte";
+  import StoppedSheet from "$lib/components/StoppedSheet.svelte";
+  import { startFiles } from "$lib/files.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { startUpdates, updates } from "$lib/updates.svelte";
 
@@ -45,6 +50,7 @@
       addEventListener("unhandledrejection", (e) => report(e.reason));
     }
     startUpdates().catch(() => {});
+    startFiles().catch(() => {});
     api.settings().then((s) => {
       lib.hasRoot = !!s.libraryRoot;
       lib.scanning = s.scanning;
@@ -238,7 +244,7 @@
 {#if sheets.editing !== null}{#key sheets.editing}<MetaEditor id={sheets.editing} />{/key}{/if}
 {#if sheets.matching}<Matcher seriesId={sheets.matching.seriesId} isManga={sheets.matching.isManga} name={sheets.matching.name} comicId={sheets.matching.comicId} label={sheets.matching.label} count={sheets.matching.count} />{/if}
 <ContextMenu />
-{#if !remote}<DropZone />{/if}
+{#if !remote}<DropZone /><ReviewSheet /><MoveSheet /><ActivityPanel /><StoppedSheet />{/if}
 <RemoveBox />
 <UndoBar />
 {#if updates.sheet}<UpdateSheet />{/if}

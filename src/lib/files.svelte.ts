@@ -1,0 +1,122 @@
+// File jobs as the window sees them: adding, deleting, moving and putting back, one at a time (see
+// jobs.rs), with the review before adding, Move to, and the drive's state.
+
+import { listen } from "@tauri-apps/api/event";
+import { api, remote, type AddPlan, type DriveStatus, type Job, type JobProgress } from "./api";
+import { lib } from "./state.svelte";
+
+export type ReviewTarget = { series: number | null; collection: number | null; title: string };
+
+export const files = $state({
+  jobs: [] as Job[],
+  /** The book the running job is on. */
+  progress: null as JobProgress | null,
+  /** The activity panel is open. */
+  panel: false,
+  drive: null as DriveStatus | null,
+  /** The review before adding: what was dropped or picked, where to, and its plan once worked out. */
+  review: null as null | { paths: string[]; target: ReviewTarget; plan?: AddPlan },
+  /** Move to: some books, or a whole series. */
+  move: null as null | { books?: number[]; series?: number; title: string; library?: number; seriesId?: number },
+  /** Stopped jobs already asked about this session. */
+  asked: [] as number[],
+});
+
+const OPEN = ["queued", "running", "paused", "waiting"];
+export const isOpen = (j: Job) => OPEN.includes(j.state);
+
+/** The job the chip in the top bar is about: one under way, else one stopped, else one that just ended. */
+export function headline(): Job | null {
+  const now = Date.now() / 1000;
+  return (
+    files.jobs.find((j) => j.state === "running") ??
+    files.jobs.find(isOpen) ??
+    files.jobs.find((j) => j.state === "stopped") ??
+    files.jobs.find((j) => j.finished && now - j.finished < 90 && j.state !== "cancelled") ??
+    null
+  );
+}
+
+/** "Adding 5 of 13", "Deleting", "Paused" and the like. */
+export function chipText(j: Job): string {
+  const verb = { add: "Adding", delete: "Deleting", move: "Moving", undo: "Putting back" }[j.kind];
+  if (j.state === "paused") return j.note === "drive" ? "Waiting for the drive" : j.note === "space" ? "Out of room" : "Paused";
+  if (j.state === "waiting") return "Waiting";
+  if (j.state === "stopped") return "Unfinished";
+  if (j.state === "queued") return `${verb} next`;
+  if (j.state === "running") return j.total > 1 ? `${verb} ${Math.min(j.done + 1, j.total)} of ${j.total}` : verb;
+  const o = j.outcome;
+  if (j.state === "failed" || o.failed.length) return o.failed.length ? `${o.failed.length} didn't work` : "Didn't work";
+  if (j.kind === "add") return `Added ${o.added}`;
+  if (j.kind === "delete") return `Deleted ${o.binned}`;
+  if (j.kind === "move") return `Moved ${o.moved}`;
+  return `Put back ${o.restored}`;
+}
+
+/** How far a job has got, 0 to 1, counting the book it's on. */
+export function fraction(j: Job): number {
+  if (!j.total) return 0;
+  const p = files.progress;
+  const per = j.totalBytes / j.total;
+  const part = p && p.id === j.id && per > 0 ? Math.min(1, p.bytes / per) : 0;
+  return Math.min(1, (j.done + part) / j.total);
+}
+
+let started = false;
+
+/** Once, when the app starts. */
+export async function startFiles() {
+  if (remote || started) return;
+  started = true;
+  const finished = new Set<number>();
+  const take = (jobs: Job[]) => {
+    // A job that's just ended has changed the library.
+    for (const j of jobs) {
+      if (j.finished && !finished.has(j.id)) {
+        if (finished.size || files.jobs.length) lib.version++;
+        finished.add(j.id);
+      }
+    }
+    files.jobs = jobs;
+    if (jobs.some((j) => j.state === "paused" && j.note === "drive")) checkDrive();
+  };
+  take(await api.jobs().catch(() => []));
+  // A test copy (AION_TEST_HOME) lets test scripts open the review and Move to without a file dialog.
+  api
+    .settings()
+    .then((s) => {
+      if (!s.testHome) return;
+      const w = window as unknown as Record<string, unknown>;
+      w.__aionFiles = files;
+      import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
+    })
+    .catch(() => {});
+  listen<Job[]>("jobs", (e) => take(e.payload));
+  listen<JobProgress>("job-progress", (e) => (files.progress = e.payload));
+  checkDrive();
+}
+
+let looking = false;
+export async function checkDrive() {
+  if (looking) return;
+  looking = true;
+  try {
+    files.drive = await api.driveStatus();
+  } finally {
+    looking = false;
+  }
+}
+
+/** "3.4 GB", "820 MB". */
+export function bytes(n: number): string {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
+  return `${Math.max(1, Math.round(n / 1e3))} KB`;
+}
+
+/** "2:14 PM", or "Nov 14" for another day. */
+export function clock(t: number): string {
+  const d = new Date(t * 1000);
+  const today = new Date().toDateString() === d.toDateString();
+  return today ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
