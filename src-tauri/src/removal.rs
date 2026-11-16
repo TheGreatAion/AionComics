@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
@@ -84,15 +84,6 @@ pub fn find(conn: &Connection, root: &Path, target: &Target) -> Result<Found> {
     Ok(out)
 }
 
-/// Forget books: their rows, and everything kept about them except your reading history. A later
-/// book could otherwise be given the same number, and with it these books' details.
-pub fn forget(conn: &Connection, books: &[i64]) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    forget_now(&tx, books)?;
-    tx.commit()?;
-    Ok(())
-}
-
 const ABOUT_A_BOOK: [&str; 12] = [
     "panels",
     "bookmarks",
@@ -117,14 +108,25 @@ fn forget_now(conn: &Connection, books: &[i64]) -> Result<()> {
     Ok(())
 }
 
-/// Everything kept about books that are gone, except your reading history.
+/// Everything kept about books that are gone, except your reading history. Books set aside as
+/// missing (see missing.rs) keep theirs until they're forgotten.
 pub fn clear_leftovers(conn: &Connection) -> Result<()> {
     for table in ABOUT_A_BOOK {
-        conn.execute(&format!("DELETE FROM {table} WHERE comic_id NOT IN (SELECT id FROM comics)"), [])?;
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE comic_id NOT IN (SELECT id FROM comics) AND comic_id NOT IN (SELECT id FROM missing)"),
+            [],
+        )?;
     }
-    // A series with no books left is about to go too.
-    conn.execute("DELETE FROM want_series WHERE series_id NOT IN (SELECT DISTINCT series_id FROM comics)", [])?;
-    conn.execute("DELETE FROM cv_new WHERE series_id NOT IN (SELECT DISTINCT series_id FROM comics)", [])?;
+    // A series with no books left is about to go too, unless it's missing.
+    for table in ["want_series", "cv_new"] {
+        conn.execute(
+            &format!(
+                "DELETE FROM {table} WHERE series_id NOT IN (SELECT DISTINCT series_id FROM comics)
+                 AND series_id NOT IN (SELECT id FROM missing_series)"
+            ),
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -145,51 +147,6 @@ pub fn hide(conn: &Connection, found: &Found, label: &str, now: i64) -> Result<(
     forget_now(conn, &found.books)?;
     tx.commit()?;
     Ok(())
-}
-
-/// Each place's full path, refusing anything that isn't strictly inside the comics folder.
-fn checked(root: &Path, place: &str) -> Result<std::path::PathBuf> {
-    if place.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
-        bail!("Refusing an odd place: {place}");
-    }
-    let full = root.join(place);
-    let real = std::fs::canonicalize(&full)?;
-    if real == std::fs::canonicalize(root)? || !real.starts_with(std::fs::canonicalize(root)?) {
-        bail!("Refusing to delete anything but what's inside the comics folder");
-    }
-    Ok(full)
-}
-
-/// Delete: each place goes through `bin`, and the books whose files are gone are forgotten, even if
-/// a later one couldn't go. The first failure comes back once that's done.
-pub fn delete(root: &Path, found: &Found, bin: &mut dyn FnMut(&Path) -> Result<()>) -> Result<()> {
-    for place in &found.places {
-        let full = match checked(root, place) {
-            Ok(full) => full,
-            // Already gone is what was wanted.
-            Err(_) if !root.join(place).exists() => continue,
-            Err(e) => return Err(e),
-        };
-        bin(&full)?;
-    }
-    // A series folder left with nothing in it would read as an empty library at the very top. This
-    // only ever removes an empty folder.
-    for folder in &found.folders {
-        let _ = std::fs::remove_dir(crate::intake::as_folder(&root.join(folder)));
-    }
-    Ok(())
-}
-
-/// The books of `found` that really are gone.
-pub fn gone(conn: &Connection, root: &Path, found: &Found) -> Result<Vec<i64>> {
-    let mut out = Vec::new();
-    for id in &found.books {
-        let rel: String = conn.query_row("SELECT rel_path FROM comics WHERE id=?1", [id], |r| r.get(0))?;
-        if !root.join(rel).exists() {
-            out.push(*id);
-        }
-    }
-    Ok(out)
 }
 
 /// One thing you've hidden, as Settings lists them.
@@ -302,54 +259,6 @@ mod tests {
         put_back(&conn, "Marvel", 100).unwrap();
         crate::scan::scan(&mut conn, &root).unwrap();
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM collections WHERE name='Marvel'"), 1);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn deleting_takes_exactly_what_was_asked() {
-        let (base, root, mut conn) = setup("delete");
-        let mut binned: Vec<String> = Vec::new();
-        let bin = |p: &Path, binned: &mut Vec<String>| -> Result<()> {
-            binned.push(p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/"));
-            if p.is_dir() { std::fs::remove_dir_all(p)? } else { std::fs::remove_file(p)? }
-            Ok(())
-        };
-
-        // A series of loose books has no folder: only its own files go.
-        let hulk = series(&conn, "Marvel/Hulk");
-        let found = find(&conn, &root, &Target::Series(hulk)).unwrap();
-        delete(&root, &found, &mut |p| bin(p, &mut binned)).unwrap();
-        assert_eq!(binned, ["Marvel/Hulk 001.cbz", "Marvel/Hulk 002.cbz"]);
-        forget(&conn, &gone(&conn, &root, &found).unwrap()).unwrap();
-        assert!(root.join("Marvel/Thor").exists());
-
-        // A series with a folder goes as that folder.
-        binned.clear();
-        let thor = series(&conn, "Marvel/Thor");
-        let found = find(&conn, &root, &Target::Series(thor)).unwrap();
-        delete(&root, &found, &mut |p| bin(p, &mut binned)).unwrap();
-        assert_eq!(binned, ["Marvel/Thor"]);
-        forget(&conn, &gone(&conn, &root, &found).unwrap()).unwrap();
-
-        // The library with no folder of its own never means the comics folder itself.
-        binned.clear();
-        let top: i64 = conn.query_row("SELECT id FROM collections WHERE at_top<>0", [], |r| r.get(0)).unwrap();
-        let found = find(&conn, &root, &Target::Library(top)).unwrap();
-        delete(&root, &found, &mut |p| bin(p, &mut binned)).unwrap();
-        binned.sort();
-        assert_eq!(binned, ["Maus.cbz", "Saga"]);
-        assert!(root.is_dir());
-
-        // Nothing outside the comics folder, or the folder itself.
-        std::fs::write(base.join("outside.cbz"), b"PK").unwrap();
-        for place in ["../outside.cbz", "", ".", "Marvel/.."] {
-            let found = Found { books: vec![], places: vec![place.to_string()], folders: vec![] };
-            assert!(delete(&root, &found, &mut |_| panic!("must not get here")).is_err(), "{place}");
-        }
-        assert!(base.join("outside.cbz").exists());
-        forget(&conn, &gone(&conn, &root, &find(&conn, &root, &Target::Library(top)).unwrap()).unwrap()).unwrap();
-        crate::scan::scan(&mut conn, &root).unwrap();
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM comics"), 0);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

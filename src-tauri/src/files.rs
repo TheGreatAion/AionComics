@@ -1,0 +1,433 @@
+//! The one way AionComics changes anything in the comics folder. Everything that adds, moves or
+//! throws away a file goes through here, so the rules live in one place:
+//!
+//! - nothing outside the comics folder is touched, except an original you asked to have put in the
+//!   Recycle Bin after it was copied in;
+//! - nothing is ever overwritten: a new file is written under a temporary name, made sure of on the
+//!   drive, checked that it opens, and only then given its name, and only if that name is free;
+//! - nothing is deleted for good: files go to the Recycle Bin, and only when it has room for them
+//!   without pushing out what's already in it (a full Recycle Bin quietly deletes its oldest things).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+
+/// The temporary name a file is written under until it's checked. Never seen as a comic by a scan.
+pub fn part_path(dest: &Path) -> PathBuf {
+    let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    dest.with_file_name(format!("{name}.aion-part"))
+}
+
+/// `path` resolved, refusing anything that isn't strictly inside `root`. For a path that doesn't
+/// exist yet, its nearest existing folder is what's checked.
+pub fn inside(root: &Path, path: &Path) -> Result<PathBuf> {
+    let root_real = std::fs::canonicalize(root).with_context(|| format!("The comics folder ({}) isn't available", root.display()))?;
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        match probe.parent() {
+            Some(p) => probe = p.to_path_buf(),
+            None => bail!("Refusing an odd place: {}", path.display()),
+        }
+    }
+    let real = std::fs::canonicalize(&probe)?;
+    if !real.starts_with(&root_real) || (real == root_real && probe == path) {
+        bail!("Refusing to change anything but what's inside the comics folder");
+    }
+    Ok(path.to_path_buf())
+}
+
+/// A relative place inside the comics folder ("DC/Batman/Batman 001.cbz"), refusing `..` and the like.
+pub fn rel_ok(rel: &str) -> Result<()> {
+    if rel.is_empty() || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || rel.contains('\\') || rel.contains(':') {
+        bail!("Refusing an odd place: {rel}");
+    }
+    Ok(())
+}
+
+const RESERVED: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3",
+    "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Longest whole path Explorer and most programs cope with.
+pub const LONGEST_PATH: usize = 259;
+
+/// What's wrong with a file name for Windows, and a name the copy could be given instead (the
+/// original keeps its own). `room` is how many characters the name can take before the whole path
+/// is too long.
+pub fn bad_name(name: &str, room: usize) -> Option<(&'static str, String)> {
+    let path = Path::new(name);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let clean: String = stem.chars().map(|c| if c < ' ' || "<>:\"/\\|?*".contains(c) { ' ' } else { c }).collect();
+    let mut fixed = clean.trim_end_matches(['.', ' ']).trim_start().to_string();
+    let first = fixed.split(['.', ' ']).next().unwrap_or("").to_ascii_uppercase();
+    let mut why = None;
+    if clean != stem {
+        why = Some("has characters Windows doesn't allow");
+    }
+    if fixed.len() != clean.len() {
+        why = why.or(Some("ends with a dot or a space"));
+    }
+    if RESERVED.contains(&first.as_str()) {
+        why = why.or(Some("is a name Windows keeps for itself"));
+        fixed = format!("{fixed} (book)");
+    }
+    if fixed.is_empty() {
+        fixed = "Book".into();
+    }
+    if fixed.chars().count() + ext.chars().count() > room {
+        why = why.or(Some("makes the whole path too long for Windows"));
+        let keep = room.saturating_sub(ext.chars().count()).max(8);
+        fixed = fixed.chars().take(keep).collect::<String>().trim_end_matches(['.', ' ']).to_string();
+    }
+    why.map(|w| (w, format!("{fixed}{ext}")))
+}
+
+/// Write a new file at `dest` with `write` (which fills the path it's given), then make sure of it
+/// on the drive, check it opens as a comic, and give it its name, only if nothing has that name.
+/// `noted` hears the temporary name first, so an unfinished one can be cleaned up after a crash.
+pub fn write_new(dest: &Path, noted: &mut dyn FnMut(&Path), write: &mut dyn FnMut(&Path) -> Result<()>) -> Result<()> {
+    if dest.exists() {
+        bail!("Something is already called that there");
+    }
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(crate::intake::as_folder(dir))?;
+    }
+    let part = part_path(dest);
+    noted(&part);
+    let done = (|| -> Result<()> {
+        write(&part)?;
+        std::fs::File::options().write(true).open(&part)?.sync_all()?;
+        check_opens(&part)?;
+        rename_new(&part, dest)
+    })();
+    if done.is_err() {
+        // Only ever our own unfinished file.
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+/// A comic file that can be read: its pages can be listed.
+pub fn check_opens(path: &Path) -> Result<()> {
+    let listing = crate::archive::list(path).context("The copy couldn't be read")?;
+    if listing.pages.is_empty() {
+        bail!("The copy has no pages");
+    }
+    Ok(())
+}
+
+/// Give a file or folder a new name or place on the same drive, failing (never replacing) if
+/// something is already there.
+pub fn rename_new(from: &Path, to: &Path) -> Result<()> {
+    if to.exists() {
+        bail!("Something is already called that there");
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+        // No MOVEFILE_REPLACE_EXISTING: Windows itself refuses if the name is taken.
+        unsafe { MoveFileExW(&HSTRING::from(from.as_os_str()), &HSTRING::from(to.as_os_str()), MOVE_FILE_FLAGS(0)) }
+            .with_context(|| format!("Couldn't move {}", from.display()))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to)?;
+        Ok(())
+    }
+}
+
+/// Remove a folder, only when it has nothing in it.
+pub fn remove_if_empty(dir: &Path) -> bool {
+    std::fs::remove_dir(crate::intake::as_folder(dir)).is_ok()
+}
+
+// ---------- the drive ----------
+
+/// The drive a path is on, as Windows knows it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Drive {
+    /// "H:"
+    pub letter: String,
+    /// "Samsung_T5"
+    pub label: String,
+    /// Windows' number for the drive, the same whatever letter it gets.
+    pub serial: u32,
+    pub free: u64,
+}
+
+fn drive_root(path: &Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    let b = s.as_bytes();
+    (b.len() >= 2 && b[1] == b':').then(|| format!("{}:\\", &s[..1].to_ascii_uppercase()))
+}
+
+#[cfg(windows)]
+pub fn drive(path: &Path) -> Option<Drive> {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetVolumeInformationW};
+    let root = drive_root(path)?;
+    let mut label = [0u16; 261];
+    let mut serial = 0u32;
+    unsafe { GetVolumeInformationW(&HSTRING::from(&root), Some(&mut label), Some(&mut serial), None, None, None) }.ok()?;
+    let mut free = 0u64;
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(&root), Some(&mut free), None, None) }.ok()?;
+    let end = label.iter().position(|c| *c == 0).unwrap_or(label.len());
+    Some(Drive { letter: root[..2].to_string(), label: String::from_utf16_lossy(&label[..end]), serial, free })
+}
+
+#[cfg(not(windows))]
+pub fn drive(_: &Path) -> Option<Drive> {
+    None
+}
+
+/// The drive with this number, if it's plugged in under any letter.
+pub fn find_drive(serial: u32) -> Option<Drive> {
+    ('C'..='Z').filter_map(|l| drive(Path::new(&format!("{l}:\\")))).find(|d| d.serial == serial)
+}
+
+/// Whether the comics folder answers within a few seconds. A sleeping or failing drive can hang
+/// any look at it, so the look happens on its own thread.
+pub fn answers(root: &Path) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let root = root.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = tx.send(root.is_dir() && std::fs::read_dir(&root).is_ok());
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap_or(false)
+}
+
+/// Room always left spare on a drive after copying.
+pub const SPARE: u64 = 2 << 30;
+
+// ---------- the Recycle Bin ----------
+
+/// A drive's Recycle Bin.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Bin {
+    pub letter: String,
+    /// How much it holds, when that could be found.
+    pub capacity: Option<u64>,
+    /// How much is in it now.
+    pub used: u64,
+    /// Why it can't take anything at all ("off", "none" for a drive without one).
+    pub missing: Option<&'static str>,
+}
+
+impl Bin {
+    /// Whether `bytes` more fit without pushing anything out. An unknown size is taken as the
+    /// smallest Windows would give it.
+    pub fn fits(&self, bytes: u64) -> bool {
+        self.missing.is_none() && self.used + bytes <= self.capacity.unwrap_or(0)
+    }
+}
+
+#[cfg(windows)]
+pub fn bin(path: &Path) -> Bin {
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeNameForVolumeMountPointW};
+    use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
+    let root = drive_root(path).unwrap_or_default();
+    let mut out = Bin { letter: root.get(..2).unwrap_or("").to_string(), capacity: None, used: 0, missing: None };
+    let h = HSTRING::from(&root);
+    // Fixed drives have one; removable sticks, network drives and the like don't.
+    const DRIVE_FIXED: u32 = 3;
+    if unsafe { GetDriveTypeW(&h) } != DRIVE_FIXED {
+        out.missing = Some("none");
+        return out;
+    }
+    let mut info = SHQUERYRBINFO { cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
+    if unsafe { SHQueryRecycleBinW(&h, &mut info) }.is_ok() {
+        out.used = info.i64Size.max(0) as u64;
+    }
+    // Its size is kept per drive, under the drive's own name.
+    let mut name = [0u16; 64];
+    if unsafe { GetVolumeNameForVolumeMountPointW(&h, &mut name) }.is_ok() {
+        let s = String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(0)]);
+        if let (Some(a), Some(b)) = (s.find('{'), s.rfind('}')) {
+            let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{}", &s[a..=b]);
+            if let Ok(k) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).open_subkey(key) {
+                if k.get_value::<u32, _>("NukeOnDelete").unwrap_or(0) != 0 {
+                    out.missing = Some("off");
+                }
+                if let Ok(mb) = k.get_value::<u32, _>("MaxCapacity") {
+                    out.capacity = Some(u64::from(mb) << 20);
+                }
+            }
+        }
+    }
+    if out.capacity.is_none() {
+        // Windows' own starting size: about a twentieth of the drive.
+        let mut total = 0u64;
+        if unsafe { GetDiskFreeSpaceExW(&h, None, Some(&mut total), None) }.is_ok() {
+            out.capacity = Some(total / 20);
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn bin(_: &Path) -> Bin {
+    Bin { letter: String::new(), capacity: None, used: 0, missing: Some("none") }
+}
+
+/// Put one file or folder in the Recycle Bin, trying again a few times while another program
+/// has it open. The room was checked beforehand, for everything going at once.
+pub fn recycle(path: &Path) -> Result<()> {
+    let mut last = None;
+    for wait in [0u64, 400, 1200, 2500] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        match trash::delete(path) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+        if !path.exists() {
+            return Ok(());
+        }
+    }
+    bail!("Couldn't put {} in the Recycle Bin ({}). Another program may have it open.", path.display(), last.map(|e| e.to_string()).unwrap_or_default())
+}
+
+/// Bring files back from the Recycle Bin to where they were. Returns how many came back.
+#[cfg(windows)]
+pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
+    let wanted: std::collections::HashSet<String> = paths.iter().map(|p| p.to_string_lossy().to_lowercase()).collect();
+    let mut items: Vec<trash::TrashItem> = trash::os_limited::list()?
+        .into_iter()
+        .filter(|i| wanted.contains(&i.original_path().to_string_lossy().to_lowercase()))
+        .collect();
+    // The newest of each, if the same place was thrown away more than once.
+    items.sort_by_key(|i| std::cmp::Reverse(i.time_deleted));
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|i| seen.insert(i.original_path().to_string_lossy().to_lowercase()));
+    // Something new at the old place stays: nothing is overwritten.
+    items.retain(|i| !i.original_path().exists());
+    let n = items.len();
+    if n > 0 {
+        trash::os_limited::restore_all(items)?;
+    }
+    Ok(n)
+}
+
+#[cfg(not(windows))]
+pub fn unrecycle(_: &[PathBuf]) -> Result<usize> {
+    bail!("Not on this system")
+}
+
+// ---------- staying awake ----------
+
+/// Keeps the PC from sleeping while it's held (a sleeping PC drops a USB drive mid-copy).
+pub struct Awake;
+
+impl Awake {
+    pub fn hold() -> Awake {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        }
+        Awake
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+}
+
+// ---------- telling books apart ----------
+
+/// A quick fingerprint of a file: its size and a checksum of its first and last 16 KB. Enough to
+/// know a book again after it was moved or renamed, without reading it all.
+pub fn fingerprint(path: &Path) -> Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const SPAN: u64 = 16 << 10;
+    let mut f = std::fs::File::open(path)?;
+    let size = f.metadata()?.len();
+    let mut h = crc32fast::Hasher::new();
+    let mut buf = vec![0u8; SPAN as usize];
+    let n = f.read(&mut buf)?;
+    h.update(&buf[..n]);
+    if size > SPAN * 2 {
+        f.seek(SeekFrom::Start(size - SPAN))?;
+        let n = f.read(&mut buf)?;
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{size}-{:08x}", h.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_windows_wont_take() {
+        assert!(bad_name("Saga 001.cbz", 200).is_none());
+        let (why, fixed) = bad_name("CON v01.cbz", 200).unwrap();
+        assert_eq!((why, fixed.as_str()), ("is a name Windows keeps for itself", "CON v01 (book).cbz"));
+        assert_eq!(bad_name("What?.cbz", 200).unwrap().1, "What.cbz");
+        assert_eq!(bad_name("Trailing. .cbz", 200).unwrap().1, "Trailing.cbz");
+        let (why, fixed) = bad_name("A very long name indeed.cbz", 15).unwrap();
+        assert_eq!(why, "makes the whole path too long for Windows");
+        assert!(fixed.ends_with(".cbz") && fixed.chars().count() <= 15, "{fixed}");
+    }
+
+    #[test]
+    fn never_overwrites_or_leaves_parts() {
+        let base = std::env::temp_dir().join(format!("aion-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dest = base.join("Saga 001.cbz");
+        std::fs::write(&dest, b"mine").unwrap();
+        let mut noted = |_: &Path| {};
+        assert!(write_new(&dest, &mut noted, &mut |p| Ok(std::fs::write(p, b"theirs")?)).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"mine", "never overwrites");
+        // Something that isn't a comic is caught before it gets its name, and cleaned up.
+        let other = base.join("Saga 002.cbz");
+        assert!(write_new(&other, &mut noted, &mut |p| Ok(std::fs::write(p, b"not a comic")?)).is_err());
+        assert!(!other.exists() && !part_path(&other).exists());
+        // A real one goes in.
+        let good = base.join("Saga 003.cbz");
+        write_new(&good, &mut noted, &mut |p| {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(p)?);
+            z.start_file("001.jpg", zip::write::SimpleFileOptions::default())?;
+            std::io::Write::write_all(&mut z, b"jpeg")?;
+            z.finish()?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(good.exists() && !part_path(&good).exists());
+        // Moving onto a taken name fails and leaves both.
+        assert!(rename_new(&good, &dest).is_err());
+        assert!(good.exists() && std::fs::read(&dest).unwrap() == b"mine");
+        assert!(inside(&base, &base).is_err(), "the comics folder itself is off limits");
+        assert!(inside(&base, &base.join("x/y.cbz")).is_ok());
+        assert!(inside(&base.join("x"), &base.join("y.cbz")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn fingerprints_tell_files_apart() {
+        let base = std::env::temp_dir().join(format!("aion-fp-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::write(&a, vec![1u8; 100_000]).unwrap();
+        std::fs::write(&b, vec![2u8; 100_000]).unwrap();
+        assert_ne!(fingerprint(&a).unwrap(), fingerprint(&b).unwrap());
+        std::fs::copy(&a, &b).unwrap();
+        assert_eq!(fingerprint(&a).unwrap(), fingerprint(&b).unwrap());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

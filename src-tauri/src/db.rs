@@ -222,6 +222,8 @@ fn migrate(conn: &Connection) -> Result<()> {
         )?;
     }
     crate::ratings::migrate(conn)?;
+    crate::missing::migrate(conn)?;
+    crate::jobs::migrate(conn)?;
     Ok(())
 }
 
