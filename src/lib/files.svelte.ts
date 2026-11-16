@@ -20,6 +20,10 @@ export const files = $state({
   move: null as null | { books?: number[]; series?: number; title: string; library?: number; seriesId?: number },
   /** Stopped jobs already asked about this session. */
   asked: [] as number[],
+  /** Settings opens at the file log (from "All file changes"). */
+  toLog: false,
+  /** Now, in seconds, a little behind: what's recent in the chip is worked out from it. */
+  now: Math.floor(Date.now() / 1000),
 });
 
 const OPEN = ["queued", "running", "paused", "waiting"];
@@ -27,7 +31,7 @@ export const isOpen = (j: Job) => OPEN.includes(j.state);
 
 /** The job the chip in the top bar is about: one under way, else one stopped, else one that just ended. */
 export function headline(): Job | null {
-  const now = Date.now() / 1000;
+  const now = files.now;
   return (
     files.jobs.find((j) => j.state === "running") ??
     files.jobs.find(isOpen) ??
@@ -37,6 +41,12 @@ export function headline(): Job | null {
   );
 }
 
+/** How many books a job has finished: the live count while it runs. */
+export function doneOf(j: Job): number {
+  const p = files.progress;
+  return p && p.id === j.id && j.state === "running" ? Math.max(j.done, p.done) : j.done;
+}
+
 /** "Adding 5 of 13", "Deleting", "Paused" and the like. */
 export function chipText(j: Job): string {
   const verb = { add: "Adding", delete: "Deleting", move: "Moving", undo: "Putting back" }[j.kind];
@@ -44,7 +54,7 @@ export function chipText(j: Job): string {
   if (j.state === "waiting") return "Waiting";
   if (j.state === "stopped") return "Unfinished";
   if (j.state === "queued") return `${verb} next`;
-  if (j.state === "running") return j.total > 1 ? `${verb} ${Math.min(j.done + 1, j.total)} of ${j.total}` : verb;
+  if (j.state === "running") return j.total > 1 ? `${verb} ${Math.min(doneOf(j) + 1, j.total)} of ${j.total}` : verb;
   const o = j.outcome;
   if (j.state === "failed" || o.failed.length) return o.failed.length ? `${o.failed.length} didn't work` : "Didn't work";
   if (j.kind === "add") return `Added ${o.added}`;
@@ -59,7 +69,7 @@ export function fraction(j: Job): number {
   const p = files.progress;
   const per = j.totalBytes / j.total;
   const part = p && p.id === j.id && per > 0 ? Math.min(1, p.bytes / per) : 0;
-  return Math.min(1, (j.done + part) / j.total);
+  return Math.min(1, (doneOf(j) + part) / j.total);
 }
 
 let started = false;
@@ -93,6 +103,7 @@ export async function startFiles() {
     .catch(() => {});
   listen<Job[]>("jobs", (e) => take(e.payload));
   listen<JobProgress>("job-progress", (e) => (files.progress = e.payload));
+  setInterval(() => (files.now = Math.floor(Date.now() / 1000)), 5000);
   checkDrive();
 }
 
