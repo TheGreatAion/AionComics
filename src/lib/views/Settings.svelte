@@ -166,8 +166,11 @@
   $effect(() => {
     api.storage().then((v) => (storage = v));
     getVersion().then((v) => (version = v));
-    // Here from the gear's dot: straight to the update.
-    if (updates.next) setTimeout(() => sections.updates?.scrollIntoView({ block: "start" }), 50);
+    // Here from the gear's dot: straight to the update. From the files panel: to the file log.
+    if (files.toLog) {
+      files.toLog = false;
+      setTimeout(() => sections.files?.scrollIntoView({ block: "start" }), 80);
+    } else if (updates.next) setTimeout(() => sections.updates?.scrollIntoView({ block: "start" }), 50);
   });
 
   // ---------- sections and the jump bar ----------
@@ -177,6 +180,7 @@
     { id: "guided", icon: "guided", name: "Guided View" },
     { id: "keys", icon: "keyboard", name: "Keyboard" },
     { id: "library", icon: "folder", name: "Library" },
+    { id: "files", icon: "arrived", name: "Files" },
     { id: "updates", icon: "arrived", name: "Updates" },
     { id: "details", icon: "fetch", name: "Details" },
     { id: "remote", icon: "phone", name: "Devices" },
@@ -597,11 +601,42 @@
                 </div>
               {/each}
             {/if}
-            {#if missingItems.length}
-              <div class="row open">
-                <div class="lbl">Missing files<small>These books' files aren't where they were. Their place, bookmarks and details are kept, and they come back by themselves if the files turn up again, even in another folder.</small></div>
-                <button class="link" onclick={rescan} disabled={lib.scanning}>Look again</button>
+            <div class="row">
+              <div class="lbl">Watch for new comics<small>Adds books as soon as they land in the folder</small></div>
+              {@render toggle(s.options.watchFolder, () => setOption("watchFolder", !s!.options.watchFolder), "Watch for new comics")}
+            </div>
+            {#if s.yacreader}
+              <div class="row">
+                <div class="lbl">Send my reading to YACReader<small>{yacLine}</small></div>
+                {@render toggle(s.options.yacreaderSync, () => setYacreaderSync(!s!.options.yacreaderSync), "Send my reading to YACReader")}
               </div>
+            {/if}
+            <button class="row go" onclick={() => nav.go({ name: "duplicates" })}>
+              <div class="lbl">Duplicates<small>Books that may be in your library twice</small></div>
+              <span class="ico"><Icon name="chevronRight" size={17} /></span>
+            </button>
+            <button class="row go" onclick={() => nav.go({ name: "health" })}>
+              <div class="lbl">Library check<small>Find books that won't open: missing, damaged or empty files, and covers that won't load</small></div>
+              <span class="ico"><Icon name="chevronRight" size={17} /></span>
+            </button>
+          </section>
+        </div>
+      </div>
+
+
+      <!-- Your files: what's missing, and everything done to them. Full width: the log is long. -->
+      <div class="cols">
+        <section class="wide files-sec" bind:this={sections.files}>
+          <div class="caption">Files</div>
+          <div class="files-cols">
+            <div>
+            <div class="row open">
+              <div class="lbl">Missing files<small>Books whose files aren't where they were. Their place, bookmarks and details are kept for 30 days, and they come back by themselves if the files turn up again, even in another folder.</small></div>
+              <button class="link" onclick={rescan} disabled={lib.scanning}>Look again</button>
+            </div>
+            {#if !missingItems.length}
+              <p class="fine quiet">Nothing's missing.</p>
+            {:else}
               {#each missingItems.slice(0, 30) as m (m.id)}
                 <div class="row book">
                   <div class="lbl">
@@ -618,10 +653,14 @@
               {/each}
               {#if missingItems.length > 30}<p class="fine more">and {missingItems.length - 30} more</p>{/if}
             {/if}
-            {#if logItems.length}
-              <div class="row open">
-                <div class="lbl">File changes<small>Every file AionComics added to your comics folder, moved, or put in the Recycle Bin. It never renames or overwrites anything.</small></div>
-              </div>
+            </div>
+            <div>
+            <div class="row open">
+              <div class="lbl">File changes<small>Every file AionComics added to your comics folder, moved, or put in the Recycle Bin. It never renames or overwrites anything.</small></div>
+            </div>
+            {#if !logItems.length}
+              <p class="fine quiet">Nothing yet. Books you add, move or delete here are listed as it happens.</p>
+            {:else}
               <div class="filters" role="radiogroup" aria-label="Show">
                 {#each [["all", "All"], ["added", "Added"], ["moved", "Moved"], ["binned", "Recycle Bin"], ["restored", "Put back"]] as [k, label] (k)}
                   <button class:on={logFilter === k} role="radio" aria-checked={logFilter === k} onclick={() => (logFilter = k as typeof logFilter)}>{label}</button>
@@ -649,26 +688,9 @@
                 <button class="link more" onclick={() => (logAll = !logAll)}>{logAll ? "Show fewer" : `Show all ${logShown.length}`}</button>
               {/if}
             {/if}
-            <div class="row">
-              <div class="lbl">Watch for new comics<small>Adds books as soon as they land in the folder</small></div>
-              {@render toggle(s.options.watchFolder, () => setOption("watchFolder", !s!.options.watchFolder), "Watch for new comics")}
             </div>
-            {#if s.yacreader}
-              <div class="row">
-                <div class="lbl">Send my reading to YACReader<small>{yacLine}</small></div>
-                {@render toggle(s.options.yacreaderSync, () => setYacreaderSync(!s!.options.yacreaderSync), "Send my reading to YACReader")}
-              </div>
-            {/if}
-            <button class="row go" onclick={() => nav.go({ name: "duplicates" })}>
-              <div class="lbl">Duplicates<small>Books that may be in your library twice</small></div>
-              <span class="ico"><Icon name="chevronRight" size={17} /></span>
-            </button>
-            <button class="row go" onclick={() => nav.go({ name: "health" })}>
-              <div class="lbl">Library check<small>Find books that won't open: missing, damaged or empty files, and covers that won't load</small></div>
-              <span class="ico"><Icon name="chevronRight" size={17} /></span>
-            </button>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
       <div class="cols">
@@ -1004,6 +1026,18 @@
   }
   .wide {
     grid-column: 1 / -1;
+  }
+  /* Files: what's missing beside the log of changes. */
+  .files-cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    gap: 0 56px;
+    align-items: start;
+  }
+  .quiet {
+    margin: 2px 0 14px;
+    color: var(--text-3);
+    font-size: 13px;
   }
   section {
     margin-top: 44px;

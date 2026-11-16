@@ -250,6 +250,11 @@ pub fn list(conn: &Connection) -> Result<Vec<Missing>> {
         });
         let parts: Vec<&str> = rel.split('/').collect();
         let series = parts[..parts.len().saturating_sub(1)].join(" › ");
+        // "#1" on its own says nothing here: "Batman #1".
+        let label = match parts.len().checked_sub(2).map(|i| parts[i]) {
+            Some(name) if label.chars().count() <= 12 && !label.to_lowercase().contains(&name.to_lowercase()) => format!("{name} {label}"),
+            _ => label,
+        };
         out.push(Missing { id, label, series, rel_path: rel, since, until: since + KEEP_SECS, reason });
     }
     Ok(out)

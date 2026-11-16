@@ -6,6 +6,7 @@
   import { bytes, files } from "$lib/files.svelte";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import SeriesPicker from "./SeriesPicker.svelte";
 
   const review = $derived(files.review);
   let plan = $state<AddPlan | null>(null);
@@ -87,31 +88,27 @@
     }
   }
 
-  // "Change": send a group's books to another series, existing or new.
-  let changing = $state<string | null>(null);
-  let changeTo = $state("");
-  let library = $state<SeriesSummary[]>([]);
-  const libraryId = $derived.by(() => {
-    if (review?.target.collection) return review.target.collection;
-    const top = (changing ?? groups[0]?.folder ?? "").split("/")[0];
-    return lib.collections.find((c) => c.name === top)?.id ?? null;
-  });
-  async function startChange(folder: string) {
-    changing = folder;
-    changeTo = nameOf(folder);
-    library = libraryId ? (await api.collection(libraryId)).series : [];
+  // "Change": send a group's books, or one book, to another series or a new one, in any library.
+  let changing = $state<{ indices: number[]; title: string; folder: string } | null>(null);
+  let pickLibrary = $state<number | null>(null);
+  let pickSeries = $state<SeriesSummary | null>(null);
+  let pickName = $state<string | null>(null);
+  let opened = $state<string[]>([]);
+  function startChange(indices: number[], title: string, folder: string) {
+    const top = folder.split("/")[0];
+    pickLibrary = lib.collections.find((c) => c.name === top)?.id ?? review?.target.collection ?? lib.collections[0]?.id ?? null;
+    pickSeries = null;
+    pickName = null;
+    changing = { indices, title, folder };
   }
-  const matches = $derived(
-    changeTo.trim().length < 1 ? [] : library.filter((s) => s.name.toLowerCase().includes(changeTo.trim().toLowerCase())).slice(0, 6),
-  );
-  async function changeGroup(series: SeriesSummary | null) {
-    if (!plan || !review || !changing) return;
-    const indices = groups.find((g) => g.folder === changing)?.books.map((b) => b.index) ?? [];
+  const pickTarget = $derived(pickSeries?.name ?? pickName ?? "");
+  async function applyChange() {
+    if (!plan || !review || !changing || !pickTarget) return;
     try {
-      plan = await api.planAdd(review.paths, review.target.series, libraryId, null, plan.id, {
-        indices,
-        series: series?.id ?? null,
-        name: series ? null : changeTo.trim(),
+      plan = await api.planAdd(review.paths, review.target.series, pickLibrary, null, plan.id, {
+        indices: changing.indices,
+        series: pickSeries?.id ?? null,
+        name: pickSeries ? null : pickName,
       });
       changing = null;
     } catch (e) {
@@ -126,10 +123,6 @@
       if (changing) changing = null;
       else close();
     }
-  }
-  function focus(el: HTMLElement) {
-    (el as HTMLInputElement).select?.();
-    el.focus();
   }
 </script>
 
@@ -229,23 +222,29 @@
                 <div class="where">{g.isNew ? `A new folder: ${where(g.folder)}` : where(g.folder)}</div>
               </div>
               <div class="right">
-                <span class="n">{g.books.length} {g.books.length === 1 ? "book" : "books"}</span>
-                {#if changing !== g.folder}<button class="link" onclick={() => startChange(g.folder)}>Change</button>{/if}
+                <button
+                  class="n"
+                  aria-expanded={opened.includes(g.folder)}
+                  title="Show each book, to send one somewhere else"
+                  onclick={() => (opened = opened.includes(g.folder) ? opened.filter((f) => f !== g.folder) : [...opened, g.folder])}
+                >
+                  {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
+                </button>
+                <button class="link" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}>Change</button>
               </div>
-              {#if changing === g.folder}
-                <div class="change">
-                  <input bind:value={changeTo} use:focus spellcheck="false" placeholder="A series, or a new name" onkeydown={(e) => e.key === "Enter" && changeGroup(matches.find((m) => m.name.toLowerCase() === changeTo.trim().toLowerCase()) ?? null)} />
-                  <div class="opts">
-                    {#each matches as s (s.id)}
-                      <button class="opt" onclick={() => changeGroup(s)}>{s.name}<span>{s.count} {s.count === 1 ? "book" : "books"}</span></button>
-                    {/each}
-                    {#if changeTo.trim() && !matches.some((m) => m.name.toLowerCase() === changeTo.trim().toLowerCase())}
-                      <button class="opt" onclick={() => changeGroup(null)}><Icon name="plus" size={13} />New series called "{changeTo.trim()}"</button>
-                    {/if}
-                  </div>
+              {#if opened.includes(g.folder)}
+                <div class="books">
+                  {#each g.books as b (b.index)}
+                    <div class="book">
+                      <span class="cov small"><img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} /></span>
+                      <span class="bn">{b.fileName}</span>
+                      <span class="bs">{bytes(b.size)}</span>
+                      <button class="link" onclick={() => startChange([b.index], b.fileName, g.folder)}>Change</button>
+                    </div>
+                  {/each}
                 </div>
               {/if}
-              <div class="covers">
+              <div class="covers" class:gone={opened.includes(g.folder)}>
                 {#each g.books.slice(0, 10) as b (b.index)}
                   <span class="cov" title={b.fileName}>
                     <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
@@ -268,6 +267,24 @@
         {/if}
         {#if error && plan}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
       </div>
+      {#if changing}
+        <div class="over" role="presentation" onclick={(e) => e.target === e.currentTarget && (changing = null)}>
+          <div class="sheet picker" role="dialog" aria-modal="true" aria-label="Send {changing.title}">
+            <div class="caption">Send to</div>
+            <button class="ico x" title="Back (Esc)" aria-label="Back" onclick={() => (changing = null)}><Icon name="close" size={16} /></button>
+            <div class="head">
+              <h2 class="mid">{changing.title}</h2>
+              <p class="fine">Now going to {where(changing.folder)}. Pick another series, or type a name for a new one.</p>
+            </div>
+            <SeriesPicker bind:libraryId={pickLibrary} bind:picked={pickSeries} bind:newName={pickName} home={lib.collections.find((c) => c.name === changing!.folder.split("/")[0])?.id ?? null} />
+            <div class="foot">
+              <span class="grow"></span>
+              <button class="link" onclick={() => (changing = null)}>Cancel</button>
+              <button class="pill" disabled={!pickTarget} onclick={applyChange}><Icon name="move" size={15} />{pickTarget ? `Send to ${pickTarget}` : "Send"}</button>
+            </div>
+          </div>
+        </div>
+      {/if}
       <div class="foot">
         <button class="check" class:on={moveOriginals} role="checkbox" aria-checked={moveOriginals} onclick={() => (moveOriginals = !moveOriginals)}>
           <i>{#if moveOriginals}<Icon name="check" size={12} />{/if}</i>Move the originals to the Recycle Bin after
@@ -473,46 +490,75 @@
     object-fit: cover;
     animation: cover-in var(--normal) var(--ease);
   }
+  .covers.gone {
+    display: none;
+  }
   .more {
     color: var(--text-3);
     font-size: 12px;
   }
-  .change {
-    grid-column: 1 / -1;
-    margin-top: 8px;
+  .n {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
-  .change input {
-    width: 100%;
-    height: 36px;
-    padding: 0 12px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: rgb(var(--fg) / 0.04);
+  .n:hover {
     color: var(--text);
-    font-size: 14px;
   }
-  .opts {
+  .chev {
+    display: inline-block;
+    font-size: 12px;
+    transition: transform var(--quick) var(--ease);
+  }
+  .chev.up {
+    transform: rotate(180deg);
+  }
+  .books {
+    grid-column: 1 / -1;
     display: grid;
-    margin-top: 4px;
+    margin-top: 6px;
   }
-  .opt {
+  .book {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 7px 10px;
-    border-radius: 4px;
+    gap: 12px;
+    padding: 5px 0;
+    font-size: 13px;
+  }
+  .book + .book {
+    border-top: 1px solid var(--line);
+  }
+  .cov.small {
+    width: 22px;
+    box-shadow: none;
+  }
+  .bn {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
     color: var(--text-2);
-    font-size: 14px;
-    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .opt:hover {
-    background: rgb(var(--fg) / 0.07);
-    color: var(--text);
-  }
-  .opt span {
-    margin-left: auto;
+  .bs {
     color: var(--text-3);
     font-size: 12px;
+  }
+  .over {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    background: rgba(6, 6, 6, 0.6);
+    animation: fade var(--quick) var(--ease);
+  }
+  .sheet.picker {
+    width: min(720px, calc(100vw - 80px));
+  }
+  .mid {
+    font-size: 44px;
+    overflow-wrap: anywhere;
   }
   .quiet {
     display: flex;
