@@ -408,6 +408,10 @@ pub fn start(app: AppHandle, state: Shared) {
                 params![id, st, note, finished],
             );
             state.jobs.cancel.lock().unwrap().remove(&id);
+            // Books unpacked from archives inside archives aren't needed once it's done.
+            if matches!(st, "done" | "cancelled") {
+                tidy_job(&conn, id);
+            }
             drop(_awake);
             drop(lock);
             *state.jobs.current.lock().unwrap() = String::new();
@@ -424,6 +428,18 @@ pub fn start(app: AppHandle, state: Shared) {
             }
         }
     });
+}
+
+/// The scratch files an add job's books came from (see `intake::scratch_file`).
+fn tidy_job(conn: &Connection, id: i64) {
+    let spec: Option<String> = conn.query_row("SELECT spec FROM jobs WHERE id=?1", [id], |r| r.get(0)).ok();
+    if let Some(Ok(Spec::Add { items, .. })) = spec.map(|s| serde_json::from_str::<Spec>(&s)) {
+        for i in &items {
+            if let Some(p) = crate::intake::scratch_file(&i.from) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
 }
 
 pub fn emit(app: &AppHandle, conn: &Connection) {

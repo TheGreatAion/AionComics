@@ -871,7 +871,25 @@ fn plan_cover(state: &AppState, plan: i64, index: usize) -> anyhow::Result<Vec<u
             pics.sort_by(|a, b| natord::compare_ignore_case(&a.to_string_lossy(), &b.to_string_lossy()));
             std::fs::read(pics.first().ok_or_else(|| anyhow::anyhow!("No pages"))?)?
         }
-        _ => anyhow::bail!("Inside a bundle"),
+        intake::Source::Packed { arc, dir } => intake::packed_first_page(&arc, &dir)?,
+        // A book inside a bundle: unpacked to the scratch folder to read its cover, unless it's
+        // too big to be worth it for a picture on the review.
+        from => {
+            let size = PLANS.lock().unwrap().1.get(&plan).and_then(|p| p.places.iter().find(|x| x.index == index).map(|x| x.size)).unwrap_or(0);
+            if size > 300 << 20 {
+                anyhow::bail!("Too big to unpack just for its cover");
+            }
+            let _slot = CoverSlot::take(false);
+            let dir = intake::SCRATCH.get().ok_or_else(|| anyhow::anyhow!("Nowhere to unpack"))?;
+            std::fs::create_dir_all(dir)?;
+            let tmp = dir.join(format!("cover-{plan}-{index}"));
+            intake::write_book(&from, &tmp, &mut |_| {})?;
+            let id = -1_000_000_000 - plan * 10_000 - index as i64;
+            let page = state.archives.cover_page(id, &tmp);
+            state.archives.release(id);
+            let _ = std::fs::remove_file(&tmp);
+            page?
+        }
     };
     Ok(archive::make_thumbnail(&page)?.0)
 }
@@ -2361,6 +2379,9 @@ pub fn run() {
                 None => (app.path().app_data_dir()?, app.path().app_cache_dir()?),
             };
             let thumbs_dir = cache_dir.join("thumbs");
+            // Archives inside dropped archives are looked into here.
+            let _ = intake::SCRATCH.set(cache_dir.join("bundles"));
+            intake::tidy_scratch();
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(&thumbs_dir)?;
             // Page previews used to be kept here with no limit; they're in the page cache now.

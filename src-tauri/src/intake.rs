@@ -84,6 +84,8 @@ pub enum Source {
     SevenZipped { arc: PathBuf, entry: String },
     /// A folder of loose pages, packed into a .cbz.
     Pages(PathBuf),
+    /// A folder of loose pages inside a .zip, .rar or .7z, packed into a .cbz.
+    Packed { arc: PathBuf, dir: String },
 }
 
 /// Where a dropped file will go, worked out before anything is copied.
@@ -200,14 +202,51 @@ fn skipped_entry(name: &str) -> bool {
     name.split('/').any(|p| p == "__MACOSX" || p.starts_with('.'))
 }
 
-/// The comic files inside a .zip, .rar or .7z, when it's a bundle of books rather than a book itself.
-/// A book can have a stray PDF or the like among its pages, so one with many more pictures than comic
-/// files is a book.
+/// Where an archive inside a dropped archive is unpacked to look inside it, and a book inside an
+/// archive to make its cover for the review (the app's cache; set when it starts). Unset, archives
+/// inside archives are taken as books.
+pub static SCRATCH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// A plain archive (.zip, .rar, .7z), as opposed to a comic (.cbz, .cbr, .cb7): inside a bundle,
+/// one may be another bundle.
+fn plain_archive(name: &str) -> bool {
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "zip" | "rar" | "7z")
+}
+
+/// The scratch file of `source`, if it's one made from inside an archive (to be tidied away).
+pub fn scratch_file(source: &Source) -> Option<&Path> {
+    let p = match source {
+        Source::File(p) | Source::Pages(p) => p,
+        Source::Zipped { zip: p, .. } | Source::Rarred { rar: p, .. } | Source::SevenZipped { arc: p, .. } | Source::Packed { arc: p, .. } => p,
+    };
+    SCRATCH.get().filter(|s| p.starts_with(s)).map(|_| p.as_path())
+}
+
+/// Let go of scratch files older than a few days: whatever needed them has long been done.
+pub fn tidy_scratch() {
+    let Some(dir) = SCRATCH.get() else { return };
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 86_400);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < old) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// The comic files inside a .zip, .rar or .7z, when it's a bundle of books rather than a book itself:
+/// its comic files, a book for each folder of pages, and the books in a bundle inside it (one level
+/// down). A book can have a stray PDF or the like among its pages, so one with many more pictures
+/// than comic files, and not in folders of their own, is a book.
 fn bundled(p: &Path) -> Vec<Found> {
     let shown = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+    bundled_in(p, &shown, 0)
+}
+
+fn bundled_in(p: &Path, shown: &str, depth: usize) -> Vec<Found> {
     let stem = p.file_stem().map(|f| f.to_string_lossy().into_owned());
-    let found = |entry: String, size: u64, from: Source| {
-        let (dir, file) = entry.rsplit_once('/').unwrap_or(("", &entry));
+    let found = |entry: &str, size: u64, from: Source| {
+        let (dir, file) = entry.rsplit_once('/').unwrap_or(("", entry));
         Found {
             source: format!("{shown} › {file}"),
             file_name: file.to_string(),
@@ -216,46 +255,162 @@ fn bundled(p: &Path) -> Vec<Found> {
             from,
         }
     };
-    let mut out = Vec::new();
-    let mut pictures = 0;
-    match crate::archive::detect(p) {
-        Ok(crate::archive::Kind::Zip) => {
-            let Ok(mut z) = crate::archive::open_zip(p) else { return out };
+    // Every entry: its name, size, and whether it's a folder.
+    let mut entries: Vec<(String, u64)> = Vec::new();
+    let kind = crate::archive::detect(p).ok();
+    match kind {
+        Some(crate::archive::Kind::Zip) => {
+            let Ok(mut z) = crate::archive::open_zip(p) else { return Vec::new() };
             for i in 0..z.len() {
                 let Ok(f) = z.by_index(i) else { continue };
-                let Ok(name) = f.name().map(|n| n.replace('\\', "/")) else { continue };
-                pictures += usize::from(crate::archive::is_image(&name));
-                if !f.is_dir() && is_comic(Path::new(&name)) && !skipped_entry(&name) {
-                    out.push(found(name.clone(), f.size(), Source::Zipped { zip: p.to_path_buf(), entry: name }));
+                if let Ok(name) = f.name().map(|n| n.replace('\\', "/")) {
+                    if !f.is_dir() {
+                        entries.push((name, f.size()));
+                    }
                 }
             }
         }
-        Ok(crate::archive::Kind::Rar) => {
-            let Ok(arc) = unrar::Archive::new(p).open_for_listing() else { return out };
+        Some(crate::archive::Kind::Rar) => {
+            let Ok(arc) = unrar::Archive::new(p).open_for_listing() else { return Vec::new() };
             for e in arc.flatten() {
-                let name = e.filename.to_string_lossy().replace('\\', "/");
-                pictures += usize::from(crate::archive::is_image(&name));
-                if e.is_file() && is_comic(Path::new(&name)) && !skipped_entry(&name) {
-                    out.push(found(name.clone(), e.unpacked_size, Source::Rarred { rar: p.to_path_buf(), entry: name }));
+                if e.is_file() {
+                    entries.push((e.filename.to_string_lossy().replace('\\', "/"), e.unpacked_size));
                 }
             }
         }
-        Ok(crate::archive::Kind::SevenZ) => {
-            let Ok(arc) = sevenz_rust2::Archive::open(p) else { return out };
+        Some(crate::archive::Kind::SevenZ) => {
+            let Ok(arc) = sevenz_rust2::Archive::open(p) else { return Vec::new() };
             for e in arc.files.iter().filter(|e| !e.is_directory()) {
-                let name = e.name().replace('\\', "/");
-                pictures += usize::from(crate::archive::is_image(&name));
-                if is_comic(Path::new(&name)) && !skipped_entry(&name) {
-                    out.push(found(name, e.size(), Source::SevenZipped { arc: p.to_path_buf(), entry: e.name().to_string() }));
-                }
+                entries.push((e.name().replace('\\', "/"), e.size()));
             }
         }
-        _ => {}
+        _ => return Vec::new(),
     }
-    if pictures > out.len() + 5 {
-        out.clear();
+    let from = |name: &str| match kind {
+        Some(crate::archive::Kind::Rar) => Source::Rarred { rar: p.to_path_buf(), entry: name.to_string() },
+        Some(crate::archive::Kind::SevenZ) => Source::SevenZipped { arc: p.to_path_buf(), entry: name.to_string() },
+        _ => Source::Zipped { zip: p.to_path_buf(), entry: name.to_string() },
+    };
+    let mut out = Vec::new();
+    // Pictures by the folder they're in.
+    let mut folders: std::collections::BTreeMap<String, (usize, u64)> = std::collections::BTreeMap::new();
+    for (name, size) in &entries {
+        if skipped_entry(name) {
+            continue;
+        }
+        if crate::archive::is_image(name) {
+            let dir = name.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
+            let f = folders.entry(dir).or_default();
+            f.0 += 1;
+            f.1 += size;
+        } else if is_comic(Path::new(name)) {
+            // A bundle inside this bundle: its books, if it has any; otherwise it's a book itself.
+            if depth == 0 && plain_archive(name) {
+                if let Some(inner) = look_inside(p, name, *size, from(name), shown) {
+                    out.extend(inner);
+                    continue;
+                }
+            }
+            out.push(found(name, *size, from(name)));
+        }
+    }
+    let pictures: usize = folders.values().map(|f| f.0).sum();
+    let loose = folders.get("").map_or(0, |f| f.0);
+    let page_folders: Vec<(&String, &(usize, u64))> = folders.iter().filter(|(d, f)| !d.is_empty() && f.0 >= 2).collect();
+    if loose < 2 && page_folders.len() >= 2 {
+        // Folders of pages: a book each, packed into a .cbz.
+        let mut names: Vec<(&String, &(usize, u64))> = page_folders;
+        names.sort_by(|a, b| natord::compare_ignore_case(a.0, b.0));
+        for (dir, (_, size)) in names {
+            let name = safe_folder(last_part(dir));
+            let parent = dir.rsplit_once('/').map(|(d, _)| last_part(d).to_string());
+            out.push(Found {
+                source: format!("{shown} › {dir}"),
+                file_name: format!("{}.cbz", if name.is_empty() { "Book".into() } else { name }),
+                size: *size,
+                hint: parent.or_else(|| stem.clone()),
+                from: Source::Packed { arc: p.to_path_buf(), dir: dir.clone() },
+            });
+        }
+    } else if pictures > out.len() + 5 {
+        // Its own pages: a book, not a bundle.
+        return Vec::new();
     }
     out
+}
+
+/// The books in an archive inside a bundle, unpacked to the scratch folder to look. None when it
+/// isn't a bundle (it's a book), or there's nowhere to unpack it.
+fn look_inside(outer: &Path, name: &str, size: u64, from: Source, shown: &str) -> Option<Vec<Found>> {
+    let dir = SCRATCH.get()?;
+    std::fs::create_dir_all(dir).ok()?;
+    let mut h = crc32fast::Hasher::new();
+    h.update(outer.to_string_lossy().as_bytes());
+    h.update(name.as_bytes());
+    h.update(&size.to_le_bytes());
+    let tmp = dir.join(format!("{:08x}-{}", h.finalize(), safe_folder(last_part(name))));
+    if tmp.metadata().map(|m| m.len()).ok() != Some(size) {
+        let part = tmp.with_extension("aion-part");
+        write_book(&from, &part, &mut |_| {}).ok()?;
+        std::fs::rename(&part, &tmp).ok()?;
+    }
+    let inner = bundled_in(&tmp, &format!("{shown} › {}", last_part(name)), 1);
+    if inner.is_empty() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    Some(inner)
+}
+
+/// The first page of a folder of pages inside an archive (for its cover on the review).
+pub fn packed_first_page(arc: &Path, dir: &str) -> Result<Vec<u8>> {
+    let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+    let wanted = |name: &str| name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/') && crate::archive::is_image(rest)) && !skipped_entry(name);
+    match crate::archive::detect(arc)? {
+        crate::archive::Kind::Zip => {
+            let mut z = crate::archive::open_zip(arc)?;
+            let first = z
+                .file_names()
+                .filter_map(|n| n.ok())
+                .map(|n| n.replace('\\', "/"))
+                .filter(|n| wanted(n))
+                .min_by(|a, b| natord::compare_ignore_case(a, b))
+                .ok_or_else(|| anyhow::anyhow!("No pages"))?;
+            let mut f = crate::archive::zip_entry(&mut z, &first)?;
+            let mut buf = Vec::new();
+            f.read_to_end(&mut buf)?;
+            Ok(buf)
+        }
+        crate::archive::Kind::Rar => {
+            let names: Vec<String> = unrar::Archive::new(arc)
+                .open_for_listing()?
+                .flatten()
+                .map(|e| e.filename.to_string_lossy().replace('\\', "/"))
+                .filter(|n| wanted(n))
+                .collect();
+            let first = names.iter().min_by(|a, b| natord::compare_ignore_case(a, b)).ok_or_else(|| anyhow::anyhow!("No pages"))?;
+            let mut a = unrar::Archive::new(arc).open_for_processing()?;
+            while let Some(h) = a.read_header()? {
+                if h.entry().filename.to_string_lossy().replace('\\', "/") == *first {
+                    return Ok(h.read()?.0);
+                }
+                a = h.skip()?;
+            }
+            bail!("No pages")
+        }
+        crate::archive::Kind::SevenZ => {
+            let arch = sevenz_rust2::Archive::open(arc)?;
+            let first = arch
+                .files
+                .iter()
+                .map(|e| e.name().replace('\\', "/"))
+                .filter(|n| wanted(n))
+                .min_by(|a, b| natord::compare_ignore_case(a, b))
+                .ok_or_else(|| anyhow::anyhow!("No pages"))?;
+            Ok(sevenz_rust2::ArchiveReader::open(arc, sevenz_rust2::Password::empty())?.read_file(&first)?)
+        }
+        _ => bail!("Not an archive"),
+    }
 }
 
 /// Every book in what was dropped: comic files as they are, the books inside a .zip or .rar of
@@ -405,7 +560,7 @@ pub fn plan(
             let how = match b.from {
                 Source::File(_) => "copy",
                 Source::Zipped { .. } | Source::Rarred { .. } | Source::SevenZipped { .. } => "unpack",
-                Source::Pages(_) => "pack",
+                Source::Pages(_) | Source::Packed { .. } => "pack",
             };
             let index = out.len();
             let place = |folder: Option<String>, status| Placement {
@@ -465,7 +620,12 @@ pub fn plan(
             };
             // Already in the comics folder (dragged from it): nothing to copy.
             let inside = match &b.from {
-                Source::File(p) | Source::Pages(p) | Source::Zipped { zip: p, .. } | Source::Rarred { rar: p, .. } | Source::SevenZipped { arc: p, .. } => {
+                Source::File(p)
+                | Source::Pages(p)
+                | Source::Zipped { zip: p, .. }
+                | Source::Rarred { rar: p, .. }
+                | Source::SevenZipped { arc: p, .. }
+                | Source::Packed { arc: p, .. } => {
                     std::fs::canonicalize(p).is_ok_and(|p| p.starts_with(&root_real))
                 }
             };
@@ -479,7 +639,7 @@ pub fn plan(
             } else if twin.is_some() {
                 "name-taken"
             } else if dest.exists() {
-                let same_size = matches!(b.from, Source::Pages(_)) || dest.metadata().map(|m| m.len()).ok() == Some(b.size);
+                let same_size = matches!(b.from, Source::Pages(_) | Source::Packed { .. }) || dest.metadata().map(|m| m.len()).ok() == Some(b.size);
                 if same_size { "exists" } else { "name-taken" }
             } else if new && !root.join(&folder).exists() {
                 "new-series"
@@ -661,6 +821,67 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
             }
             w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         }
+        Source::Packed { arc, dir } => {
+            let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+            let wanted = |name: &str| {
+                name.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/') && crate::archive::is_image(rest)) && !skipped_entry(name)
+            };
+            let mut z = zip::ZipWriter::new(std::io::BufWriter::new(File::create(part)?));
+            // Pages are already compressed images: stored as they are, which is quick. In the
+            // archive's own order; the reader puts them in page order.
+            let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+            let mut n = 0;
+            match crate::archive::detect(arc)? {
+                crate::archive::Kind::Zip => {
+                    let mut a = crate::archive::open_zip(arc)?;
+                    for i in 0..a.len() {
+                        let mut f = a.by_index(i)?;
+                        let Ok(name) = f.name().map(|n| n.replace('\\', "/")) else { continue };
+                        if f.is_dir() || !wanted(&name) {
+                            continue;
+                        }
+                        z.start_file(last_part(&name), opts)?;
+                        pour(&mut f, &mut z, moved)?;
+                        n += 1;
+                    }
+                }
+                crate::archive::Kind::Rar => {
+                    let mut a = unrar::Archive::new(arc).open_for_processing()?;
+                    while let Some(h) = a.read_header()? {
+                        let name = h.entry().filename.to_string_lossy().replace('\\', "/");
+                        if h.entry().is_file() && wanted(&name) {
+                            let (data, next) = h.read()?;
+                            z.start_file(last_part(&name), opts)?;
+                            z.write_all(&data)?;
+                            moved(data.len() as u64);
+                            n += 1;
+                            a = next;
+                        } else {
+                            a = h.skip()?;
+                        }
+                    }
+                }
+                crate::archive::Kind::SevenZ => {
+                    sevenz_rust2::ArchiveReader::open(arc, sevenz_rust2::Password::empty())?.for_each_entries(|e, r| {
+                        let name = e.name().replace('\\', "/");
+                        if e.is_directory() || !wanted(&name) {
+                            std::io::copy(r, &mut std::io::sink())?;
+                            return Ok(true);
+                        }
+                        z.start_file(last_part(&name), opts).map_err(std::io::Error::other)?;
+                        let got = std::io::copy(r, &mut z)?;
+                        moved(got);
+                        n += 1;
+                        Ok(true)
+                    })?;
+                }
+                _ => bail!("{} isn't an archive", arc.display()),
+            }
+            if n == 0 {
+                bail!("No pages for {dir} in {}", arc.display());
+            }
+            z.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+        }
         Source::Pages(dir) => {
             let mut pages: Vec<PathBuf> = std::fs::read_dir(dir)?
                 .flatten()
@@ -726,6 +947,63 @@ mod tests {
         assert!(!changes.settled(100), "reported once");
         drop(_w);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn archives_of_page_folders_and_bundles_inside_bundles() {
+        let base = std::env::temp_dir().join(format!("aion-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("Comics"), base.join("Downloads"));
+        std::fs::create_dir_all(root.join("Manga/Berserk")).unwrap();
+        std::fs::write(root.join("Manga/Berserk/Berserk v01.cbz"), b"PK").unwrap();
+        std::fs::create_dir_all(&src).unwrap();
+        let _ = SCRATCH.set(std::env::temp_dir().join(format!("aion-scratch-{}", std::process::id())));
+        let opts = zip::write::SimpleFileOptions::default();
+        // Folders of pages in a zip: a book each.
+        let mut z = zip::ZipWriter::new(File::create(src.join("Kaiju pages.zip")).unwrap());
+        for dir in ["Kaiju 01", "Kaiju 02"] {
+            for p in ["1.jpg", "2.jpg", "10.jpg"] {
+                z.start_file(format!("{dir}/{p}"), opts).unwrap();
+                z.write_all(format!("{dir} {p}").as_bytes()).unwrap();
+            }
+        }
+        z.finish().unwrap();
+        // A zip holding a zip of books.
+        let mut inner = std::io::Cursor::new(Vec::new());
+        {
+            let mut zi = zip::ZipWriter::new(&mut inner);
+            for b in ["Monstress 001.cbz", "Monstress 002.cbz"] {
+                zi.start_file(b, opts).unwrap();
+                zi.write_all(b"PK book").unwrap();
+            }
+            zi.finish().unwrap();
+        }
+        let mut z = zip::ZipWriter::new(File::create(src.join("Nested.zip")).unwrap());
+        z.start_file("Inner bundle.zip", opts).unwrap();
+        z.write_all(inner.get_ref()).unwrap();
+        z.finish().unwrap();
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap_or_default();
+        let manga: i64 = conn.query_row("SELECT id FROM collections WHERE name='Manga'", [], |r| r.get(0)).unwrap();
+        let paths = vec![src.join("Kaiju pages.zip").to_string_lossy().into_owned(), src.join("Nested.zip").to_string_lossy().into_owned()];
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(manga), None).unwrap();
+        let got: Vec<_> = placed.iter().map(|p| (p.file_name.as_str(), p.folder.as_deref(), p.how)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("Kaiju 01.cbz", Some("Manga/Kaiju"), "pack"),
+                ("Kaiju 02.cbz", Some("Manga/Kaiju"), "pack"),
+                ("Monstress 001.cbz", Some("Manga/Monstress"), "unpack"),
+                ("Monstress 002.cbz", Some("Manga/Monstress"), "unpack"),
+            ]
+        );
+        assert_eq!(copy_in(&root, &placed, &mut |_| {}).unwrap(), 4);
+        let packed = crate::archive::open_zip(&root.join("Manga/Kaiju/Kaiju 02.cbz")).unwrap();
+        assert_eq!(packed.file_names().map(|n| n.unwrap().into_owned()).collect::<Vec<_>>(), ["1.jpg", "2.jpg", "10.jpg"]);
+        assert_eq!(std::fs::read(root.join("Manga/Monstress/Monstress 002.cbz")).unwrap(), b"PK book");
+        assert_eq!(packed_first_page(&src.join("Kaiju pages.zip"), "Kaiju 02").unwrap(), b"Kaiju 02 1.jpg");
+        assert!(src.join("Nested.zip").exists() && src.join("Kaiju pages.zip").exists(), "the originals stay");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
