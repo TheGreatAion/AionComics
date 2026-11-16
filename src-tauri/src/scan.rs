@@ -29,6 +29,8 @@ pub struct ScanStats {
     pub finished_at: i64,
     /// Books that looked missing but were kept, because too much went missing at once to be real.
     pub kept_missing: i64,
+    /// Missing books whose files turned up again, back with everything kept about them.
+    pub back: i64,
 }
 
 pub fn now() -> i64 {
@@ -42,6 +44,8 @@ pub fn now() -> i64 {
 pub const NEW_ROOT: &str = "new_root";
 /// The highest number a book has been given, so none is ever used twice.
 const HIGHEST_BOOK: &str = "comics_high";
+/// The highest number a series has had: a new one never takes a missing series' number.
+const HIGHEST_SERIES: &str = "series_high";
 
 /// Folders that are never comics, wherever they turn up: hidden ones, and Windows' own on a drive.
 fn not_comics(name: &str) -> bool {
@@ -357,6 +361,11 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
     let mut stats = ScanStats::default();
     let highest: i64 = crate::db::get_setting(conn, HIGHEST_BOOK)?.and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut next_book = highest.max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM comics", [], |r| r.get(0))?) + 1;
+    let highest_series: i64 = crate::db::get_setting(conn, HIGHEST_SERIES)?.and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut next_series = highest_series
+        .max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM series", [], |r| r.get(0))?)
+        .max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM missing_series", [], |r| r.get(0))?)
+        + 1;
 
     let tx = conn.transaction()?;
     tx.execute("UPDATE comics SET seen=0", [])?;
@@ -366,7 +375,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
              ON CONFLICT(name) DO UPDATE SET is_manga=excluded.is_manga, at_top=excluded.at_top RETURNING id, reading",
         )?;
         let mut ins_series = tx.prepare(
-            "INSERT INTO series(collection_id, name, rel_path) VALUES(?1, ?2, ?3)
+            "INSERT INTO series(id, collection_id, name, rel_path) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(rel_path) DO UPDATE SET name=excluded.name, collection_id=excluded.collection_id RETURNING id, reading",
         )?;
         let mut existing = tx.prepare(
@@ -377,7 +386,9 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
              VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         )?;
         let mut update_file = tx.prepare(
-            "UPDATE comics SET series_id=?2, section=?3, file_name=?4, size=?5, mtime=?6, seen=1 WHERE id=?1",
+            // A file that's changed (replaced) gets a new fingerprint.
+            "UPDATE comics SET series_id=?2, section=?3, file_name=?4, fp=CASE WHEN size IS ?5 AND mtime IS ?6 THEN fp END,
+             size=?5, mtime=?6, seen=1 WHERE id=?1",
         )?;
         // A book new to the library starts with what its file name says; details in the file
         // itself, from Comic Vine and your own edits are laid over that (see `db::apply_meta`).
@@ -411,6 +422,9 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
             }
         }
         let mut claimed: HashSet<i64> = HashSet::new();
+        // Missing books, by size, for a file that turns up to be known again (see missing.rs).
+        let missing = crate::missing::candidates(&tx)?;
+        let mut back: HashSet<i64> = HashSet::new();
         let mut was_hidden = tx.prepare("DELETE FROM hidden_reading WHERE rel_path=?1 RETURNING current_page, read, last_read_at")?;
 
         let mut col_ids: HashMap<String, (i64, bool)> = HashMap::new();
@@ -432,8 +446,13 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
             let (series_id, reading) = match series_ids.get(&f.series_rel) {
                 Some(s) => s.clone(),
                 None => {
+                    // A missing series coming back takes its old row and number.
+                    crate::missing::series_back(&tx, &f.series_rel)?;
                     let s: (i64, Option<String>) =
-                        ins_series.query_row(params![col_id, f.series, f.series_rel], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                        ins_series.query_row(params![next_series, col_id, f.series, f.series_rel], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    if s.0 >= next_series {
+                        next_series = s.0 + 1;
+                    }
                     series_ids.insert(f.series_rel.clone(), s.clone());
                     s
                 }
@@ -456,6 +475,16 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                 {
                     move_book.execute(params![id, f.rel])?;
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                }
+                // A missing book back: its old row, number and everything kept about it.
+                None if let Some(id) = missing
+                    .get(&f.size)
+                    .and_then(|c| crate::missing::which(c, &f.file_name, f.mtime, &mut || crate::files::fingerprint(&root.join(&f.rel)).ok()))
+                    .filter(|id| back.insert(*id)) =>
+                {
+                    crate::missing::book_back(&tx, id, &f.rel, series_id)?;
+                    update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                    stats.back += 1;
                 }
                 None => {
                     // Never a number a book has had: covers and details are kept by it.
@@ -486,14 +515,22 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         }
     }
     crate::db::set_setting(&tx, HIGHEST_BOOK, &(next_book - 1).to_string())?;
+    crate::db::set_setting(&tx, HIGHEST_SERIES, &(next_series - 1).to_string())?;
     tx.execute("DELETE FROM settings WHERE key=?1", [NEW_ROOT])?;
     // Losing more than a third of the library in one scan means a folder or drive dropped out, not
     // that you deleted that much. Keep those books until they're really gone.
     let missing: i64 = tx.query_row("SELECT COUNT(*) FROM comics WHERE seen=0", [], |r| r.get(0))?;
     if missing > 0 && known > 30 && missing * 3 > known && !new_root {
         stats.kept_missing = missing;
-    } else {
+    } else if new_root {
+        // Another comics folder altogether: the old one's books aren't missing, they're elsewhere.
+        tx.execute_batch("DELETE FROM missing; DELETE FROM missing_series;")?;
         stats.removed = tx.execute("DELETE FROM comics WHERE seen=0", [])? as i64;
+    } else {
+        // Set aside rather than forgotten: a file that turns up again brings its book back as it was.
+        let gone: Vec<i64> = tx.prepare("SELECT id FROM comics WHERE seen=0")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        crate::missing::set_aside(&tx, &gone, "gone", now())?;
+        stats.removed = gone.len() as i64;
     }
     crate::removal::clear_leftovers(&tx)?;
     tx.execute("DELETE FROM series WHERE id NOT IN (SELECT DISTINCT series_id FROM comics)", [])?;
@@ -818,7 +855,9 @@ mod found_by_hunting {
         scan(&mut conn, &root).unwrap();
         let new: i64 = conn.query_row("SELECT id FROM comics WHERE file_name='Maus.cbz'", [], |r| r.get(0)).unwrap();
         assert_ne!(new, old, "the new book would get the old one's cover and details");
-        assert_eq!(count(&conn, "SELECT COUNT(*) FROM bookmarks"), 0, "nothing kept about a book that's gone");
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM bookmarks"), 1, "kept while it's missing, in case it comes back");
+        crate::missing::expire(&conn, now() + crate::missing::KEEP_SECS + 1).unwrap();
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM bookmarks"), 0, "nothing kept once it's forgotten");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -929,9 +968,9 @@ mod found_by_hunting {
         put(&root, "Marvel/Thor/Thor 001.cbz", 10);
         scan(&mut conn, &root).unwrap();
         let book: i64 = conn.query_row("SELECT id FROM comics WHERE file_name='Saga 001.cbz'", [], |r| r.get(0)).unwrap();
-        let found = crate::removal::find(&conn, &root, &crate::removal::Target::Books(vec![book])).unwrap();
-        crate::removal::delete(&root, &found, &mut |p| Ok(std::fs::remove_file(p)?)).unwrap();
-        crate::removal::forget(&conn, &crate::removal::gone(&conn, &root, &found).unwrap()).unwrap();
+        std::fs::remove_file(root.join("Saga/Saga 001.cbz")).unwrap();
+        crate::files::remove_if_empty(&root.join("Saga"));
+        crate::missing::set_aside(&conn, &[book], "deleted", now()).unwrap();
         scan(&mut conn, &root).unwrap();
         let names: Vec<String> = conn.prepare("SELECT name FROM collections").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         assert_eq!(names, ["Marvel"], "its empty folder isn't a new library");

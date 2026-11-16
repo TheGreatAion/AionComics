@@ -6,9 +6,12 @@ mod cv;
 mod cvextra;
 mod db;
 mod editions;
+mod files;
 mod frames;
 mod health;
 mod intake;
+mod jobs;
+mod missing;
 mod panels;
 mod rarindex;
 mod scan;
@@ -62,6 +65,8 @@ pub struct AppState {
     /// Panels found in books opened from outside the library, by book and page, for this session
     /// (nothing of such a book is kept longer), so going back to a page doesn't find them again.
     outside_panels: Mutex<std::collections::HashMap<(i64, i64), Vec<panels::Panel>>>,
+    /// File jobs: adding, deleting, moving (see jobs.rs).
+    jobs: jobs::Control,
 }
 
 type Shared = Arc<AppState>;
@@ -198,6 +203,38 @@ fn send_to_yacreader(state: &AppState) {
     }
 }
 
+/// Where `p` sits inside the comics folder `root`, with forward slashes.
+pub(crate) fn rel_of(root: &Path, p: &Path) -> Option<String> {
+    let norm = |p: &Path| p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string();
+    let (r, s) = (norm(root), norm(p));
+    if s.len() <= r.len() || !s[..r.len()].eq_ignore_ascii_case(&r) || s.as_bytes()[r.len()] != b'/' {
+        return None;
+    }
+    Some(s[r.len() + 1..].to_string())
+}
+
+/// Fingerprints for books that have none yet (see `files::fingerprint`), so a book moved or
+/// renamed outside the app, or put back after going missing, is known again. Paused while you're
+/// reading, and stopped by a scan or file job.
+fn fill_fingerprints(state: &Shared, conn: &Connection) {
+    let Some(root) = state.root() else { return };
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, rel_path FROM comics WHERE fp IS NULL")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default();
+    for (id, rel) in rows {
+        while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(fp) = files::fingerprint(&root.join(&rel)) {
+            let _ = conn.execute("UPDATE comics SET fp=?2 WHERE id=?1", rusqlite::params![id, fp]);
+        }
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
@@ -310,6 +347,8 @@ fn start_scan(app: &AppHandle, state: &Shared) {
                 if let Ok(ids) = db::covers_wanted(&c, true) {
                     make_covers(&state, ids);
                 }
+                // Fingerprints, so a book that goes missing can be known again when it turns up.
+                fill_fingerprints(&state, &c);
                 // Covers' colors, from the covers already made (new covers get theirs as they're made).
                 if let Ok(n) = scan::cover_colors(&mut c, &state.thumbs_dir) {
                     if n > 0 {
@@ -508,6 +547,8 @@ fn set_library_root(app: AppHandle, state: State<Shared>, path: String) -> CmdRe
                 eprintln!("backup failed: {e}");
             }
             db::note_new_root(&conn).map_err(err)?;
+            // Another drive, perhaps: learned again on the next look.
+            conn.execute("DELETE FROM settings WHERE key=?1", [LIBRARY_DRIVE]).map_err(err)?;
         }
         db::set_setting(&conn, "library_root", &path).map_err(err)?;
     }
@@ -568,7 +609,8 @@ fn set_library_reading(app: AppHandle, state: State<Shared>, id: i64, reading: O
     Ok(())
 }
 
-/// Take books, a series or a library out: hidden, or with `delete`, moved to the Recycle Bin.
+/// Hide books, a series or a library: their files stay, and they're out of the app until you put
+/// them back. (Deleting is checked against the Recycle Bin and done as a job: see `queue_delete`.)
 #[tauri::command]
 async fn remove_books(
     app: AppHandle,
@@ -577,44 +619,30 @@ async fn remove_books(
     series: Option<i64>,
     library: Option<i64>,
     label: String,
-    delete: bool,
 ) -> CmdResult<()> {
     let target = match (books, series, library) {
         (Some(b), None, None) => removal::Target::Books(b),
         (None, Some(s), None) => removal::Target::Series(s),
         (None, None, Some(l)) => removal::Target::Library(l),
-        _ => return Err("Nothing to remove".into()),
+        _ => return Err("Nothing to hide".into()),
     };
     let st = state.inner().clone();
-    let outcome = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
         let root = st.root().ok_or_else(|| anyhow::anyhow!("No comics folder set"))?;
         let found = removal::find(&st.conn.lock().unwrap(), &root, &target)?;
-        let clear = |id: i64| {
-            st.archives.release(id);
+        removal::hide(&st.conn.lock().unwrap(), &found, &label, scan::now())?;
+        for id in &found.books {
+            st.archives.release(*id);
             let _ = std::fs::remove_file(st.thumbs_dir.join(format!("{id}.jpg")));
             let _ = std::fs::remove_file(st.thumbs_dir.join("prints").join(format!("{id}.jpg")));
-        };
-        if !delete {
-            removal::hide(&st.conn.lock().unwrap(), &found, &label, scan::now())?;
-            found.books.iter().for_each(|id| clear(*id));
-            return Ok(());
         }
-        found.books.iter().for_each(|id| st.archives.release(*id));
-        let result = removal::delete(&root, &found, &mut |path| {
-            trash::delete(path).map_err(|e| anyhow::anyhow!("Couldn't delete {}: {e}", path.display()))
-        });
-        // Whatever really went, even if something after it couldn't.
-        let conn = st.conn.lock().unwrap();
-        let gone = removal::gone(&conn, &root, &found)?;
-        removal::forget(&conn, &gone)?;
-        drop(conn);
-        gone.iter().for_each(|id| clear(*id));
-        result
+        Ok(())
     })
     .await
+    .map_err(err)?
     .map_err(err)?;
     start_scan(&app, state.inner());
-    outcome.map_err(err)
+    Ok(())
 }
 
 /// What's been hidden, for Settings.
@@ -631,7 +659,72 @@ fn put_back(app: AppHandle, state: State<Shared>, label: String, at: i64) -> Cmd
     Ok(())
 }
 
-/// Where comic files dropped on the window would go (see `intake::plan`).
+/// A plan for adding comics, kept between working it out and you saying yes, so what you saw is
+/// what's done (and covers for the review can be made from the files themselves).
+struct Plan {
+    places: Vec<intake::Placement>,
+}
+
+static PLANS: std::sync::LazyLock<Mutex<(i64, std::collections::HashMap<i64, Plan>)>> =
+    std::sync::LazyLock::new(|| Mutex::new((0, std::collections::HashMap::new())));
+
+/// Checks shown on the review before adding.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddChecks {
+    /// Bytes the books to add take.
+    needed: u64,
+    /// The drive the comics folder is on, and its free space.
+    drive: Option<files::Drive>,
+    spare: u64,
+    /// The drive answered.
+    answers: bool,
+    /// The drive is the one the library was on last time.
+    same_drive: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlanView {
+    id: i64,
+    places: Vec<intake::Placement>,
+    checks: AddChecks,
+}
+
+/// A change of destination for some of a plan's books ("Change" on the review).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Regroup {
+    indices: Vec<usize>,
+    series: Option<i64>,
+    name: Option<String>,
+}
+
+/// The drive the library was on last time, by Windows' number for it.
+const LIBRARY_DRIVE: &str = "library_drive";
+
+fn same_drive(state: &AppState, drive: Option<&files::Drive>) -> bool {
+    let Some(d) = drive else { return false };
+    let conn = state.conn.lock().unwrap();
+    match db::get_setting(&conn, LIBRARY_DRIVE).ok().flatten().and_then(|v| v.parse::<u32>().ok()) {
+        Some(serial) => serial == d.serial,
+        None => {
+            let _ = db::set_setting(&conn, LIBRARY_DRIVE, &d.serial.to_string());
+            true
+        }
+    }
+}
+
+fn add_checks(state: &AppState, root: &Path, places: &[intake::Placement]) -> AddChecks {
+    let answers = files::answers(root);
+    let drive = if answers { files::drive(root) } else { None };
+    let needed = places.iter().filter(|p| matches!(p.status, "add" | "new-series" | "name-taken")).map(|p| p.size).sum();
+    AddChecks { needed, same_drive: same_drive(state, drive.as_ref()), drive, spare: files::SPARE, answers }
+}
+
+/// Where comic files dropped on the window or picked would go (see `intake::plan`), with what was
+/// checked. `regroup` sends some of them elsewhere; `plan` works on an earlier plan instead of
+/// looking through the files again.
 #[tauri::command]
 async fn plan_add(
     state: State<'_, Shared>,
@@ -639,57 +732,495 @@ async fn plan_add(
     series_id: Option<i64>,
     collection_id: Option<i64>,
     name: Option<String>,
-) -> CmdResult<Vec<intake::Placement>> {
+    plan: Option<i64>,
+    regroup: Option<Regroup>,
+) -> CmdResult<PlanView> {
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let root = st.root().ok_or_else(|| anyhow::anyhow!("No comics folder set"))?;
-        let found = intake::gather_all(&paths);
-        intake::plan(&st.conn.lock().unwrap(), &root, found, series_id, collection_id, name.as_deref())
+        let earlier = plan.and_then(|id| PLANS.lock().unwrap().1.get(&id).map(|p| p.places.clone()));
+        let mut places = match earlier {
+            Some(p) => p,
+            None => {
+                let found = intake::gather_all(&paths, &root);
+                intake::plan(&st.conn.lock().unwrap(), &root, found, series_id, collection_id, name.as_deref())?
+            }
+        };
+        if let Some(r) = regroup {
+            intake::retarget(&st.conn.lock().unwrap(), &root, &mut places, &r.indices, r.series, r.name.as_deref(), collection_id)?;
+        }
+        let checks = add_checks(&st, &root, &places);
+        let mut plans = PLANS.lock().unwrap();
+        plans.0 += 1;
+        let id = plans.0;
+        plans.1.insert(id, Plan { places: places.clone() });
+        // Only the last few are kept.
+        plans.1.retain(|k, _| *k > id - 8);
+        Ok(PlanView { id, places, checks })
+    })
+    .await
+    .map_err(err)?
+    .map_err(|e: anyhow::Error| err(e))
+}
+
+/// What you chose on the review.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct AddChoices {
+    /// For a book whose name is taken by a different file: "skip", "both" or "replace".
+    #[serde(default)]
+    clashes: std::collections::HashMap<usize, String>,
+    /// Books to add under the name Windows will take.
+    #[serde(default)]
+    fixes: Vec<usize>,
+    /// Put what was dropped in the Recycle Bin once every book from it is in.
+    #[serde(default)]
+    move_originals: bool,
+}
+
+/// "Saga 054 (2).cbz": the first name free in `dir` and not already planned.
+fn free_name(dir: &Path, name: &str, taken: &std::collections::HashSet<PathBuf>) -> String {
+    let p = Path::new(name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..1000)
+        .map(|n| format!("{stem} ({n}){ext}"))
+        .find(|n| !dir.join(n).exists() && !taken.contains(&dir.join(n)))
+        .unwrap_or_else(|| format!("{stem} (copy){ext}"))
+}
+
+/// Add the books of a plan as you chose: queued as a job, done one at a time. Returns the job.
+#[tauri::command]
+fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices: Option<AddChoices>, title: String) -> CmdResult<i64> {
+    let choices = choices.unwrap_or_default();
+    let root = state.root().ok_or("No comics folder set")?;
+    let places = PLANS.lock().unwrap().1.get(&plan).map(|p| p.places.clone()).ok_or("That's out of date. Drop the comics again.")?;
+    let mut items = Vec::new();
+    let mut taken = std::collections::HashSet::new();
+    for p in &places {
+        let (Some(folder), Some(from)) = (&p.folder, &p.from) else { continue };
+        let choice = choices.clashes.get(&p.index).map(String::as_str).unwrap_or("skip");
+        let (replace, mut name) = match (p.status, choice) {
+            ("add" | "new-series", _) => (false, p.file_name.clone()),
+            ("name-taken", "both") => (false, free_name(&root.join(folder), &p.file_name, &taken)),
+            ("name-taken", "replace") => (true, p.file_name.clone()),
+            _ => continue,
+        };
+        if p.problem.is_some() {
+            if !choices.fixes.contains(&p.index) {
+                continue;
+            }
+            name = p.fixed_name.clone().unwrap_or(name);
+        }
+        let dest = format!("{folder}/{name}");
+        taken.insert(root.join(&dest));
+        items.push(jobs::AddItem { from: from.clone(), dest, size: p.size, replace, origin: p.origin.clone() });
+    }
+    if items.is_empty() {
+        return Err("Nothing to add".into());
+    }
+    let originals: Vec<String> = if choices.move_originals {
+        let mut o: Vec<String> = items.iter().map(|i| i.origin.clone()).collect();
+        o.dedup();
+        // Never anything inside the comics folder.
+        o.retain(|x| files::inside(&root, Path::new(x)).is_err());
+        o
+    } else {
+        Vec::new()
+    };
+    let conn = state.conn.lock().unwrap();
+    // Adding to somewhere you've hidden means you want it back.
+    for i in &items {
+        if let Some((folder, _)) = i.dest.rsplit_once('/') {
+            removal::unhide_folder(&conn, folder).map_err(err)?;
+        }
+    }
+    let id = jobs::queue(&conn, &title, &jobs::Spec::Add { items, originals }).map_err(err)?;
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(id)
+}
+
+/// A cover for a book on the review, made from the file you dropped.
+fn plan_cover(state: &AppState, plan: i64, index: usize) -> anyhow::Result<Vec<u8>> {
+    let from = PLANS
+        .lock()
+        .unwrap()
+        .1
+        .get(&plan)
+        .and_then(|p| p.places.iter().find(|x| x.index == index).and_then(|x| x.from.clone()))
+        .ok_or_else(|| anyhow::anyhow!("Unknown book"))?;
+    let page = match from {
+        intake::Source::File(p) => {
+            // Its own number, out of the way of library and outside books, let go of straight after.
+            let tmp = -1_000_000_000 - plan * 10_000 - index as i64;
+            let page = state.archives.cover_page(tmp, &p);
+            state.archives.release(tmp);
+            page?
+        }
+        intake::Source::Pages(dir) => {
+            let mut pics: Vec<PathBuf> = std::fs::read_dir(&dir)?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| archive::is_image(&p.file_name().unwrap_or_default().to_string_lossy()))
+                .collect();
+            pics.sort_by(|a, b| natord::compare_ignore_case(&a.to_string_lossy(), &b.to_string_lossy()));
+            std::fs::read(pics.first().ok_or_else(|| anyhow::anyhow!("No pages"))?)?
+        }
+        _ => anyhow::bail!("Inside a bundle"),
+    };
+    Ok(archive::make_thumbnail(&page)?.0)
+}
+
+/// What deleting would take, checked before you say yes.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteCheck {
+    books: usize,
+    bytes: u64,
+    /// Books you've started or read.
+    read: usize,
+    /// Other files in the folders that stay (a few names, and how many).
+    others: Vec<String>,
+    others_count: usize,
+    bin: files::Bin,
+    fits: bool,
+    /// Big enough to type the name to say yes.
+    typed: bool,
+    /// The whole library.
+    library: bool,
+    answers: bool,
+    #[serde(skip)]
+    ids: Vec<i64>,
+    #[serde(skip)]
+    files: Vec<String>,
+    #[serde(skip)]
+    folders: Vec<String>,
+}
+
+fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<i64>>, series: Option<i64>, library: Option<i64>) -> anyhow::Result<DeleteCheck> {
+    let conn = state.conn.lock().unwrap();
+    let rows: Vec<(i64, String, i64, bool)> = {
+        let (sql, arg) = match (&books, series, library) {
+            (Some(_), None, None) => ("SELECT id, rel_path, COALESCE(size,0), read<>0 OR current_page>0 FROM comics WHERE id IN (SELECT value FROM json_each(?1))", serde_json::to_string(&books)?),
+            (None, Some(s), None) => ("SELECT id, rel_path, COALESCE(size,0), read<>0 OR current_page>0 FROM comics WHERE series_id=?1", s.to_string()),
+            (None, None, Some(l)) => (
+                "SELECT c.id, c.rel_path, COALESCE(c.size,0), c.read<>0 OR c.current_page>0 FROM comics c JOIN series s ON s.id=c.series_id WHERE s.collection_id=?1",
+                l.to_string(),
+            ),
+            _ => anyhow::bail!("Nothing to delete"),
+        };
+        let mut st = conn.prepare(sql)?;
+        let rows = st.query_map([arg], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    // Folders that go if nothing else is left in them: each book's series folder, and the
+    // library's own folder for a whole library.
+    let mut folders: Vec<String> = Vec::new();
+    for (_, rel, _, _) in &rows {
+        if let Some((dir, _)) = rel.rsplit_once('/') {
+            if !folders.contains(&dir.to_string()) {
+                folders.push(dir.to_string());
+            }
+        }
+    }
+    if let Some(l) = library {
+        let (name, at_top): (String, bool) = conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if !at_top {
+            folders.push(name);
+        }
+    }
+    drop(conn);
+    let answers = files::answers(root);
+    // Everything else in those folders stays: a few names to show.
+    let ours: std::collections::HashSet<String> = rows.iter().map(|r| r.1.to_lowercase()).collect();
+    let mut others = Vec::new();
+    let mut others_count = 0;
+    if answers {
+        for f in &folders {
+            let Ok(items) = std::fs::read_dir(root.join(f)) else { continue };
+            for e in items.flatten() {
+                let rel = format!("{f}/{}", e.file_name().to_string_lossy());
+                if e.path().is_file() && !ours.contains(&rel.to_lowercase()) {
+                    others_count += 1;
+                    if others.len() < 4 {
+                        others.push(e.file_name().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    let bytes: u64 = rows.iter().map(|r| r.2.max(0) as u64).sum();
+    let bin = files::bin(root);
+    Ok(DeleteCheck {
+        books: rows.len(),
+        bytes,
+        read: rows.iter().filter(|r| r.3).count(),
+        others,
+        others_count,
+        fits: bin.fits(bytes),
+        bin,
+        typed: series.is_some() || library.is_some() || rows.len() > 20,
+        library: library.is_some(),
+        answers,
+        ids: rows.iter().map(|r| r.0).collect(),
+        files: rows.iter().map(|r| r.1.clone()).collect(),
+        folders,
+    })
+}
+
+/// What deleting books, a series or a library would take, and whether the Recycle Bin has room.
+#[tauri::command]
+async fn delete_check(state: State<'_, Shared>, books: Option<Vec<i64>>, series: Option<i64>, library: Option<i64>) -> CmdResult<DeleteCheck> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = st.root().ok_or_else(|| anyhow::anyhow!("No comics folder set"))?;
+        delete_check_for(&st, &root, books, series, library)
     })
     .await
     .map_err(err)?
     .map_err(err)
 }
 
-/// Copy dropped comics into the comics folder (unpacking bundles, packing folders of pages), then
-/// rescan. Tells the window how far it's got as "add-progress". Returns how many were added.
+/// Delete books, a series or a library: only their book files, into the Recycle Bin, and only
+/// when it has room for all of them. Queued as a job. Returns the job.
 #[tauri::command]
-async fn add_comics(
-    app: AppHandle,
-    state: State<'_, Shared>,
-    paths: Vec<String>,
-    series_id: Option<i64>,
-    collection_id: Option<i64>,
-    name: Option<String>,
-) -> CmdResult<usize> {
-    let state = state.inner().clone();
-    let st = state.clone();
-    let win = app.clone();
-    let added = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<usize> {
+async fn queue_delete(app: AppHandle, state: State<'_, Shared>, books: Option<Vec<i64>>, series: Option<i64>, library: Option<i64>, title: String) -> CmdResult<i64> {
+    let st = state.inner().clone();
+    let id = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<i64> {
         let root = st.root().ok_or_else(|| anyhow::anyhow!("No comics folder set"))?;
-        let found = intake::gather_all(&paths);
-        let placed = {
-            let conn = st.conn.lock().unwrap();
-            let placed = intake::plan(&conn, &root, found, series_id, collection_id, name.as_deref())?;
-            // Adding to somewhere you've hidden means you want it back.
-            for p in placed.iter().filter(|p| matches!(p.status, "add" | "new-series")) {
-                if let Some(folder) = &p.folder {
-                    removal::unhide_folder(&conn, folder)?;
-                }
-            }
-            placed
-        };
-        intake::copy_in(&root, &placed, &mut |p| {
-            let _ = win.emit("add-progress", p);
-        })
+        let check = delete_check_for(&st, &root, books, series, library)?;
+        if !check.answers {
+            anyhow::bail!("The drive with your comics isn't answering");
+        }
+        if !check.fits {
+            anyhow::bail!("too-big");
+        }
+        let conn = st.conn.lock().unwrap();
+        let id = jobs::queue(&conn, &title, &jobs::Spec::Delete { books: check.ids, files: check.files, folders: check.folders, bytes: check.bytes })?;
+        jobs::emit(&app, &conn);
+        Ok(id)
     })
     .await
     .map_err(err)?
     .map_err(err)?;
-    if added > 0 {
-        start_scan(&app, &state);
+    state.jobs.poke();
+    Ok(id)
+}
+
+/// Move books into another series (or a new one by `name` in `library`), or a whole series into
+/// another library. Queued as a job. Returns the job.
+#[tauri::command]
+fn queue_move(
+    app: AppHandle,
+    state: State<Shared>,
+    books: Option<Vec<i64>>,
+    series: Option<i64>,
+    to_series: Option<i64>,
+    name: Option<String>,
+    library: Option<i64>,
+    title: String,
+) -> CmdResult<i64> {
+    let root = state.root().ok_or("No comics folder set")?;
+    let conn = state.conn.lock().unwrap();
+    let library_folder = |l: i64| -> CmdResult<Option<String>> {
+        let (n, at_top): (String, bool) = conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [l], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+        Ok((!at_top).then_some(n))
+    };
+    let mut items = Vec::new();
+    let mut folders = Vec::new();
+    if let Some(s) = series {
+        // A whole series into another library: its folder moves, under its own name.
+        let l = library.ok_or("Pick a library")?;
+        let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [s], |r| r.get(0)).map_err(err)?;
+        if !root.join(&rel).is_dir() {
+            return Err("This series isn't in a folder of its own, so move its books instead".into());
+        }
+        let last = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+        let to = match library_folder(l)? {
+            Some(f) => format!("{f}/{last}"),
+            None => last,
+        };
+        if to == rel {
+            return Err("It's already there".into());
+        }
+        if root.join(&to).exists() {
+            return Err(format!("There's already a folder called {} there", to.replace('/', " › ")));
+        }
+        items.push(jobs::MoveItem { book: None, series: Some(s), from: rel, to });
+    } else {
+        let books = books.ok_or("Nothing to move")?;
+        let folder = match (to_series, name.as_deref().map(str::trim).filter(|n| !n.is_empty())) {
+            (Some(t), _) => {
+                let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [t], |r| r.get(0)).map_err(err)?;
+                intake::series_folder(&rel, &root)
+            }
+            (None, Some(n)) => {
+                let safe = intake::safe_folder(n);
+                if safe.is_empty() {
+                    return Err("That name can't be a folder".into());
+                }
+                match library.map(library_folder).transpose()?.flatten() {
+                    Some(f) => format!("{f}/{safe}"),
+                    None => safe,
+                }
+            }
+            _ => return Err("Pick a series".into()),
+        };
+        for b in books {
+            let rel: String = conn.query_row("SELECT rel_path FROM comics WHERE id=?1", [b], |r| r.get(0)).map_err(err)?;
+            let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+            let to = format!("{folder}/{name}");
+            if to == rel {
+                continue;
+            }
+            if root.join(&to).exists() || items.iter().any(|i: &jobs::MoveItem| i.to == to) {
+                return Err(format!("{name} is already there, or something with its name is"));
+            }
+            if let Some((dir, _)) = rel.rsplit_once('/') {
+                if !folders.contains(&dir.to_string()) {
+                    folders.push(dir.to_string());
+                }
+            }
+            items.push(jobs::MoveItem { book: Some(b), series: None, from: rel, to });
+        }
     }
-    Ok(added)
+    if items.is_empty() {
+        return Err("They're already there".into());
+    }
+    let id = jobs::queue(&conn, &title, &jobs::Spec::Move { items, folders }).map_err(err)?;
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(id)
+}
+
+/// Jobs for the activity panel.
+#[tauri::command]
+fn jobs_list(state: State<Shared>) -> CmdResult<Vec<jobs::View>> {
+    jobs::views(&state.conn.lock().unwrap()).map_err(err)
+}
+
+/// Steer a job: "pause" (the one running), "resume", "cancel", or "dismiss" (a stopped one).
+#[tauri::command]
+fn job_action(app: AppHandle, state: State<Shared>, id: i64, action: String) -> CmdResult<()> {
+    let conn = state.conn.lock().unwrap();
+    let job_state: String = conn.query_row("SELECT state FROM jobs WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+    match action.as_str() {
+        "pause" => state.jobs.paused.store(true, Ordering::SeqCst),
+        "resume" => {
+            state.jobs.paused.store(false, Ordering::SeqCst);
+            jobs::resume(&conn, id).map_err(err)?;
+        }
+        "cancel" if job_state == "running" => state.jobs.cancel(id),
+        "cancel" | "dismiss" => jobs::dismiss(&conn, id).map_err(err)?,
+        _ => return Err("Unknown action".into()),
+    }
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(())
+}
+
+/// Undo a delete or a move: a whole job, or one entry of the file log. Queued as a job.
+#[tauri::command]
+fn queue_undo(app: AppHandle, state: State<Shared>, job: Option<i64>, entry: Option<i64>, title: String) -> CmdResult<i64> {
+    let conn = state.conn.lock().unwrap();
+    let log: Vec<i64> = match (job, entry) {
+        (Some(j), _) => conn
+            .prepare("SELECT id FROM file_log WHERE job=?1 AND action IN ('binned', 'moved') AND undone=0 ORDER BY id DESC")
+            .and_then(|mut st| st.query_map([j], |r| r.get(0))?.collect())
+            .map_err(err)?,
+        (None, Some(e)) => vec![e],
+        _ => return Err("Nothing to undo".into()),
+    };
+    if log.is_empty() {
+        return Err("Nothing to undo".into());
+    }
+    let id = jobs::queue(&conn, &title, &jobs::Spec::Undo { log }).map_err(err)?;
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(id)
+}
+
+/// The file log, newest first.
+#[tauri::command]
+fn file_log(state: State<Shared>) -> CmdResult<Vec<jobs::LogEntry>> {
+    jobs::log_list(&state.conn.lock().unwrap(), 300).map_err(err)
+}
+
+/// Books whose files have gone, kept for now.
+#[tauri::command]
+fn missing_list(state: State<Shared>) -> CmdResult<Vec<missing::Missing>> {
+    missing::list(&state.conn.lock().unwrap()).map_err(err)
+}
+
+/// Forget missing books for good.
+#[tauri::command]
+fn missing_forget(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdResult<()> {
+    missing::forget(&state.conn.lock().unwrap(), &ids).map_err(err)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Put deleted books back from the Recycle Bin. Queued as a job.
+#[tauri::command]
+fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdResult<i64> {
+    let root = state.root().ok_or("No comics folder set")?;
+    let conn = state.conn.lock().unwrap();
+    let mut log = Vec::new();
+    for id in ids {
+        let rel: Option<String> = conn.query_row("SELECT rel_path FROM missing WHERE id=?1", [id], |r| r.get(0)).ok();
+        let Some(rel) = rel else { continue };
+        let path = root.join(&rel).to_string_lossy().into_owned();
+        let entry: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM file_log WHERE action='binned' AND undone=0 AND lower(path)=lower(?1) ORDER BY id DESC LIMIT 1",
+                [path],
+                |r| r.get(0),
+            )
+            .ok();
+        log.extend(entry);
+    }
+    if log.is_empty() {
+        return Err("They weren't deleted here, so there's nothing to put back. Look in the Recycle Bin.".into());
+    }
+    let id = jobs::queue(&conn, "Putting books back", &jobs::Spec::Undo { log }).map_err(err)?;
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(id)
+}
+
+/// Whether the comics folder's drive answers, which drive it is, and its Recycle Bin.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DriveStatus {
+    answers: bool,
+    drive: Option<files::Drive>,
+    same_drive: bool,
+    /// The library's drive, plugged in under another letter.
+    elsewhere: Option<files::Drive>,
+}
+
+#[tauri::command]
+async fn drive_status(state: State<'_, Shared>) -> CmdResult<DriveStatus> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(root) = st.root() else {
+            return DriveStatus { answers: false, drive: None, same_drive: false, elsewhere: None };
+        };
+        let answers = files::answers(&root);
+        let drive = if answers { files::drive(&root) } else { None };
+        let same = same_drive(&st, drive.as_ref());
+        let known = db::get_setting(&st.conn.lock().unwrap(), LIBRARY_DRIVE).ok().flatten().and_then(|v| v.parse::<u32>().ok());
+        let elsewhere = if !answers { known.and_then(files::find_drive) } else { None };
+        DriveStatus { answers, drive, same_drive: same, elsewhere }
+    })
+    .await
+    .map_err(err)
 }
 
 /// The comic Windows asked AionComics to open when it started, if any (asked once by the window).
@@ -1610,6 +2141,7 @@ fn image(state: &AppState, path: &str) -> anyhow::Result<(Vec<u8>, &'static str)
             .map_err(anyhow::Error::from)
             .and_then(|id| cover(state, id))
             .map(|b| (b, "image/jpeg")),
+        ["plancover", plan, index] => (|| Ok((plan_cover(state, plan.parse()?, index.parse()?)?, "image/jpeg")))(),
         ["print", id] => id
             .parse()
             .map_err(anyhow::Error::from)
@@ -1821,12 +2353,24 @@ pub fn run() {
                 reading: Mutex::new(None),
                 health: Default::default(),
                 outside_panels: Mutex::new(std::collections::HashMap::new()),
+                jobs: Default::default(),
             });
             app.manage(state.clone());
             if let Err(e) = db::drop_unused_panels(&state.conn.lock().unwrap()) {
                 eprintln!("couldn't drop unused panels: {e}");
             }
             warm::panels_when_idle(&state);
+            // File jobs: what the window closed in the middle of waits for you, then the worker starts.
+            {
+                let conn = state.conn.lock().unwrap();
+                if let Err(e) = jobs::recover(&conn, state.root().as_deref()) {
+                    eprintln!("couldn't look over unfinished file jobs: {e}");
+                }
+                if let Err(e) = missing::expire(&conn, scan::now()) {
+                    eprintln!("couldn't let go of long-missing books: {e}");
+                }
+            }
+            jobs::start(app.handle().clone(), state.clone());
             if let Some(w) = app.get_webview_window("main") {
                 window::restore(&w, &data_dir);
             }
@@ -1838,7 +2382,8 @@ pub fn run() {
                 std::thread::spawn(move || loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     if state.changes.settled(4000) {
-                        if state.scanning.load(Ordering::SeqCst) {
+                        // Not in the middle of a scan or a file job: once it's done.
+                        if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
                             state.changes.touch();
                         } else {
                             start_scan(&app, &state);
@@ -1969,7 +2514,18 @@ pub fn run() {
             cv_apply,
             cv_apply_book,
             plan_add,
-            add_comics,
+            queue_add,
+            delete_check,
+            queue_delete,
+            queue_move,
+            jobs_list,
+            job_action,
+            queue_undo,
+            file_log,
+            missing_list,
+            missing_forget,
+            missing_restore,
+            drive_status,
             start_fresh,
             set_series_reading,
             set_format_order,
