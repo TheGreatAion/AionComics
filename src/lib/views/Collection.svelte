@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { addMenu } from "$lib/add.svelte";
-  import { libraryMenu, seriesMenu } from "$lib/manage.svelte";
+  import { libraryMenu, noteLibrary, seriesMenu } from "$lib/manage.svelte";
   import { api, listText, plainText, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
@@ -51,6 +51,7 @@
     const cid = id;
     api.collection(cid).then((d) => {
       if (cid !== id) return;
+      noteLibrary(cid, d.series.map((s) => s.id));
       if (nav.stack[nav.stack.length - 1].scroll) whole = true;
       data = d;
       nav.restore();

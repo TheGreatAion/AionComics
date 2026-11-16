@@ -17,6 +17,7 @@
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { files } from "$lib/files.svelte";
 
   let { id, book: startBook }: { id: number; book?: number } = $props();
   let data = $state<SeriesView | null>(null);
@@ -452,6 +453,7 @@
       { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", action: findOnCv },
       { label: "Show in Explorer", action: () => first && api.reveal(first.id) },
       "separator",
+      { label: "Move to another library…", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },
       {
         label: "Remove…",
         action: () =>
@@ -485,6 +487,7 @@
       { label: "Edit details…", action: () => (sheets.editing = c.id) },
       { label: "Find on Comic Vine…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
       { label: "Show in Explorer", action: () => api.reveal(c.id) },
+      { label: "Move to…", action: () => askMove([c], name) },
       { label: "Remove…", action: () => askRemove([c], name) },
       "separator",
       // Its format, when its name gave the wrong idea. Kept in AionComics; the file isn't touched.
@@ -531,10 +534,17 @@
       ...(unread.length ? [{ label: "Mark as read", action: () => undoable(`${who} marked as read`, each(unread, (id) => api.setRead(id, true))) }] : []),
       ...(read.length ? [{ label: "Mark as unread", action: () => undoable(`${who} marked as unread`, each(read, (id) => api.setRead(id, false))) }] : []),
       ...(going.length ? [{ label: "Remove from Continue reading", action: () => undoable(`${going.length} books taken off`, each(going, api.hideFromReading)) }] : []),
+      { label: "Move to…", action: () => askMove(books, who) },
       { label: "Remove…", action: () => askRemove(books, who) },
       "separator",
       formatMenu(books, who),
     ]);
+  }
+  // Move to, for these books: into another series or a new one.
+  function askMove(books: ComicCard[], title: string) {
+    if (!data) return;
+    many = [];
+    files.move = { books: books.map((b) => b.id), title, library: data.collectionId, seriesId: data.id };
   }
   // The Remove box for these books. Taking every book there is takes the page with it.
   function askRemove(books: ComicCard[], title: string) {

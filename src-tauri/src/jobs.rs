@@ -278,6 +278,28 @@ pub fn resume(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// A new job for just the books that failed in this one ("Try again"). Returns it.
+pub fn retry(conn: &Connection, id: i64) -> Result<i64> {
+    let (title, spec, result): (String, String, Option<String>) =
+        conn.query_row("SELECT title, spec, result FROM jobs WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let spec: Spec = serde_json::from_str(&spec)?;
+    let out: Outcome = result.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let again: HashSet<usize> = out.failed.iter().filter_map(|n| n.item).collect();
+    fn keep<T>(v: Vec<T>, again: &HashSet<usize>) -> Vec<T> {
+        v.into_iter().enumerate().filter(|(i, _)| again.contains(i)).map(|(_, x)| x).collect()
+    }
+    let spec = match spec {
+        Spec::Add { items, originals } => Spec::Add { items: keep(items, &again), originals },
+        Spec::Delete { books, files, folders, .. } => Spec::Delete { books, files: keep(files, &again), folders, bytes: 0 },
+        Spec::Move { items, folders } => Spec::Move { items: keep(items, &again), folders },
+        Spec::Undo { log } => Spec::Undo { log: keep(log, &again) },
+    };
+    if spec.total() == 0 {
+        bail!("Nothing to try again");
+    }
+    queue(conn, &title, &spec)
+}
+
 /// Let a stopped job go without finishing it.
 pub fn dismiss(conn: &Connection, id: i64) -> Result<()> {
     conn.execute("UPDATE jobs SET state='cancelled', finished=?2 WHERE id=?1 AND state IN ('stopped', 'queued', 'paused')", params![id, now()])?;
@@ -323,8 +345,8 @@ fn log(conn: &Connection, job: i64, action: &str, path: &Path, from: Option<&Pat
             now(),
             job,
             action,
-            path.to_string_lossy(),
-            from.map(|p| p.to_string_lossy().into_owned()),
+            files::plain_path(path).to_string_lossy(),
+            from.map(|p| files::plain_path(p).to_string_lossy().into_owned()),
             size.map(|s| s as i64),
             serde_json::to_string(books)?
         ],
@@ -356,15 +378,22 @@ pub fn start(app: AppHandle, state: Shared) {
                 continue;
             };
             if lock.try_lock().is_err() {
-                let _ = conn.execute("UPDATE jobs SET state='waiting', note='other-window' WHERE id=?1", [id]);
+                let _ = conn.execute("UPDATE jobs SET state='waiting', note='other-window' WHERE id=?1 AND state='queued'", [id]);
                 emit(&app, &conn);
                 state.jobs.nap(3);
+                continue;
+            }
+            // Claimed in one step, now that this window holds the lock: the other window may have
+            // done it while this one waited.
+            let claimed = conn
+                .execute("UPDATE jobs SET state='running', note=NULL WHERE id=?1 AND state IN ('queued', 'waiting')", [id])
+                .unwrap_or(0);
+            if claimed == 0 {
                 continue;
             }
             state.jobs.busy.store(true, Ordering::SeqCst);
             state.jobs.paused.store(false, Ordering::SeqCst);
             let _awake = files::Awake::hold();
-            let _ = conn.execute("UPDATE jobs SET state='running', note=NULL WHERE id=?1", [id]);
             emit(&app, &conn);
             let result = run(&app, &state, &conn, id);
             let (st, note) = match &result {

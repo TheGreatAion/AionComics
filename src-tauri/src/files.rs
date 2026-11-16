@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 
+/// A path written the one way Windows writes it ("H:\\DC\\Saga"), so the same place always reads the
+/// same: a folder joined with a place kept with forward slashes otherwise comes out mixed.
+pub fn plain_path(p: &Path) -> PathBuf {
+    if cfg!(windows) { PathBuf::from(p.to_string_lossy().replace('/', "\\")) } else { p.to_path_buf() }
+}
+
 /// The temporary name a file is written under until it's checked. Never seen as a comic by a scan.
 pub fn part_path(dest: &Path) -> PathBuf {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -50,6 +56,12 @@ const RESERVED: [&str; 22] = [
     "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
+/// A name Windows keeps for itself ("CON", "nul.txt"): no file or folder can have it.
+pub fn reserved(name: &str) -> bool {
+    let first = name.split(['.', ' ']).next().unwrap_or("").to_ascii_uppercase();
+    RESERVED.contains(&first.as_str())
+}
+
 /// Longest whole path Explorer and most programs cope with.
 pub const LONGEST_PATH: usize = 259;
 
@@ -71,7 +83,7 @@ pub fn bad_name(name: &str, room: usize) -> Option<(&'static str, String)> {
         why = why.or(Some("ends with a dot or a space"));
     }
     if RESERVED.contains(&first.as_str()) {
-        why = why.or(Some("is a name Windows keeps for itself"));
+        why = why.or(Some("is one Windows keeps for itself"));
         fixed = format!("{fixed} (book)");
     }
     if fixed.is_empty() {
@@ -92,6 +104,8 @@ pub fn write_new(dest: &Path, noted: &mut dyn FnMut(&Path), write: &mut dyn FnMu
     if dest.exists() {
         bail!("Something is already called that there");
     }
+    // A folder made for it (a new series) goes again if the book doesn't make it in.
+    let made = dest.parent().filter(|d| !d.exists()).map(Path::to_path_buf);
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(crate::intake::as_folder(dir))?;
     }
@@ -104,8 +118,11 @@ pub fn write_new(dest: &Path, noted: &mut dyn FnMut(&Path), write: &mut dyn FnMu
         rename_new(&part, dest)
     })();
     if done.is_err() {
-        // Only ever our own unfinished file.
+        // Only ever our own unfinished file, and the folder made for it if it's left empty.
         let _ = std::fs::remove_file(&part);
+        if let Some(dir) = made {
+            remove_if_empty(&dir);
+        }
     }
     done
 }
@@ -298,15 +315,13 @@ pub fn recycle(path: &Path) -> Result<()> {
 /// Bring files back from the Recycle Bin to where they were. Returns how many came back.
 #[cfg(windows)]
 pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
-    let wanted: std::collections::HashSet<String> = paths.iter().map(|p| p.to_string_lossy().to_lowercase()).collect();
-    let mut items: Vec<trash::TrashItem> = trash::os_limited::list()?
-        .into_iter()
-        .filter(|i| wanted.contains(&i.original_path().to_string_lossy().to_lowercase()))
-        .collect();
+    let key = |p: &Path| plain_path(p).to_string_lossy().to_lowercase();
+    let wanted: std::collections::HashSet<String> = paths.iter().map(|p| key(p)).collect();
+    let mut items: Vec<trash::TrashItem> = trash::os_limited::list()?.into_iter().filter(|i| wanted.contains(&key(&i.original_path()))).collect();
     // The newest of each, if the same place was thrown away more than once.
     items.sort_by_key(|i| std::cmp::Reverse(i.time_deleted));
     let mut seen = std::collections::HashSet::new();
-    items.retain(|i| seen.insert(i.original_path().to_string_lossy().to_lowercase()));
+    items.retain(|i| seen.insert(key(&i.original_path())));
     // Something new at the old place stays: nothing is overwritten.
     items.retain(|i| !i.original_path().exists());
     let n = items.len();
@@ -376,9 +391,11 @@ mod tests {
     fn names_windows_wont_take() {
         assert!(bad_name("Saga 001.cbz", 200).is_none());
         let (why, fixed) = bad_name("CON v01.cbz", 200).unwrap();
-        assert_eq!((why, fixed.as_str()), ("is a name Windows keeps for itself", "CON v01 (book).cbz"));
+        assert_eq!((why, fixed.as_str()), ("is one Windows keeps for itself", "CON v01 (book).cbz"));
         assert_eq!(bad_name("What?.cbz", 200).unwrap().1, "What.cbz");
         assert_eq!(bad_name("Trailing. .cbz", 200).unwrap().1, "Trailing.cbz");
+        assert_eq!(crate::intake::safe_folder("Con"), "Con (series)");
+        assert_eq!(crate::intake::safe_folder("Conan"), "Conan");
         let (why, fixed) = bad_name("A very long name indeed.cbz", 15).unwrap();
         assert_eq!(why, "makes the whole path too long for Windows");
         assert!(fixed.ends_with(".cbz") && fixed.chars().count() <= 15, "{fixed}");
@@ -413,6 +430,9 @@ mod tests {
         assert!(rename_new(&good, &dest).is_err());
         assert!(good.exists() && std::fs::read(&dest).unwrap() == b"mine");
         assert!(inside(&base, &base).is_err(), "the comics folder itself is off limits");
+        if cfg!(windows) {
+            assert_eq!(plain_path(Path::new(r"C:\Comics/DC/Saga 001.cbz")), PathBuf::from(r"C:\Comics\DC\Saga 001.cbz"));
+        }
         assert!(inside(&base, &base.join("x/y.cbz")).is_ok());
         assert!(inside(&base.join("x"), &base.join("y.cbz")).is_err());
         let _ = std::fs::remove_dir_all(&base);

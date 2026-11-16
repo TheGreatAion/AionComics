@@ -166,7 +166,9 @@ pub(crate) fn safe_folder(name: &str) -> String {
     let s: String = name.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { ' ' } else { c }).collect();
     let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     // A leading dot would hide the folder, and a name of only dots isn't a name.
-    s.trim_matches(['.', ' ']).to_string()
+    let s = s.trim_matches(['.', ' ']).to_string();
+    // "CON", "AUX" and the like can't be folders on Windows at all.
+    if crate::files::reserved(&s) { format!("{s} (series)") } else { s }
 }
 
 /// Folder of a series: its own, or the collection's for a single book sitting there. A single book

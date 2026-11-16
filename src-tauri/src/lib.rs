@@ -389,6 +389,8 @@ struct Settings {
     yacreader: Option<YacStatus>,
     /// How the top folders are read: "auto", "libraries" or "series".
     layout: String,
+    /// Running on a test home (AION_TEST_HOME): the window lets test scripts reach its file jobs.
+    test_home: bool,
 }
 
 #[derive(Serialize)]
@@ -418,6 +420,7 @@ fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
             .and_then(|s| serde_json::from_str(&s).ok()),
         scanning: state.scanning.load(Ordering::SeqCst),
         layout: db::get_setting(&conn, scan::Layout::SETTING).map_err(err)?.unwrap_or_else(|| "auto".to_string()),
+        test_home: test_home().is_some(),
         options,
         data_dir: state.data_dir.display().to_string(),
         yacreader,
@@ -1145,6 +1148,33 @@ fn queue_undo(app: AppHandle, state: State<Shared>, job: Option<i64>, entry: Opt
     Ok(id)
 }
 
+/// Try again the books that failed in a job. Returns the new job.
+#[tauri::command]
+fn job_retry(app: AppHandle, state: State<Shared>, id: i64) -> CmdResult<i64> {
+    let conn = state.conn.lock().unwrap();
+    let n = jobs::retry(&conn, id).map_err(err)?;
+    jobs::emit(&app, &conn);
+    drop(conn);
+    state.jobs.poke();
+    Ok(n)
+}
+
+/// Show a file in Explorer (or its folder, if it's gone).
+#[tauri::command]
+fn reveal_path(path: String) -> CmdResult<()> {
+    let p = PathBuf::from(&path);
+    let mut cmd = std::process::Command::new("explorer");
+    if p.exists() {
+        cmd.arg(format!("/select,{}", p.display()));
+    } else if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
+        cmd.arg(dir);
+    } else {
+        return Err("It's not there any more".into());
+    }
+    cmd.spawn().map_err(err)?;
+    Ok(())
+}
+
 /// The file log, newest first.
 #[tauri::command]
 fn file_log(state: State<Shared>) -> CmdResult<Vec<jobs::LogEntry>> {
@@ -1174,7 +1204,7 @@ fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdRe
     for id in ids {
         let rel: Option<String> = conn.query_row("SELECT rel_path FROM missing WHERE id=?1", [id], |r| r.get(0)).ok();
         let Some(rel) = rel else { continue };
-        let path = root.join(&rel).to_string_lossy().into_owned();
+        let path = files::plain_path(&root.join(&rel)).to_string_lossy().into_owned();
         let entry: Option<i64> = conn
             .query_row(
                 "SELECT id FROM file_log WHERE action='binned' AND undone=0 AND lower(path)=lower(?1) ORDER BY id DESC LIMIT 1",
@@ -1203,6 +1233,8 @@ struct DriveStatus {
     same_drive: bool,
     /// The library's drive, plugged in under another letter.
     elsewhere: Option<files::Drive>,
+    /// The drive answers but the comics folder isn't on it (renamed, moved or deleted).
+    folder_gone: bool,
 }
 
 #[tauri::command]
@@ -1210,14 +1242,21 @@ async fn drive_status(state: State<'_, Shared>) -> CmdResult<DriveStatus> {
     let st = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let Some(root) = st.root() else {
-            return DriveStatus { answers: false, drive: None, same_drive: false, elsewhere: None };
+            return DriveStatus { answers: false, drive: None, same_drive: false, elsewhere: None, folder_gone: false };
         };
         let answers = files::answers(&root);
         let drive = if answers { files::drive(&root) } else { None };
         let same = same_drive(&st, drive.as_ref());
         let known = db::get_setting(&st.conn.lock().unwrap(), LIBRARY_DRIVE).ok().flatten().and_then(|v| v.parse::<u32>().ok());
-        let elsewhere = if !answers { known.and_then(files::find_drive) } else { None };
-        DriveStatus { answers, drive, same_drive: same, elsewhere }
+        // Not answering: is it the drive, or just the folder?
+        let on = if answers { None } else { files::drive(&root) };
+        let folder_gone = on.is_some() && known.is_none_or(|k| on.as_ref().is_some_and(|d| d.serial == k));
+        let elsewhere = if !answers && !folder_gone {
+            known.and_then(files::find_drive).filter(|d| on.as_ref().is_none_or(|o| o.letter != d.letter))
+        } else {
+            None
+        };
+        DriveStatus { answers, drive: drive.or(on), same_drive: same, elsewhere, folder_gone }
     })
     .await
     .map_err(err)
@@ -2362,10 +2401,17 @@ pub fn run() {
             warm::panels_when_idle(&state);
             // File jobs: what the window closed in the middle of waits for you, then the worker starts.
             {
+                // Asked first: it takes the database lock itself.
+                let root = state.root();
                 let conn = state.conn.lock().unwrap();
-                if let Err(e) = jobs::recover(&conn, state.root().as_deref()) {
-                    eprintln!("couldn't look over unfinished file jobs: {e}");
+                // Only when no other AionComics window is working on files: its job isn't unfinished.
+                let lock = std::fs::File::options().create(true).truncate(false).write(true).open(state.data_dir.join("files.lock"));
+                if lock.as_ref().is_ok_and(|l| l.try_lock().is_ok()) {
+                    if let Err(e) = jobs::recover(&conn, root.as_deref()) {
+                        eprintln!("couldn't look over unfinished file jobs: {e}");
+                    }
                 }
+                drop(lock);
                 if let Err(e) = missing::expire(&conn, scan::now()) {
                     eprintln!("couldn't let go of long-missing books: {e}");
                 }
@@ -2520,6 +2566,8 @@ pub fn run() {
             queue_move,
             jobs_list,
             job_action,
+            job_retry,
+            reveal_path,
             queue_undo,
             file_log,
             missing_list,

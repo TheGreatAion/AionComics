@@ -513,6 +513,8 @@ export interface Settings {
   yacreader: YacStatus | null;
   /** How the folders at the top are read. */
   layout: "auto" | "libraries" | "series";
+  /** A test copy (AION_TEST_HOME). */
+  testHome: boolean;
 }
 
 /** Sending your reading to YACReader. */
@@ -543,18 +545,99 @@ export interface Storage {
 
 /** Where a comic dropped on the window would be copied. */
 export type Placement = {
+  /** Its place in the plan, for choices made about it. */
+  index: number;
   source: string;
+  /** The file or folder that was dropped or picked, that it came from. */
+  origin: string;
   fileName: string;
   /** Folder inside the comics folder, e.g. "DC/Absolute Batman". */
   folder: string | null;
-  status: "add" | "exists" | "name-taken" | "new-series" | "no-place" | "not-comic";
+  status: "add" | "exists" | "name-taken" | "new-series" | "no-place" | "not-comic" | "refused";
   /** Copied as it is, unpacked from a .zip or .rar of several books, or packed from a folder of pages. */
   how: "copy" | "unpack" | "pack";
   size: number;
+  /** Why it was refused, or what's wrong with its name for Windows. */
+  problem: string | null;
+  /** A name Windows will take, for the copy. */
+  fixedName: string | null;
+  /** The size of the different file already there, for a taken name. */
+  thereSize: number | null;
 };
 
-/** How far copying dropped comics has got ("add-progress"). */
-export type AddProgress = { done: number; total: number; bytes: number; totalBytes: number };
+export type Drive = { letter: string; label: string; serial: number; free: number };
+
+/** A plan for adding, with what was checked (see plan_add). */
+export type AddPlan = {
+  id: number;
+  places: Placement[];
+  checks: { needed: number; drive: Drive | null; spare: number; answers: boolean; sameDrive: boolean };
+};
+
+/** What you chose on the review before adding. */
+export type AddChoices = { clashes: Record<number, "skip" | "both" | "replace">; fixes: number[]; moveOriginals: boolean };
+
+export type RecycleBin = { letter: string; capacity: number | null; used: number; missing: "off" | "none" | null };
+
+/** What deleting would take (see delete_check). */
+export type DeleteCheck = {
+  books: number;
+  bytes: number;
+  read: number;
+  others: string[];
+  othersCount: number;
+  bin: RecycleBin;
+  fits: boolean;
+  typed: boolean;
+  library: boolean;
+  answers: boolean;
+};
+
+export type JobNote = { name: string; why: string; path: string | null; item: number | null };
+
+/** A file job as the activity panel shows it. */
+export type Job = {
+  id: number;
+  kind: "add" | "delete" | "move" | "undo";
+  title: string;
+  state: "queued" | "running" | "paused" | "waiting" | "stopped" | "done" | "failed" | "cancelled";
+  note: string | null;
+  created: number;
+  finished: number | null;
+  done: number;
+  total: number;
+  totalBytes: number;
+  outcome: {
+    added: number;
+    moved: number;
+    binned: number;
+    restored: number;
+    originalsBinned: number;
+    skipped: JobNote[];
+    failed: JobNote[];
+    places: string[];
+    log: number[];
+  };
+  canUndo: boolean;
+};
+
+/** The book being worked on ("job-progress"). */
+export type JobProgress = { id: number; done: number; current: string; bytes: number };
+
+export type FileLogEntry = {
+  id: number;
+  at: number;
+  job: number | null;
+  action: "added" | "binned" | "moved" | "restored";
+  path: string;
+  fromPath: string | null;
+  size: number | null;
+  undone: boolean;
+};
+
+export type MissingBook = { id: number; label: string; series: string; relPath: string; since: number; until: number; reason: "gone" | "deleted" };
+
+export type DriveStatus = { answers: boolean; drive: Drive | null; sameDrive: boolean; elsewhere: Drive | null; folderGone: boolean };
 
 /** The kinds of file that are comics, for file pickers. */
 export const COMIC_FILES = [{ name: "Comics", extensions: ["cbz", "cbr", "cb7", "pdf", "epub", "zip", "rar", "7z"] }];
@@ -574,9 +657,36 @@ export const api = {
   /** Returns how they were, for Undo. */
   setFormatOrder: (id: number, order: string[] | null) => call<string[] | null>("set_format_order", { id, order }),
   setLibraryReading: (id: number, reading: string | null) => call<void>("set_library_reading", { id, reading }),
-  /** Hide books, a series or a library; with `del`, move their files to the Recycle Bin. */
-  removeBooks: (t: { books?: number[]; series?: number; library?: number; title: string }, del: boolean) =>
-    call<void>("remove_books", { books: t.books ?? null, series: t.series ?? null, library: t.library ?? null, label: t.title, delete: del }),
+  /** Hide books, a series or a library: their files stay where they are. */
+  hideBooks: (t: { books?: number[]; series?: number; library?: number; title: string }) =>
+    call<void>("remove_books", { books: t.books ?? null, series: t.series ?? null, library: t.library ?? null, label: t.title }),
+  deleteCheck: (t: { books?: number[]; series?: number; library?: number }) =>
+    call<DeleteCheck>("delete_check", { books: t.books ?? null, series: t.series ?? null, library: t.library ?? null }),
+  /** Delete into the Recycle Bin, as a job. Returns the job. */
+  queueDelete: (t: { books?: number[]; series?: number; library?: number }, title: string) =>
+    call<number>("queue_delete", { books: t.books ?? null, series: t.series ?? null, library: t.library ?? null, title }),
+  /** Move books into a series (or a new one by name in a library), or a series into a library. */
+  queueMove: (t: { books?: number[]; series?: number; toSeries?: number; name?: string; library?: number }, title: string) =>
+    call<number>("queue_move", {
+      books: t.books ?? null,
+      series: t.series ?? null,
+      toSeries: t.toSeries ?? null,
+      name: t.name ?? null,
+      library: t.library ?? null,
+      title,
+    }),
+  jobs: () => call<Job[]>("jobs_list"),
+  jobAction: (id: number, action: "pause" | "resume" | "cancel" | "dismiss") => call<void>("job_action", { id, action }),
+  /** A new job for the books that failed in this one. */
+  jobRetry: (id: number) => call<number>("job_retry", { id }),
+  revealPath: (path: string) => call<void>("reveal_path", { path }),
+  /** Undo a delete or move: a whole job, or one file log entry. Returns the job. */
+  queueUndo: (t: { job?: number; entry?: number }, title: string) => call<number>("queue_undo", { job: t.job ?? null, entry: t.entry ?? null, title }),
+  fileLog: () => call<FileLogEntry[]>("file_log"),
+  missingList: () => call<MissingBook[]>("missing_list"),
+  missingForget: (ids: number[]) => call<void>("missing_forget", { ids }),
+  missingRestore: (ids: number[]) => call<number>("missing_restore", { ids }),
+  driveStatus: () => call<DriveStatus>("drive_status"),
   hiddenList: () => call<{ label: string; at: number }[]>("hidden_list"),
   putBack: (label: string, at: number) => call<void>("put_back", { label, at }),
   /** A new, empty library: a folder at the top of the comics folder. Returns its id. */
@@ -638,11 +748,18 @@ export const api = {
   toggleBookmark: (id: number, page: number) => call<boolean>("toggle_bookmark", { id, page }),
   openPath: (path: string) => call<number>("open_path", { path }),
   takeOpenRequest: () => call<string | null>("take_open_request"),
-  /** Where these would go. `name` puts everything for a collection into the one series of that name. */
-  planAdd: (paths: string[], seriesId: number | null, collectionId: number | null, name: string | null = null) =>
-    call<Placement[]>("plan_add", { paths, seriesId, collectionId, name }),
-  addComics: (paths: string[], seriesId: number | null, collectionId: number | null, name: string | null = null) =>
-    call<number>("add_comics", { paths, seriesId, collectionId, name }),
+  /** Where these would go, with what was checked. `name` puts everything for a collection into the
+   *  one series of that name; `plan` and `regroup` send some of an earlier plan's books elsewhere. */
+  planAdd: (
+    paths: string[],
+    seriesId: number | null,
+    collectionId: number | null,
+    name: string | null = null,
+    plan: number | null = null,
+    regroup: { indices: number[]; series: number | null; name: string | null } | null = null,
+  ) => call<AddPlan>("plan_add", { paths, seriesId, collectionId, name, plan, regroup }),
+  /** Add a plan's books as chosen, as a job. Returns the job. */
+  queueAdd: (plan: number, choices: AddChoices, title: string) => call<number>("queue_add", { plan, choices, title }),
   savePage: (id: number, page: number, dest: string) => call<void>("save_page", { id, page, dest }),
   extractPages: (id: number, from: number, to: number, dir: string) =>
     call<number>("extract_pages", { id, from, to, dir }),
@@ -690,6 +807,8 @@ const base = remote ? "/img" : navigator.userAgent.includes("Windows") ? "http:/
 // "?v=2": some covers once came through broken, and the window keeps a cover for a year, so the
 // address changed for it to ask again.
 export const coverUrl = (id: number) => `${base}/cover/${id}?v=2`;
+/** A cover made from a file on the review before adding. */
+export const planCoverUrl = (plan: number, index: number) => `${base}/plancover/${plan}/${index}`;
 export const pageUrl = (id: number, n: number) => `${base}/page/${id}/${n}`;
 export const thumbUrl = (id: number, n: number) => `${base}/thumb/${id}/${n}`;
 export const printUrl = (id: number) => `${base}/print/${id}`;
