@@ -178,7 +178,22 @@ pub struct Drive {
     pub free: u64,
 }
 
+/// Where a path really is, past any link on the way: its folder resolved (the file itself may be
+/// gone), written plainly with no `\\?\` in front.
+pub fn real(p: &Path) -> PathBuf {
+    let p = plain_path(p);
+    let resolved = match (p.parent(), p.file_name()) {
+        (Some(dir), Some(name)) => std::fs::canonicalize(dir).map(|d| d.join(name)),
+        _ => std::fs::canonicalize(&p),
+    };
+    let r = resolved.unwrap_or(p);
+    let s = r.to_string_lossy();
+    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+}
+
+/// The drive a path is really on ("H:\"), past any link on the way there.
 fn drive_root(path: &Path) -> Option<String> {
+    let path = real(path);
     let s = path.to_string_lossy();
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
     let b = s.as_bytes();
@@ -315,7 +330,9 @@ pub fn recycle(path: &Path) -> Result<()> {
 /// Bring files back from the Recycle Bin to where they were. Returns how many came back.
 #[cfg(windows)]
 pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
-    let key = |p: &Path| plain_path(p).to_string_lossy().to_lowercase();
+    // Windows notes the real folder a file was in, past any link (a junction, a mapped folder),
+    // so both sides are compared as their real folders.
+    let key = |p: &Path| real(p).to_string_lossy().to_lowercase();
     let wanted: std::collections::HashSet<String> = paths.iter().map(|p| key(p)).collect();
     let mut items: Vec<trash::TrashItem> = trash::os_limited::list()?.into_iter().filter(|i| wanted.contains(&key(&i.original_path()))).collect();
     // The newest of each, if the same place was thrown away more than once.
@@ -435,6 +452,23 @@ mod tests {
         }
         assert!(inside(&base, &base.join("x/y.cbz")).is_ok());
         assert!(inside(&base.join("x"), &base.join("y.cbz")).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn links_are_followed_to_the_real_folder() {
+        let base = std::env::temp_dir().join(format!("aion-link-{}", std::process::id()));
+        let _ = std::process::Command::new("cmd").args(["/c", "rmdir"]).arg(base.join("link")).output();
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("real/DC")).unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(base.join("link")).arg(base.join("real")).output().unwrap();
+        assert!(made.status.success());
+        let through = real(&base.join("link").join("DC").join("Gone.cbz"));
+        let direct = real(&base.join("real").join("DC").join("Gone.cbz"));
+        assert_eq!(through, direct, "a file that's gone, through the link, is the same place");
+        assert!(!through.to_string_lossy().starts_with(r"\\?\"));
+        let _ = std::process::Command::new("cmd").args(["/c", "rmdir"]).arg(base.join("link")).output();
         let _ = std::fs::remove_dir_all(&base);
     }
 
