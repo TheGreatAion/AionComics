@@ -635,7 +635,7 @@
                     <div class="lbl">
                       {logLine(e)}
                       <small class="fine">
-                        {new Date(e.at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {e.action === "moved" ? "to" : "in"} {placeOf(e.path)}{e.fromPath ? ` · ${e.action === "moved" ? "was in" : "from"} ${e.action === "moved" ? placeOf(e.fromPath) : placeOf(e.fromPath + "\\x")}` : ""}{e.size ? ` · ${bytes(e.size)}` : ""}{e.undone ? " · undone" : ""}
+                        {new Date(e.at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {e.action === "moved" ? "to" : "in"} {placeOf(e.path)}{e.fromPath ? ` · ${e.action === "moved" ? "was in" : "from"} ${placeOf(e.fromPath)}` : ""}{e.size ? ` · ${bytes(e.size)}` : ""}{e.undone ? " · undone" : ""}
                       </small>
                     </div>
                     <div class="ctl">
