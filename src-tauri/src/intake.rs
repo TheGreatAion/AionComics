@@ -116,6 +116,9 @@ pub struct Placement {
     pub size: u64,
     #[serde(skip)]
     pub from: Option<Source>,
+    /// The series its name (or the folder it came in) suggests.
+    #[serde(skip)]
+    pub guess: String,
 }
 
 static NUMBER_TAIL: LazyLock<Regex> = LazyLock::new(|| {
@@ -553,6 +556,7 @@ pub fn plan(
                 fixed_name: None,
                 there_size: None,
                 from: None,
+                guess: String::new(),
             });
             continue;
         }
@@ -563,6 +567,12 @@ pub fn plan(
                 Source::Pages(_) | Source::Packed { .. } => "pack",
             };
             let index = out.len();
+            // A name like "v01.cbz" says nothing: the folder it came in names the series.
+            let own = series_guess(&b.file_name);
+            let guess = match &b.hint {
+                Some(h) if says_nothing(&own) => crate::scan::clean_name(h),
+                _ => own,
+            };
             let place = |folder: Option<String>, status| Placement {
                 index,
                 source: b.source.clone(),
@@ -576,12 +586,7 @@ pub fn plan(
                 fixed_name: None,
                 there_size: None,
                 from: Some(b.from.clone()),
-            };
-            // A name like "v01.cbz" says nothing: the folder it came in names the series.
-            let own = series_guess(&b.file_name);
-            let guess = match &b.hint {
-                Some(h) if says_nothing(&own) => crate::scan::clean_name(h),
-                _ => own,
+                guess: guess.clone(),
             };
             let same = |c: &Option<String>| {
                 let find = |g: &str| known.iter().find(|(col, n, _)| *n == norm(g) && c.as_ref().is_none_or(|c| c == col)).map(|k| k.2.clone());
@@ -673,8 +678,9 @@ fn files_room(dir: &Path) -> usize {
     crate::files::LONGEST_PATH.saturating_sub(dir.to_string_lossy().chars().count() + 1)
 }
 
-/// Send some of a plan's books somewhere else (the series picked under "Change"), and work out again
-/// whether each is new there, already there, or has its name taken.
+/// Send some of a plan's books somewhere else (the series picked under "Change", or with neither a
+/// series nor a name, each to its own series in the library picked), and work out again whether
+/// each is new there, already there, or has its name taken.
 pub fn retarget(
     conn: &Connection,
     root: &Path,
@@ -684,37 +690,75 @@ pub fn retarget(
     name: Option<&str>,
     collection: Option<i64>,
 ) -> Result<()> {
-    let folder = match (series, name.map(str::trim).filter(|n| !n.is_empty())) {
+    let col: Option<(String, bool)> = match collection {
+        Some(id) => conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
+        None => None,
+    };
+    let in_library = |safe: String| match &col {
+        Some((c, false)) => format!("{c}/{safe}"),
+        _ => safe,
+    };
+    let one: Option<String> = match (series, name.map(str::trim).filter(|n| !n.is_empty())) {
         (Some(id), _) => {
             let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [id], |r| r.get(0))?;
-            series_folder(&rel, root)
+            Some(series_folder(&rel, root))
         }
         (None, Some(name)) => {
-            let col: Option<(String, bool)> = match collection {
-                Some(id) => conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?,
-                None => None,
-            };
             let safe = safe_folder(name);
             if safe.is_empty() {
                 bail!("That name can't be a folder");
             }
-            match col {
-                Some((c, false)) => format!("{c}/{safe}"),
-                _ => safe,
-            }
+            Some(in_library(safe))
         }
+        // Neither: each book to the series its name suggests, in the library picked (one there
+        // already by that name, or a new one).
+        _ if col.is_some() => None,
         _ => bail!("Pick a series or type a name"),
     };
+    let known: Vec<(String, String)> = match (&one, collection) {
+        (None, Some(id)) => {
+            let mut st = conn.prepare("SELECT name, rel_path FROM series WHERE collection_id=?1")?;
+            let rows = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|(n, rel)| (norm(&n), series_folder(&rel, root))).collect()
+        }
+        _ => Vec::new(),
+    };
+    let mut new_series = std::collections::HashMap::<String, String>::new();
+    // Where the other books of this plan are going, so two can't land on one name.
+    let mut planned: std::collections::HashMap<PathBuf, u64> = places
+        .iter()
+        .filter(|p| !indices.contains(&p.index) && matches!(p.status, "add" | "new-series" | "name-taken" | "exists"))
+        .filter_map(|p| p.folder.as_ref().map(|f| (root.join(f).join(&p.file_name), p.size)))
+        .collect();
     for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
+        let folder = match &one {
+            Some(f) => f.clone(),
+            None => match known.iter().find(|(n, _)| *n == norm(&p.guess)) {
+                Some(k) => k.1.clone(),
+                None => {
+                    let safe = safe_folder(&p.guess);
+                    if safe.is_empty() {
+                        continue;
+                    }
+                    new_series.entry(norm(&p.guess)).or_insert_with(|| in_library(safe)).clone()
+                }
+            },
+        };
         let dest = root.join(&folder).join(&p.file_name);
-        p.status = if dest.exists() {
+        let twin = planned.get(&dest).copied();
+        planned.entry(dest.clone()).or_insert(p.size);
+        p.status = if twin == Some(p.size) {
+            "exists"
+        } else if twin.is_some() {
+            "name-taken"
+        } else if dest.exists() {
             if dest.metadata().map(|m| m.len()).ok() == Some(p.size) { "exists" } else { "name-taken" }
         } else if !root.join(&folder).exists() {
             "new-series"
         } else {
             "add"
         };
-        p.folder = Some(folder.clone());
+        p.folder = Some(folder);
         p.problem = None;
         p.fixed_name = None;
         p.there_size = None;
@@ -1157,6 +1201,29 @@ mod tests {
         let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(indie), None).unwrap();
         let folders: Vec<_> = placed.iter().map(|p| p.folder.as_deref()).collect();
         assert_eq!(folders, [Some("Indie/Vanya - The Lost Warrior"); 2]);
+        // Dropped on Home: no series by that name anywhere, so no place, until a library is picked.
+        std::fs::write(src.join("Saga 002.cbz"), b"PK two").unwrap();
+        let mut all = paths.clone();
+        all.push(src.join("Saga 002.cbz").to_string_lossy().into_owned());
+        let mut placed = plan(&conn, &root, gather_all(&all, &root), None, None, None).unwrap();
+        let statuses: Vec<_> = placed.iter().map(|p| p.status).collect();
+        assert_eq!(statuses, ["no-place", "no-place", "add"]);
+        let homeless: Vec<usize> = placed.iter().filter(|p| p.status == "no-place").map(|p| p.index).collect();
+        retarget(&conn, &root, &mut placed, &homeless, None, None, Some(indie)).unwrap();
+        let got: Vec<_> = placed.iter().map(|p| (p.folder.as_deref(), p.status)).collect();
+        assert_eq!(
+            got,
+            [(Some("Indie/Vanya - The Lost Warrior"), "new-series"), (Some("Indie/Vanya - The Lost Warrior"), "new-series"), (Some("Indie/Saga"), "add")]
+        );
+        // Its own guess, matched to a series already in that library.
+        std::fs::write(src.join("Saga 003.cbz"), b"PK three").unwrap();
+        let three = vec![src.join("Saga 003.cbz").to_string_lossy().into_owned()];
+        let mut placed = plan(&conn, &root, gather_all(&three, &root), None, None, None).unwrap();
+        placed[0].status = "no-place";
+        placed[0].folder = None;
+        retarget(&conn, &root, &mut placed, &[0], None, None, Some(indie)).unwrap();
+        assert_eq!((placed[0].folder.as_deref(), placed[0].status), (Some("Indie/Saga"), "add"));
+        assert!(retarget(&conn, &root, &mut placed, &[0], None, None, None).is_err(), "no library, no series, no name");
         let _ = std::fs::remove_dir_all(&base);
     }
 
