@@ -38,6 +38,9 @@
   const taken = $derived(counted("name-taken"));
   const named = $derived(places.filter((p) => p.problem && p.fixedName && ["add", "new-series", "name-taken"].includes(p.status)));
   const refused = $derived(counted("refused"));
+  // New series dropped where no library was picked (on Home): they wait for one.
+  const homeless = $derived(counted("no-place").filter((p) => !p.problem));
+  const calls = $derived(taken.length + named.length + refused.length + (homeless.length && lib.collections.length ? 1 : 0));
   // What goes in, as things stand.
   const going = $derived(
     places.filter((p) => {
@@ -116,6 +119,20 @@
     }
   }
 
+  // Each of them into the library picked, in the series its name suggests (made if it isn't there).
+  async function placeHomeless(library: number) {
+    if (!plan || !review) return;
+    try {
+      plan = await api.planAdd(review.paths, review.target.series, library, null, plan.id, {
+        indices: homeless.map((p) => p.index),
+        series: null,
+        name: null,
+      });
+    } catch (e) {
+      error = String(e);
+    }
+  }
+
   function onkey(e: KeyboardEvent) {
     if (!review) return;
     if (e.key === "Escape") {
@@ -174,8 +191,26 @@
             {/if}
           </div>
 
-          {#if taken.length || named.length || refused.length}
-            <h4><Icon name="alert" size={14} />Needs your call · {taken.length + named.length + refused.length}</h4>
+          {#if calls}
+            <h4><Icon name="alert" size={14} />Needs your call · {calls}</h4>
+            {#if homeless.length && lib.collections.length}
+              <div class="call" aria-label="Pick a library for the new series">
+                <div class="t">{homeless.length} {homeless.length === 1 ? "book starts a new series" : "books start new series"}</div>
+                <div class="d">
+                  {#if homeless.length === 1}
+                    Pick the library it goes in. It gets a folder named after its series, or joins a series of that name if the library has one.
+                  {:else}
+                    Pick the library they go in. Each gets a folder named after its series, or joins a series of that name if the library has one.
+                  {/if}
+                  Use Change after to pick something else.
+                </div>
+                <div class="libs">
+                  {#each lib.collections as c (c.id)}
+                    <button onclick={() => placeHomeless(c.id)}>{c.name}</button>
+                  {/each}
+                </div>
+              </div>
+            {/if}
             {#each refused as p (p.index)}
               <div class="call">
                 <div class="t">{p.fileName}</div>
@@ -261,8 +296,8 @@
           {#if counted("not-comic").length}
             <div class="quiet"><span>Not comics, left out · {counted("not-comic").length}</span><span>{counted("not-comic")[0].fileName}</span></div>
           {/if}
-          {#if counted("no-place").length}
-            <div class="quiet"><span>Open a library first to add new series · {counted("no-place").length}</span></div>
+          {#if counted("no-place").length > (lib.collections.length ? homeless.length : 0)}
+            <div class="quiet"><span>No folder could be made for these, left out · {counted("no-place").length - (lib.collections.length ? homeless.length : 0)}</span></div>
           {/if}
         {/if}
         {#if error && plan}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
@@ -423,6 +458,24 @@
   }
   .seg button + button {
     border-left: 1px solid var(--line);
+  }
+  .libs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .libs button {
+    padding: 6px 14px;
+    border: 1px solid rgb(var(--fg) / 0.22);
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .libs button:hover {
+    border-color: var(--text);
+    background: rgb(var(--fg) / 0.06);
+    color: var(--text);
   }
   .seg button.on {
     background: var(--text);
