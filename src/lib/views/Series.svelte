@@ -888,13 +888,13 @@
             <button class="link" onclick={() => (many = onShow.map((b) => b.id))}>Pick all</button>
             {#if many.length}
               <span class="tools">
-                <button class="ico" title="Mark as read" aria-label="Mark as read" onclick={markPickedRead}><Icon name="check" size={16} /></button>
-                <button class="ico" title="Find on Comic Vine" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /></button>
-                <button class="ico" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /></button>
-                <button class="ico bin" title="Delete: to the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /></button>
+                <button class="tool" title="Mark the picked books as read" aria-label="Mark as read" onclick={markPickedRead}><Icon name="check" size={16} /><span>Read</span></button>
+                <button class="tool" title="Get details from Comic Vine for the picked books" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /><span>Details</span></button>
+                <button class="tool" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /><span>Move</span></button>
+                <button class="tool" title="To the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /><span>Delete</span></button>
               </span>
             {/if}
-            <button class="ico" title="Done (Esc)" aria-label="Stop picking" onclick={endPicks}><Icon name="close" size={13} /></button>
+            <button class="tool" title="Stop picking (Esc)" aria-label="Stop picking" onclick={endPicks}><Icon name="close" size={16} /><span>Done</span></button>
           </span>
         {:else if edition?.missing.length || newHere.length}
           <span class="missing fine">
@@ -1248,7 +1248,26 @@
     padding-left: 10px;
     border-left: 1px solid var(--line);
   }
-  .picked .tools .ico {
+  /* Each button says what it does under its icon. */
+  .picked .tool {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-width: 48px;
+    padding: 5px 6px 4px;
+    border-radius: 6px;
+    color: var(--text);
+  }
+  .picked .tool span {
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1;
+  }
+  .picked .tool:hover {
+    background: rgb(var(--fg) / 0.08);
+  }
+  .picked .tool:hover span {
     color: var(--text);
   }
 
