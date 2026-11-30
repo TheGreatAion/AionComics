@@ -685,9 +685,11 @@ pub fn plan(
 /// ("Variant Covers", "Spider-Man Noir v1 (001-004)") is never picked. None: the series' own
 /// folder, as for any series without subfolders, or when it isn't clear.
 fn section_for(conn: &Connection, folder: &str, file_name: &str) -> Option<String> {
-    let id: i64 = conn.query_row("SELECT id FROM series WHERE rel_path=?1", [folder], |r| r.get(0)).ok()?;
+    let (id, series): (i64, String) = conn.query_row("SELECT id, name FROM series WHERE rel_path=?1", [folder], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
     let manga = crate::db::series_is_manga(conn, id).ok()?;
-    let want = crate::editions::kind(manga, "", file_name, 0);
+    // Only when its name says what it is: a guess from its size (it isn't opened yet) could put a
+    // 400-page book in Specials, and the folder would then call it that for good.
+    let want = crate::editions::named_file(manga, file_name, &series)?;
     let mut st = conn
         .prepare(
             "SELECT c.rel_path, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind
@@ -1268,6 +1270,7 @@ mod tests {
             ("Indie/Saga/Issues", "Saga 001.cbz"),
             ("Indie/Saga/Issues", "Saga 002.cbz"),
             ("Indie/Saga/Volumes", "Saga v01.cbz"),
+            ("Indie/Saga/Specials", "Saga One-Shot.cbz"),
             ("Indie/Bone", "Bone 001.cbz"),
             ("Indie/Mixed", "Mixed 001.cbz"),
             ("Indie/Mixed/Issues", "Mixed 002.cbz"),
@@ -1304,6 +1307,14 @@ mod tests {
         let annual = drop_in("Saga Annual 001.cbz");
         let onto = plan(&conn, &root, gather_all(&[annual], &root), Some(saga), None, None).unwrap();
         assert_eq!(got(&onto), vec![(s("Saga Annual 001.cbz"), s("Indie/Saga"), None)]);
+        // A one-shot says so: Specials. A book with no number or word for what it is could be
+        // anything until it's opened: the series' own folder, not Specials.
+        let paths2: Vec<String> = ["Saga One-Shot 2.cbz", "Saga - The Halloween Story.cbz"].iter().map(|n| drop_in(n)).collect();
+        let onto = plan(&conn, &root, gather_all(&paths2, &root), Some(saga), None, None).unwrap();
+        assert_eq!(
+            got(&onto),
+            vec![(s("Saga One-Shot 2.cbz"), s("Indie/Saga/Specials"), Some(s("Specials"))), (s("Saga - The Halloween Story.cbz"), s("Indie/Saga"), None)]
+        );
         // A book that's there already is noticed in its subfolder.
         std::fs::write(src.join("Saga 002.cbz"), b"PK").unwrap();
         let again = plan(&conn, &root, gather_all(&[src.join("Saga 002.cbz").to_string_lossy().into_owned()], &root), None, Some(indie), None).unwrap();

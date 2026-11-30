@@ -55,6 +55,20 @@ pub fn named_folder(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The format a file's name says for certain, before it's opened: a word for it ("v14", "Annual",
+/// "Omnibus"), or a number of its own past the series' name (an issue, or a chapter in manga).
+/// None when only its page count could tell ("Batman - The Long Halloween"), or the only number is
+/// the series' own ("Spider-Man 2099").
+pub fn named_file(manga: bool, file_name: &str, series: &str) -> Option<&'static str> {
+    let file = file_name.to_lowercase();
+    if let Some((k, _)) = WORDS.iter().find(|(_, p)| p.is_match(&file)) {
+        return Some(k);
+    }
+    let stem = std::path::Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let rest = TAGS.replace_all(without_series(&stem, series), "").to_lowercase();
+    BARE_NUMBER.is_match(&rest).then_some(if manga { "chapter" } else { "issue" })
+}
+
 /// The format of one book. `section` is its subfolder within the series ("" for none).
 pub fn kind(manga: bool, section: &str, file_name: &str, pages: i64) -> &'static str {
     let folder = section.rsplit('/').next().unwrap_or("").trim().to_lowercase();
@@ -384,6 +398,20 @@ pub fn gaps(numbers: &[f64]) -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_name_says_for_certain() {
+        assert_eq!(named_file(false, "Saga 073 (2025) (Digital).cbr", "Saga"), Some("issue"));
+        assert_eq!(named_file(true, "Kaiju No. 8 v14 (2025) (Digital).cbz", "Kaiju No. 8"), Some("volume"));
+        assert_eq!(named_file(true, "Kaiju No. 8 001.cbz", "Kaiju No. 8"), Some("chapter"));
+        assert_eq!(named_file(false, "Saga Annual 001.cbz", "Saga"), Some("annual"));
+        assert_eq!(named_file(false, "Absolute Batman Deluxe Edition.cbz", "Absolute Batman"), Some("deluxe"));
+        // Only its size could tell, and it isn't opened yet.
+        assert_eq!(named_file(false, "Batman - The Long Halloween.cbz", "Batman"), None);
+        // The only number is the series' own; and a year isn't one.
+        assert_eq!(named_file(false, "Spider-Man 2099.cbz", "Spider-Man 2099"), None);
+        assert_eq!(named_file(false, "Watchmen (1987).cbz", "Watchmen"), None);
+    }
 
     fn issue(n: f64, when: Option<&str>) -> StoryBook {
         StoryBook { kind: "issue", span: span("issue", Some(n), "", ""), when: when.map(str::to_string) }
