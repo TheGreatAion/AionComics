@@ -119,6 +119,8 @@ pub struct Placement {
     /// The series its name (or the folder it came in) suggests.
     #[serde(skip)]
     pub guess: String,
+    /// The subfolder of its series it goes in ("Issues"), when the series keeps its kind of book in one.
+    pub section: Option<String>,
 }
 
 static NUMBER_TAIL: LazyLock<Regex> = LazyLock::new(|| {
@@ -566,6 +568,7 @@ pub fn plan(
                 there_size: None,
                 from: None,
                 guess: String::new(),
+                section: None,
             });
             continue;
         }
@@ -596,6 +599,7 @@ pub fn plan(
                 there_size: None,
                 from: Some(b.from.clone()),
                 guess: guess.clone(),
+                section: None,
             };
             let same = |c: &Option<String>| {
                 let find = |g: &str| known.iter().find(|(col, n, _)| *n == norm(g) && c.as_ref().is_none_or(|c| c == col)).map(|k| k.2.clone());
@@ -632,6 +636,12 @@ pub fn plan(
                 out.push(place(None, "no-place"));
                 continue;
             };
+            // Into the subfolder its kind of book is kept in ("Issues"), in a series that has one.
+            let section = if new { None } else { section_for(conn, &folder, &b.file_name) };
+            let folder = match &section {
+                Some(s) => format!("{folder}/{s}"),
+                None => folder,
+            };
             // Already in the comics folder (dragged from it): nothing to copy.
             let inside = match &b.from {
                 Source::File(p)
@@ -661,11 +671,57 @@ pub fn plan(
                 "add"
             };
             let mut p = place(Some(folder), status);
+            p.section = section;
             check_place(&mut p, root);
             out.push(p);
         }
     }
     Ok(out)
+}
+
+/// The subfolder of the series at `folder` a new book `file_name` belongs in: the one named for its
+/// kind of book ("Issues" for an issue, "Volumes" or "TPB" for a volume), when the series has just
+/// one such folder and none of that kind loose in its own folder. A folder with any other name
+/// ("Variant Covers", "Spider-Man Noir v1 (001-004)") is never picked. None: the series' own
+/// folder, as for any series without subfolders, or when it isn't clear.
+fn section_for(conn: &Connection, folder: &str, file_name: &str) -> Option<String> {
+    let id: i64 = conn.query_row("SELECT id FROM series WHERE rel_path=?1", [folder], |r| r.get(0)).ok()?;
+    let manga = crate::db::series_is_manga(conn, id).ok()?;
+    let want = crate::editions::kind(manga, "", file_name, 0);
+    let mut st = conn
+        .prepare(
+            "SELECT c.rel_path, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind
+             FROM comics c LEFT JOIN edition_override o ON o.comic_id=c.id WHERE c.series_id=?1",
+        )
+        .ok()?;
+    let rows: Vec<(String, String, String, i64, Option<String>)> = st
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .collect();
+    // Each subfolder ("" for the series' own folder): how many of its books are that kind, of how many.
+    let mut places: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+    let top = format!("{folder}/");
+    for (rel, section, file, pages, own) in rows {
+        let Some(inside) = rel.strip_prefix(&top) else { continue };
+        let sub = inside.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+        // By the format it was given, or the one its name says: books of that kind kept loose, even
+        // if you've called them something else, keep the new one loose too.
+        let named = crate::editions::kind(manga, &section, &file, pages);
+        let kind = own.as_deref().unwrap_or(named);
+        let e = places.entry(sub).or_default();
+        e.0 += usize::from(kind == want || named == want);
+        e.1 += 1;
+    }
+    if places.get("").is_some_and(|e| e.0 > 0) {
+        return None;
+    }
+    let named = |sub: &str| crate::editions::named_folder(sub.rsplit('/').next().unwrap_or(sub)) == Some(want);
+    let mut fits = places.into_keys().filter(|sub| !sub.is_empty() && named(sub));
+    match (fits.next(), fits.next()) {
+        (Some(sub), None) => Some(sub),
+        _ => None,
+    }
 }
 
 /// A placement's name checked against what Windows takes, and what's there already noted.
@@ -740,18 +796,23 @@ pub fn retarget(
         .filter_map(|p| p.folder.as_ref().map(|f| (root.join(f).join(&p.file_name), p.size)))
         .collect();
     for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
-        let folder = match &one {
-            Some(f) => f.clone(),
+        let (folder, existing) = match &one {
+            Some(f) => (f.clone(), series.is_some() || root.join(f).is_dir()),
             None => match known.iter().find(|(n, _)| *n == norm(&p.guess)) {
-                Some(k) => k.1.clone(),
+                Some(k) => (k.1.clone(), true),
                 None => {
                     let safe = safe_folder(&p.guess);
                     if safe.is_empty() {
                         continue;
                     }
-                    new_series.entry(norm(&p.guess)).or_insert_with(|| in_library(safe)).clone()
+                    (new_series.entry(norm(&p.guess)).or_insert_with(|| in_library(safe)).clone(), false)
                 }
             },
+        };
+        let section = if existing { section_for(conn, &folder, &p.file_name) } else { None };
+        let folder = match &section {
+            Some(s) => format!("{folder}/{s}"),
+            None => folder,
         };
         let dest = root.join(&folder).join(&p.file_name);
         let twin = planned.get(&dest).copied();
@@ -768,6 +829,7 @@ pub fn retarget(
             "add"
         };
         p.folder = Some(folder);
+        p.section = section;
         p.problem = None;
         p.fixed_name = None;
         p.there_size = None;
@@ -1198,6 +1260,66 @@ mod tests {
     }
 
     #[test]
+    fn new_books_go_in_the_subfolder_their_kind_is_kept_in() {
+        let base = std::env::temp_dir().join(format!("aion-sections-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("Comics"), base.join("Downloads"));
+        for (dir, file) in [
+            ("Indie/Saga/Issues", "Saga 001.cbz"),
+            ("Indie/Saga/Issues", "Saga 002.cbz"),
+            ("Indie/Saga/Volumes", "Saga v01.cbz"),
+            ("Indie/Bone", "Bone 001.cbz"),
+            ("Indie/Mixed", "Mixed 001.cbz"),
+            ("Indie/Mixed/Issues", "Mixed 002.cbz"),
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join(file), b"PK").unwrap();
+        }
+        std::fs::create_dir_all(&src).unwrap();
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap();
+        let indie: i64 = conn.query_row("SELECT id FROM collections WHERE name='Indie'", [], |r| r.get(0)).unwrap();
+        let drop_in = |name: &str| {
+            std::fs::write(src.join(name), b"PK new").unwrap();
+            src.join(name).to_string_lossy().into_owned()
+        };
+        let paths: Vec<String> = ["Saga 003.cbz", "Saga v02.cbz", "Bone 002.cbz", "Mixed 003.cbz"].iter().map(|n| drop_in(n)).collect();
+        let got = |placed: &[Placement]| placed.iter().map(|p| (p.file_name.clone(), p.folder.clone().unwrap_or_default(), p.section.clone())).collect::<Vec<_>>();
+        let s = |x: &str| x.to_string();
+        let want = vec![
+            (s("Saga 003.cbz"), s("Indie/Saga/Issues"), Some(s("Issues"))),
+            (s("Saga v02.cbz"), s("Indie/Saga/Volumes"), Some(s("Volumes"))),
+            // No subfolders.
+            (s("Bone 002.cbz"), s("Indie/Bone"), None),
+            // Issues both loose and in a subfolder: not clear, so its own folder.
+            (s("Mixed 003.cbz"), s("Indie/Mixed"), None),
+        ];
+        assert_eq!(got(&plan(&conn, &root, gather_all(&paths, &root), None, Some(indie), None).unwrap()), want);
+        // The same from Home, and dropped on the series page.
+        assert_eq!(got(&plan(&conn, &root, gather_all(&paths, &root), None, None, None).unwrap()), want);
+        let saga: i64 = conn.query_row("SELECT id FROM series WHERE name='Saga'", [], |r| r.get(0)).unwrap();
+        let onto = plan(&conn, &root, gather_all(&paths[..2], &root), Some(saga), None, None).unwrap();
+        assert_eq!(got(&onto), want[..2].to_vec());
+        // No annuals kept anywhere: the series' own folder.
+        let annual = drop_in("Saga Annual 001.cbz");
+        let onto = plan(&conn, &root, gather_all(&[annual], &root), Some(saga), None, None).unwrap();
+        assert_eq!(got(&onto), vec![(s("Saga Annual 001.cbz"), s("Indie/Saga"), None)]);
+        // A book that's there already is noticed in its subfolder.
+        std::fs::write(src.join("Saga 002.cbz"), b"PK").unwrap();
+        let again = plan(&conn, &root, gather_all(&[src.join("Saga 002.cbz").to_string_lossy().into_owned()], &root), None, Some(indie), None).unwrap();
+        assert_eq!(again[0].status, "exists");
+        // Sent to Saga with Change: into Issues too.
+        let other = drop_in("Something 010.cbz");
+        let mut placed = plan(&conn, &root, gather_all(&[other], &root), None, Some(indie), None).unwrap();
+        retarget(&conn, &root, &mut placed, &[0], Some(saga), None, Some(indie)).unwrap();
+        assert_eq!((placed[0].folder.as_deref(), placed[0].section.as_deref(), placed[0].status), (Some("Indie/Saga/Issues"), Some("Issues"), "add"));
+        // Copied in, it's one of Saga's issues.
+        copy_in(&root, &placed, &mut |_| {}).unwrap();
+        assert!(root.join("Indie/Saga/Issues/Something 010.cbz").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn one_new_series_spelled_two_ways() {
         let base = std::env::temp_dir().join(format!("aion-spelled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -1312,6 +1434,37 @@ mod tests {
         let again = plan(&conn, &root, gather_all(&paths[..3], &root), None, Some(manga), None).unwrap();
         assert!(again.iter().all(|p| p.status == "exists"), "{:?}", again.iter().map(|p| p.status).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod real_sections {
+    use super::*;
+    /// Every book of a real library (AION_TEST_DB) in a series with subfolders: would a copy of it
+    /// dropped on its series go in the subfolder it's actually in? Read-only.
+    #[test]
+    #[ignore]
+    fn sections_against_a_real_library() {
+        let Some(db) = std::env::var_os("AION_TEST_DB") else { return };
+        let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut st = conn.prepare("SELECT s.rel_path, c.rel_path, c.file_name FROM comics c JOIN series s ON s.id=c.series_id").unwrap();
+        let rows: Vec<(String, String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(|r| r.unwrap()).collect();
+        let (mut right, mut top_instead, mut wrong, mut into_sub_from_top, mut both_top) = (0, 0, Vec::new(), Vec::new(), 0);
+        for (series, rel, file) in &rows {
+            let Some(inside) = rel.strip_prefix(&format!("{series}/")) else { continue };
+            let actual = inside.rsplit_once('/').map(|(d, _)| d.to_string());
+            match (actual, section_for(&conn, series, file)) {
+                (Some(a), Some(g)) if a == g => right += 1,
+                (Some(_), None) => top_instead += 1,
+                (Some(a), Some(g)) => wrong.push(format!("{rel}: in {a}, would go in {g}")),
+                (None, Some(g)) => into_sub_from_top.push(format!("{rel}: loose, would go in {g}")),
+                (None, None) => both_top += 1,
+            }
+        }
+        println!("in a subfolder: {right} to the right one, {top_instead} to the series' own folder, {} to a different one", wrong.len());
+        println!("loose in the series' folder: {both_top} stay there, {} would go in a subfolder", into_sub_from_top.len());
+        for w in wrong.iter().take(15) { println!("  wrong: {w}"); }
+        for w in into_sub_from_top.iter().take(10) { println!("  loose: {w}"); }
     }
 }
 

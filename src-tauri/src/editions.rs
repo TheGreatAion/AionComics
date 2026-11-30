@@ -42,17 +42,24 @@ static WORDS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
 });
 static BARE_NUMBER: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|[\s#_-])\d{2,4}(?:\.\d)?(?:[\s(._-]|$)"));
 
+/// The format a folder is named for outright ("Issues", "Volumes", "TPB"), if it is.
+pub fn named_folder(name: &str) -> Option<&'static str> {
+    match name.trim().to_lowercase().as_str() {
+        "chapters" => Some("chapter"),
+        "issues" => Some("issue"),
+        "volumes" | "tpb" | "tpbs" | "trades" => Some("volume"),
+        "omnibus" | "omnibuses" => Some("omnibus"),
+        "annuals" => Some("annual"),
+        "specials" | "one-shots" | "one shots" => Some("special"),
+        _ => None,
+    }
+}
+
 /// The format of one book. `section` is its subfolder within the series ("" for none).
 pub fn kind(manga: bool, section: &str, file_name: &str, pages: i64) -> &'static str {
     let folder = section.rsplit('/').next().unwrap_or("").trim().to_lowercase();
-    match folder.as_str() {
-        "chapters" => return "chapter",
-        "issues" => return "issue",
-        "volumes" | "tpb" | "tpbs" | "trades" => return "volume",
-        "omnibus" | "omnibuses" => return "omnibus",
-        "annuals" => return "annual",
-        "specials" | "one-shots" | "one shots" => return "special",
-        _ => {}
+    if let Some(k) = named_folder(&folder) {
+        return k;
     }
     for (k, p) in WORDS.iter() {
         if p.is_match(&folder) {
