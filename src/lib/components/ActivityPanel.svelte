@@ -71,6 +71,7 @@
       return j.note ?? "It didn't work.";
     }
     const bits: string[] = [];
+    if (o.replaced) bits.push(`in place of ${o.replaced === 1 ? "an older version" : `${o.replaced} older versions`}, now in the Recycle Bin`);
     if (o.originalsBinned) bits.push(`${o.originalsBinned === 1 ? "the original" : `${o.originalsBinned} originals`} to the Recycle Bin`);
     if (o.skipped.length) bits.push(`${o.skipped.length} left out: ${o.skipped[0].why.toLowerCase()}`);
     if (o.failed.length) bits.push(`${o.failed[0].name}: ${o.failed[0].why}${o.failed.length > 1 ? `, and ${o.failed.length - 1} more` : ""}`);

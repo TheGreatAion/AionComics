@@ -121,6 +121,18 @@ pub struct Placement {
     pub guess: String,
     /// The subfolder of its series it goes in ("Issues"), when the series keeps its kind of book in one.
     pub section: Option<String>,
+    /// A book the series has already under another name with the same number ("Kingdom v05
+    /// (KojoZero Scans).cbz" for "Kingdom v05 (2026) (Digital).cbz"), that this one can replace.
+    pub replaces: Option<OldVersion>,
+}
+
+/// A book already in the library that a new one is another version of.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OldVersion {
+    pub id: i64,
+    pub file_name: String,
+    pub size: u64,
 }
 
 static NUMBER_TAIL: LazyLock<Regex> = LazyLock::new(|| {
@@ -565,6 +577,8 @@ pub fn plan(
     let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut planned = std::collections::HashMap::<PathBuf, u64>::new();
     let mut new_series = std::collections::HashMap::<String, String>::new();
+    // Books already paired with a new version in this drop.
+    let mut paired = std::collections::HashSet::<i64>::new();
     let mut out = Vec::new();
     for (src, books) in found {
         if books.is_empty() {
@@ -585,6 +599,7 @@ pub fn plan(
                 from: None,
                 guess: String::new(),
                 section: None,
+                replaces: None,
             });
             continue;
         }
@@ -616,6 +631,7 @@ pub fn plan(
                 from: Some(b.from.clone()),
                 guess: guess.clone(),
                 section: None,
+                replaces: None,
             };
             let same = |c: &Option<String>| {
                 let find = |g: &str| known.iter().find(|(col, n, _)| *n == norm(g) && c.as_ref().is_none_or(|c| c == col)).map(|k| k.2.clone());
@@ -655,6 +671,7 @@ pub fn plan(
             };
             // Into the subfolder its kind of book is kept in ("Issues"), in a series that has one.
             let section = if new { None } else { section_for(conn, &folder, &b.file_name) };
+            let old = if new { None } else { old_version(conn, &folder, &b.file_name, &paired) };
             let folder = match &section {
                 Some(s) => format!("{folder}/{s}"),
                 None => folder,
@@ -689,6 +706,12 @@ pub fn plan(
             };
             let mut p = place(Some(folder), status);
             p.section = section;
+            if status == "add" {
+                p.replaces = old;
+                if let Some(o) = &p.replaces {
+                    paired.insert(o.id);
+                }
+            }
             check_place(&mut p, root);
             out.push(p);
         }
@@ -739,6 +762,35 @@ fn section_for(conn: &Connection, folder: &str, file_name: &str) -> Option<Strin
     let mut fits = places.into_keys().filter(|sub| !sub.is_empty() && named(sub));
     match (fits.next(), fits.next()) {
         (Some(sub), None) => Some(sub),
+        _ => None,
+    }
+}
+
+/// The book in the series at `folder` that a new `file_name` is another version of: the same format
+/// and number ("v05" and "v05"), only when its name says both for certain and exactly one book has
+/// them. `taken`: books already paired with another new one in this drop.
+fn old_version(conn: &Connection, folder: &str, file_name: &str, taken: &std::collections::HashSet<i64>) -> Option<OldVersion> {
+    let (id, series): (i64, String) = conn.query_row("SELECT id, name FROM series WHERE rel_path=?1", [folder], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+    let manga = crate::db::series_is_manga(conn, id).ok()?;
+    let want = crate::editions::named_file(manga, file_name, &series)?;
+    let n = crate::editions::number(want, file_name, &series)?;
+    let mut st = conn
+        .prepare(
+            "SELECT c.id, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind, COALESCE(c.size, 0)
+             FROM comics c LEFT JOIN edition_override o ON o.comic_id=c.id WHERE c.series_id=?1",
+        )
+        .ok()?;
+    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> = st
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut same = rows.into_iter().filter(|(_, section, file, pages, own, _)| {
+        let k = own.as_deref().unwrap_or_else(|| crate::editions::kind(manga, section, file, *pages));
+        k == want && !file.eq_ignore_ascii_case(file_name) && crate::editions::number(k, file, &series) == Some(n)
+    });
+    match (same.next(), same.next()) {
+        (Some((id, _, file_name, _, _, size)), None) if !taken.contains(&id) => Some(OldVersion { id, file_name, size: size.max(0) as u64 }),
         _ => None,
     }
 }
@@ -814,6 +866,8 @@ pub fn retarget(
         .filter(|p| !indices.contains(&p.index) && matches!(p.status, "add" | "new-series" | "name-taken" | "exists"))
         .filter_map(|p| p.folder.as_ref().map(|f| (root.join(f).join(&p.file_name), p.size)))
         .collect();
+    let mut paired: std::collections::HashSet<i64> =
+        places.iter().filter(|p| !indices.contains(&p.index)).filter_map(|p| p.replaces.as_ref().map(|o| o.id)).collect();
     for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
         let (folder, existing) = match &one {
             Some(f) => (f.clone(), series.is_some() || root.join(f).is_dir()),
@@ -832,6 +886,7 @@ pub fn retarget(
             },
         };
         let section = if existing { section_for(conn, &folder, &p.file_name) } else { None };
+        let old = if existing { old_version(conn, &folder, &p.file_name, &paired) } else { None };
         let folder = match &section {
             Some(s) => format!("{folder}/{s}"),
             None => folder,
@@ -852,6 +907,10 @@ pub fn retarget(
         };
         p.folder = Some(folder);
         p.section = section;
+        p.replaces = old.filter(|_| p.status == "add");
+        if let Some(o) = &p.replaces {
+            paired.insert(o.id);
+        }
         p.problem = None;
         p.fixed_name = None;
         p.there_size = None;
@@ -1054,6 +1113,41 @@ mod tests {
             n += 1;
         }
         Ok(n)
+    }
+
+    #[test]
+    fn new_versions_are_paired_with_the_old_ones() {
+        let base = std::env::temp_dir().join(format!("aion-versions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("Comics"), base.join("Downloads"));
+        for file in ["Kingdom v05 (2022) (KojoZero Scans).cbz", "Kingdom v06 (2022) (KojoZero Scans).cbz", "Kingdom v07.cbz", "Kingdom v07 (alt).cbz"] {
+            std::fs::create_dir_all(root.join("Manga/Kingdom")).unwrap();
+            std::fs::write(root.join("Manga/Kingdom").join(file), b"PK").unwrap();
+        }
+        std::fs::create_dir_all(&src).unwrap();
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap();
+        let id = |f: &str| conn.query_row("SELECT id FROM comics WHERE file_name=?1", [f], |r| r.get::<_, i64>(0)).unwrap();
+        let paths: Vec<String> = [
+            "Kingdom v05 (2026) (Digital) (1r0n).cbz",
+            // Two new ones for the same volume: only the first is paired.
+            "Kingdom v06 (2026) (Digital).cbz",
+            "Kingdom v06 (2026) (Digital) (HD).cbz",
+            // Two old ones it could be: neither.
+            "Kingdom v07 (2026) (Digital).cbz",
+            // Nothing with its number.
+            "Kingdom v09 (2026) (Digital).cbz",
+        ]
+        .iter()
+        .map(|n| {
+            std::fs::write(src.join(n), b"PK new").unwrap();
+            src.join(n).to_string_lossy().into_owned()
+        })
+        .collect();
+        let placed = plan(&conn, &root, gather_all(&paths, &root), None, None, None).unwrap();
+        let got: Vec<Option<i64>> = placed.iter().map(|p| p.replaces.as_ref().map(|o| o.id)).collect();
+        assert_eq!(got, vec![Some(id("Kingdom v05 (2022) (KojoZero Scans).cbz")), Some(id("Kingdom v06 (2022) (KojoZero Scans).cbz")), None, None, None]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

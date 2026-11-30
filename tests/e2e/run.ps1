@@ -14,7 +14,7 @@ param(
   [string]$Work = $(if ($env:AION_E2E_DIR) { $env:AION_E2E_DIR } else { Join-Path $env:TEMP "aion-e2e" })
 )
 $ErrorActionPreference = "Stop"
-$all = @("adding", "archives", "two-windows", "home-library", "drop", "comicvine", "matcher")
+$all = @("adding", "archives", "two-windows", "home-library", "drop", "comicvine", "matcher", "versions")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -94,6 +94,7 @@ foreach ($t in $Test) {
       $o += "`n" + (Run $h "comicvine.mjs" @("key"))
     }
     "matcher" { Fixture "library"; $o = Run $h "matcher.mjs" }
+    "versions" { Fixture "library"; $o = Run $h "versions.mjs" }
     default { $results[$t] = "unknown test"; continue }
   }
   $failed = ([regex]::Matches($o, "(?m)^\s*FAIL\b")).Count
