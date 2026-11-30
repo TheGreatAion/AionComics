@@ -132,6 +132,18 @@ static NUMBER_TAIL: LazyLock<Regex> = LazyLock::new(|| {
 static VOLUME_TAIL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)[\s_.-]+v(?:ol(?:ume)?)?\.?\s*\d+(?:\.\d+)?(?:[\s_.-]+.*)?$").unwrap());
 
+/// A format word at the end of a series name ("Saga Annual", "The Walking Dead Compendium"): without
+/// it, the series the book belongs to, when you have that one.
+static FORMAT_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[\s_.-]+(?:annuals?|specials?|one[- ]?shots?|compendiums?|omnibus(?:es)?|deluxe(?: edition)?|hardcover|hc|tpb)$").unwrap()
+});
+
+/// The series a guessed name belongs to without its format word ("Saga Annual" is Saga's), if it has one.
+fn without_format(guess: &str) -> Option<String> {
+    let base = FORMAT_TAIL.replace(guess, "").trim().to_string();
+    (!base.is_empty() && base != guess).then_some(base)
+}
+
 /// Two numbers in a row: the last is the issue, the first part of the name ("Spider-Man 2099 001").
 static TWO_NUMBERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.*\s\d{1,4})[\s_.-]+#?\d{1,4}(?:[\s_.-]+.*)?$").unwrap());
@@ -603,7 +615,8 @@ pub fn plan(
             };
             let same = |c: &Option<String>| {
                 let find = |g: &str| known.iter().find(|(col, n, _)| *n == norm(g) && c.as_ref().is_none_or(|c| c == col)).map(|k| k.2.clone());
-                find(&guess).or_else(|| b.hint.as_deref().and_then(find))
+                // "Saga Annual" joins your Saga when there's no series of that name.
+                find(&guess).or_else(|| b.hint.as_deref().and_then(find)).or_else(|| without_format(&guess).and_then(|g| find(&g)))
             };
             let (folder, new) = if let Some(rel) = &target_series {
                 (Some(series_folder(rel, root)), false)
@@ -800,7 +813,10 @@ pub fn retarget(
     for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
         let (folder, existing) = match &one {
             Some(f) => (f.clone(), series.is_some() || root.join(f).is_dir()),
-            None => match known.iter().find(|(n, _)| *n == norm(&p.guess)) {
+            None => match known.iter().find(|(n, _)| *n == norm(&p.guess)).or_else(|| {
+                let base = without_format(&p.guess)?;
+                known.iter().find(|(n, _)| *n == norm(&base))
+            }) {
                 Some(k) => (k.1.clone(), true),
                 None => {
                     let safe = safe_folder(&p.guess);
@@ -1262,6 +1278,50 @@ mod tests {
     }
 
     #[test]
+    fn annuals_and_specials_join_their_series() {
+        assert_eq!(without_format("Saga Annual").as_deref(), Some("Saga"));
+        assert_eq!(without_format("The Walking Dead Compendium").as_deref(), Some("The Walking Dead"));
+        assert_eq!(without_format("Absolute Batman Deluxe Edition").as_deref(), Some("Absolute Batman"));
+        assert_eq!(without_format("Saga"), None);
+        assert_eq!(without_format("Annual"), None);
+        let base = std::env::temp_dir().join(format!("aion-annuals-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("Comics"), base.join("Downloads"));
+        for (dir, file) in [("Indie/Saga", "Saga 001.cbz"), ("Indie/Batman Annual", "Batman Annual 001.cbz"), ("Indie/Batman", "Batman 001.cbz")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join(file), b"PK").unwrap();
+        }
+        std::fs::create_dir_all(&src).unwrap();
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap();
+        let indie: i64 = conn.query_row("SELECT id FROM collections WHERE name='Indie'", [], |r| r.get(0)).unwrap();
+        let paths: Vec<String> = ["Saga Annual 001.cbz", "Saga One-Shot.cbz", "Batman Annual 002.cbz", "Brand New Annual 001.cbz"]
+            .iter()
+            .map(|n| {
+                std::fs::write(src.join(n), b"PK new").unwrap();
+                src.join(n).to_string_lossy().into_owned()
+            })
+            .collect();
+        let got = |placed: Vec<Placement>| placed.into_iter().map(|p| (p.file_name, p.folder.unwrap_or_default(), p.status)).collect::<Vec<_>>();
+        let s = |x: &str| x.to_string();
+        let want = vec![
+            // Saga's annual and one-shot: into Saga.
+            (s("Saga Annual 001.cbz"), s("Indie/Saga"), "add"),
+            (s("Saga One-Shot.cbz"), s("Indie/Saga"), "add"),
+            // A series of that very name is there: it goes in that one.
+            (s("Batman Annual 002.cbz"), s("Indie/Batman Annual"), "add"),
+            // No "Brand New" either: a new series, named as before.
+            (s("Brand New Annual 001.cbz"), s("Indie/Brand New Annual"), "new-series"),
+        ];
+        assert_eq!(got(plan(&conn, &root, gather_all(&paths, &root), None, Some(indie), None).unwrap()), want);
+        // From Home, the same, except the new series, which waits for a library.
+        let home = got(plan(&conn, &root, gather_all(&paths, &root), None, None, None).unwrap());
+        assert_eq!(home[..3], want[..3]);
+        assert_eq!(home[3].2, "no-place");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn new_books_go_in_the_subfolder_their_kind_is_kept_in() {
         let base = std::env::temp_dir().join(format!("aion-sections-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -1510,6 +1570,24 @@ mod real_guesses {
         }
         println!("{} books: matched {was} before, {now} now; {} newly matched, {} no longer", rows.len(), gained.len(), lost.len());
         for g in gained.iter().take(8) { println!("  + {g}"); }
+        // Names with a format word at the end ("Saga Annual"): which series the word-less name finds.
+        let series: Vec<String> = { let mut st = conn.prepare("SELECT name FROM series").unwrap(); st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect() };
+        let (mut joins, mut wrong) = (Vec::new(), Vec::new());
+        for (f, s) in &rows {
+            let g = series_guess(f);
+            if norm(&g) == norm(s) || series.iter().any(|x| norm(x) == norm(&g)) {
+                continue;
+            }
+            let Some(base) = without_format(&g) else { continue };
+            match series.iter().find(|x| norm(x) == norm(&base)) {
+                Some(x) if norm(x) == norm(s) => joins.push(format!("{f} -> {s}")),
+                Some(x) => wrong.push(format!("{f}: would join {x}, is in {s}")),
+                None => {}
+            }
+        }
+        println!("format word: {} now join their own series, {} would join a different one", joins.len(), wrong.len());
+        for j in joins.iter().take(8) { println!("  join {j}"); }
+        for w in wrong.iter().take(15) { println!("  WRONG {w}"); }
         for l in lost.iter().take(20) { println!("  - {l}"); }
     }
 }
