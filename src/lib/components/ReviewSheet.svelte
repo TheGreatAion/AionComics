@@ -3,7 +3,7 @@
   // your say (a name that's taken by a different file, a name Windows won't take). Nothing is
   // written until you press Add; then it's a job, done one book at a time (see the activity panel).
   import { api, coverUrl, planCoverUrl, type AddChoices, type AddPlan, type Placement, type SeriesSummary } from "$lib/api";
-  import { bytes, files } from "$lib/files.svelte";
+  import { addTitle, bytes, files } from "$lib/files.svelte";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
   import SeriesPicker from "./SeriesPicker.svelte";
@@ -126,7 +126,8 @@
     busy = true;
     error = "";
     try {
-      await api.queueAdd(plan.id, { clashes, fixes, moveOriginals }, `${going.length} to ${review.target.title}`);
+      // Named for where they really go: the review's target can be a series some of them left.
+      await api.queueAdd(plan.id, { clashes, fixes, moveOriginals }, addTitle(going.length, going.map((p) => p.folder ?? "")));
       close();
     } catch (e) {
       error = String(e);

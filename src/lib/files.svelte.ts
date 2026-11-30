@@ -49,6 +49,25 @@ export function doneOf(j: Job): number {
   return p && p.id === j.id && j.state === "running" ? Math.max(j.done, p.done) : j.done;
 }
 
+// Folders named for a format, kept inside a series ("Issues").
+const FORMAT_FOLDERS = new Set(["issues", "chapters", "volumes", "tpb", "tpbs", "trades", "omnibus", "omnibuses", "annuals", "specials", "one-shots", "one shots"]);
+
+/** The series a folder of the comics folder holds: "Indie/Saga/Issues" is Saga. */
+export function placeName(folder: string): string {
+  const parts = folder.split("/").filter(Boolean);
+  const last = parts[parts.length - 1] ?? folder;
+  return parts.length > 1 && FORMAT_FOLDERS.has(last.toLowerCase()) ? parts[parts.length - 2] : last;
+}
+
+/** What `n` books going into these folders are called: "2 to Saga", "11 to DC", or "11 books". */
+export function addTitle(n: number, folders: string[]): string {
+  const dirs = [...new Set(folders)];
+  if (dirs.length && new Set(dirs.map(placeName)).size === 1 && new Set(dirs.map((f) => f.split("/")[0])).size === 1) return `${n} to ${placeName(dirs[0])}`;
+  const libs = new Set(dirs.map((f) => (f.includes("/") ? f.split("/")[0] : "")));
+  if (libs.size === 1 && !libs.has("")) return `${n} to ${[...libs][0]}`;
+  return `${n} ${n === 1 ? "book" : "books"}`;
+}
+
 /** "Adding 5 of 13", "Deleting", "Paused" and the like. */
 export function chipText(j: Job): string {
   const verb = { add: "Adding", delete: "Deleting", move: "Moving", undo: "Putting back" }[j.kind];
