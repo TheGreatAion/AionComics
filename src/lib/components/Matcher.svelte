@@ -182,9 +182,12 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="sheet" class:wide={step === "search" || (step === "review" && single)} role="dialog" aria-label="Find on Comic Vine">
+  <div class="sheet" class:wide={step === "search" || (step === "review" && single)} class:finished={step === "done"} role="dialog" aria-label="Find on Comic Vine">
     <header>
-      <h2>{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : "Find on Comic Vine"}</h2>
+      <h2>
+        {#if step === "done"}{saved ? "Matched" : "Not matched"}
+        {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : "Find on Comic Vine"}{/if}
+      </h2>
       {#if step === "review" && !single}
         <span class="sub fine">
           <span title="Matched"><Icon name="check" size={13} />{matched} / {rows.length}</span>
@@ -327,9 +330,46 @@
         {/each}
       </div>
     {:else}
-      <p class="done" title="Credits and characters follow in the background, a few a minute">
-        <Icon name="check" size={18} />{single ? (saved ? `${label ?? "Book"} saved` : "Left unmatched") : `${saved} ${unit(saved)} saved`}
-      </p>
+      <!-- What was matched: your book beside its Comic Vine issue, or the series' matched books. -->
+      {@const paired = rows.filter((r) => r.issueId)}
+      {@const series = chosen ? [chosen.name, chosen.startYear, chosen.publisher].filter(Boolean).join(" · ") : ""}
+      <div class="result">
+        {#if single}
+          {@const row = rows[0]}
+          {@const issue = row?.issueId ? byId.get(row.issueId) : null}
+          <div class="both">
+            {#if row}<figure><Cover id={row.comicId} width={132} /><figcaption>Your book</figcaption></figure>{/if}
+            {#if issue}
+              <span class="to"><Icon name="arrowRight" size={22} /></span>
+              <figure>
+                {#if issue.image}<img class="cv" src={bigger(issue.image)} alt="" />{:else}<span class="noimg cv"></span>{/if}
+                <figcaption>Comic Vine</figcaption>
+              </figure>
+            {/if}
+          </div>
+          {#if issue}
+            <h3 class="what">{[issue.number ? mark(issue.number) : null, issue.name].filter(Boolean).join(" · ") || label}</h3>
+            <div class="meta">
+              {[series, issue.storeDate ? `On sale ${shortDate(issue.storeDate)}` : issue.coverDate ? shortDate(issue.coverDate) : null].filter(Boolean).join(" · ")}
+            </div>
+          {:else}
+            <h3 class="what">{label ?? "This book"} isn't paired with Comic Vine</h3>
+          {/if}
+        {:else if paired.length}
+          <h3 class="what">{paired.length} of {rows.length} {unit(rows.length)} matched</h3>
+          <div class="meta">{series}{rows.length > paired.length ? ` · ${rows.length - paired.length} left unmatched` : ""}</div>
+          <div class="strip done-strip">
+            {#each paired.slice(0, 9) as r (r.comicId)}<Cover id={r.comicId} width={62} />{/each}
+            {#if paired.length > 9}<span class="more">+{paired.length - 9}</span>{/if}
+          </div>
+        {:else}
+          <h3 class="what">Its {unit(2)} aren't paired with Comic Vine</h3>
+          <div class="meta">{series}</div>
+        {/if}
+        {#if saved}
+          <p class="next"><Icon name="fetch" size={14} />Credits, characters and story arcs fill in by themselves over the next few minutes.</p>
+        {/if}
+      </div>
     {/if}
 
     <footer>
@@ -578,8 +618,7 @@
     gap: 14px;
   }
   .sub > span,
-  .err,
-  .done {
+  .err {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -719,12 +758,76 @@
   .pair.check .state {
     color: var(--text);
   }
-  .done {
-    flex: 1;
-    align-self: flex-start;
-    margin-top: 24px;
+  /* Done: as tall as what it shows, not the full sheet. */
+  .sheet.finished {
+    width: min(620px, calc(100vw - 48px));
+    height: auto;
+  }
+  .result {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 26px 0 8px;
+    text-align: center;
+  }
+  .both {
+    display: flex;
+    align-items: center;
+    gap: 22px;
+  }
+  .both figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .both figcaption {
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .both .cv {
+    display: block;
+    width: 132px;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    border-radius: 2px;
+    background: var(--track);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  }
+  .both .to {
+    color: var(--text-3);
+    margin-bottom: 22px;
+  }
+  .what {
+    margin: 22px 0 0;
+    font-size: 19px;
+    font-weight: 500;
+  }
+  .result .meta {
+    margin-top: 6px;
+    color: var(--text-3);
+    font-size: 13px;
+  }
+  .done-strip {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .done-strip .more {
+    align-self: center;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .next {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 22px 0 0;
     color: var(--text-2);
-    font-size: 15px;
+    font-size: 13px;
   }
   .empty {
     color: var(--text-2);
