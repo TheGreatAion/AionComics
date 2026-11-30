@@ -17,3 +17,6 @@ vite.config.ts.timestamp-*
 /design/*.png
 /design/*.jpg
 /src-tauri/saved-page.jpg
+
+# The end-to-end tests build their .7z tool into their work folder
+/tests/e2e/fixtures/mk7z/Cargo.lock
