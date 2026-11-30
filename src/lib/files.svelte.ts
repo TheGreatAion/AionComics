@@ -99,6 +99,7 @@ export async function startFiles() {
       const w = window as unknown as Record<string, unknown>;
       w.__aionFiles = files;
       import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
+      import("./state.svelte").then((m) => (w.__aionNav = { nav: m.nav, openReader: m.openReader, reader: m.reader, lib: m.lib }));
     })
     .catch(() => {});
   listen<Job[]>("jobs", (e) => take(e.payload));
