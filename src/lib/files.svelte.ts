@@ -105,6 +105,11 @@ export async function startFiles() {
   listen<Job[]>("jobs", (e) => take(e.payload));
   listen<JobProgress>("job-progress", (e) => (files.progress = e.payload));
   setInterval(() => (files.now = Math.floor(Date.now() / 1000)), 5000);
+  // Another AionComics window on the same library may do this one's waiting jobs (or this one
+  // its), and only tells its own window: while any job is unfinished, look at the list now and then.
+  setInterval(() => {
+    if (files.jobs.some((j) => !j.finished)) api.jobs().then(take).catch(() => {});
+  }, 2500);
   checkDrive();
 }
 
