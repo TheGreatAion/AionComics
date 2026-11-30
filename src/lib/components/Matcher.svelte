@@ -8,15 +8,18 @@
   // Match a series to Comic Vine in two steps: pick the series (best guess preselected), then check
   // which issue each book is. Confident pairs are filled in; only the uncertain ones need a look.
   // With `comicId`, just that one book: pick its Comic Vine series, then its issue from the list.
+  // With `comicIds`, just those books (picked on the series page); the rest are left as they are.
   let {
     seriesId,
     isManga,
     name,
     comicId,
+    comicIds,
     label,
     count,
-  }: { seriesId: number; isManga: boolean; name: string; comicId?: number; label?: string; count?: number } = $props();
+  }: { seriesId: number; isManga: boolean; name: string; comicId?: number; comicIds?: number[]; label?: string; count?: number } = $props();
   const single = untrack(() => comicId != null);
+  const some = untrack(() => (!single && comicIds?.length ? comicIds : null));
 
   let step = $state<"search" | "review" | "done">("search");
   // Start from the folder name without scene tags like "(2015) (Digital)".
@@ -51,7 +54,7 @@
     chosen = r.volumes[0] ?? null;
     // One book: of the series named like the best match, the one about as long as this book's
     // format is here. A trade among 12 volumes is in the 12-issue "Saga", not the 72-issue one.
-    if (single && count && chosen) {
+    if ((single || some) && count && chosen) {
       const name = chosen.name.toLowerCase();
       const same = r.volumes.filter((v) => v.name.toLowerCase() === name && v.count);
       chosen = same.reduce((a, v) => (Math.abs(v.count! - count) < Math.abs(a.count! - count) ? v : a), same[0] ?? chosen);
@@ -66,11 +69,11 @@
     const r = await run("Loading",() => api.cvPlan(seriesId, v.id));
     if (!r) return;
     issues = r.issues;
-    rows = single ? r.proposals.filter((p) => p.comicId === comicId) : r.proposals;
-    // One book whose folder kept it from being paired: offer the issue with its number.
-    const one = single ? rows[0] : null;
-    if (one && !one.issueId) {
-      const n = (label ?? one.label).match(/\d+(?:\.\d+)?/)?.[0];
+    rows = single ? r.proposals.filter((p) => p.comicId === comicId) : some ? r.proposals.filter((p) => some.includes(p.comicId)) : r.proposals;
+    // Books picked by hand whose folder kept them from being paired: offer the issue with their number.
+    for (const one of single || some ? rows : []) {
+      if (one.issueId) continue;
+      const n = ((single ? label : null) ?? one.label).match(/\d+(?:\.\d+)?/)?.[0];
       const hit = n ? issues.find((i) => i.number && Number(i.number) === Number(n)) : undefined;
       if (hit) {
         one.issueId = hit.id;
@@ -85,7 +88,11 @@
     const v = chosen;
     const pairs = rows.map((r) => ({ comicId: r.comicId, issueId: r.issueId }));
     const n = await run("Saving", () =>
-      single && comicId != null ? api.cvApplyBook(comicId, v.id, rows[0]?.issueId ?? null) : api.cvApply(seriesId, v.id, pairs),
+      single && comicId != null
+        ? api.cvApplyBook(comicId, v.id, rows[0]?.issueId ?? null)
+        : some
+          ? api.cvApplyBooks(v.id, pairs)
+          : api.cvApply(seriesId, v.id, pairs),
     );
     if (n === undefined) return;
     saved = n;
@@ -186,7 +193,7 @@
     <header>
       <h2>
         {#if step === "done"}{saved ? "Matched" : "Not matched"}
-        {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : "Find on Comic Vine"}{/if}
+        {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : some ? `Find ${some.length} ${unit(some.length)} on Comic Vine` : "Find on Comic Vine"}{/if}
       </h2>
       {#if step === "review" && !single}
         <span class="sub fine">
