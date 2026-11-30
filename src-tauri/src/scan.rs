@@ -323,7 +323,7 @@ fn label_for(file_name: &str, series: &str, is_manga: bool) -> String {
     clean
 }
 
-fn year_for(file_name: &str) -> Option<String> {
+pub(crate) fn year_for(file_name: &str) -> Option<String> {
     YEAR.captures(file_name).map(|c| c[1].to_string())
 }
 

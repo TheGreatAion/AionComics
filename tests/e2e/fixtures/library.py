@@ -64,6 +64,10 @@ for i in range(3):
     with open(os.path.join(DL, "batch", "Paper Girls 01", f"{i + 1}.png"), "wb") as f:
         f.write(png((230, 120, 160 - i * 30)))
 book(os.path.join(DL, "extra", "Saga 005.cbz"), (30, 130, 230))
+# Official releases of two Kingdom volumes the library has as fan translations, and one it hasn't.
+book(os.path.join(DL, "official", "Kingdom v02 (2026) (Digital).cbz"), (240, 40, 40), pages=5)
+book(os.path.join(DL, "official", "Kingdom v03 (2026) (Digital).cbz"), (40, 40, 240), pages=5)
+book(os.path.join(DL, "official", "Kingdom v04 (2026) (Digital).cbz"), (40, 240, 40), pages=5)
 
 # Archives: a bundle of books, a zip of folders of pages, and a bundle inside a bundle.
 import io

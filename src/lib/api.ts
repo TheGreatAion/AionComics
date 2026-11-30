@@ -565,6 +565,8 @@ export type Placement = {
   thereSize: number | null;
   /** The subfolder of its series it goes in ("Issues"), when the series keeps its kind of book in one. */
   section: string | null;
+  /** A book the series has already under another name with the same number, that this one can replace. */
+  replaces: { id: number; fileName: string; size: number } | null;
 };
 
 /** A series books were just added to, and whether it's matched on Comic Vine (see cv_after_adding). */
@@ -583,7 +585,7 @@ export type AddPlan = {
 };
 
 /** What you chose on the review before adding. */
-export type AddChoices = { clashes: Record<number, "skip" | "both" | "replace">; fixes: number[]; moveOriginals: boolean };
+export type AddChoices = { clashes: Record<number, "skip" | "both" | "replace">; fixes: number[]; moveOriginals: boolean; replaceOld: number[] };
 
 export type RecycleBin = { letter: string; capacity: number | null; used: number; missing: "off" | "none" | null };
 
@@ -621,6 +623,8 @@ export type Job = {
     binned: number;
     restored: number;
     originalsBinned: number;
+    /** Older versions replaced by the books added. */
+    replaced?: number;
     skipped: JobNote[];
     failed: JobNote[];
     places: string[];
