@@ -779,6 +779,9 @@ struct AddChoices {
     /// Put what was dropped in the Recycle Bin once every book from it is in.
     #[serde(default)]
     move_originals: bool,
+    /// Books that take the place of the older version the series has (see `intake::OldVersion`).
+    #[serde(default)]
+    replace_old: Vec<usize>,
 }
 
 /// "Saga 054 (2).cbz": the first name free in `dir` and not already planned.
@@ -838,7 +841,8 @@ fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices: Option<Ad
         let dest = format!("{folder}/{name}");
         taken.insert(root.join(&dest));
         added.insert(p.index);
-        items.push(jobs::AddItem { from: from.clone(), dest, size: p.size, replace, origin: p.origin.clone() });
+        let old = p.replaces.as_ref().filter(|_| choices.replace_old.contains(&p.index)).map(|o| o.id);
+        items.push(jobs::AddItem { from: from.clone(), dest, size: p.size, replace, origin: p.origin.clone(), old });
     }
     if items.is_empty() {
         return Err("Nothing to add".into());
@@ -2736,6 +2740,7 @@ mod adding {
             from: Some(intake::Source::File(PathBuf::from(format!("{origin}/{index}.cbz")))),
             guess: String::new(),
             section: None,
+            replaces: None,
         }
     }
 

@@ -66,6 +66,10 @@ pub struct AddItem {
     pub replace: bool,
     /// The dropped file or folder it came from, for putting originals in the Recycle Bin after.
     pub origin: String,
+    /// An older version of this book in the library (another file, the same number): once this one
+    /// is in, that file goes to the Recycle Bin and its book carries on as this one.
+    #[serde(default)]
+    pub old: Option<i64>,
 }
 
 /// One book or series folder to move, inside the comics folder.
@@ -132,6 +136,9 @@ pub struct Outcome {
     pub binned: usize,
     pub restored: usize,
     pub originals_binned: usize,
+    /// Older versions replaced by the books added.
+    #[serde(default)]
+    pub replaced: usize,
     pub skipped: Vec<Note>,
     pub failed: Vec<Note>,
     /// The series the books went into, for the summary.
@@ -557,6 +564,20 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                         out.added += 1;
                         out.went(item.dest.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default());
                         out.log.push(log(conn, id, "added", &dest, Some(Path::new(&item.origin)), Some(item.size), &[])?);
+                        if let Some(old) = item.old {
+                            match take_over(state, conn, id, &root, old, &item.dest) {
+                                Ok(log_id) => {
+                                    out.replaced += 1;
+                                    out.log.extend(log_id);
+                                }
+                                Err(e) => out.skipped.push(Note {
+                                    name: name.clone(),
+                                    why: format!("Added, but the older version stays: {}", plain(&e)),
+                                    path: Some(dest.to_string_lossy().into_owned()),
+                                    item: None,
+                                }),
+                            }
+                        }
                     }
                     Err(e) if e.to_string().contains("got there first") => {
                         out.skipped.push(Note { name, why: e.to_string(), path: Some(dest.to_string_lossy().into_owned()), item: None })
@@ -786,6 +807,53 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
         }
     }
     Ok(Finish::Done)
+}
+
+/// The new file at `new_rel` takes over from book `old` (an older version of it, under another
+/// name): the old file goes to the Recycle Bin, and the book, with its number and everything kept
+/// under it (where you are, read, ratings, Want to read, Comic Vine details), is now the new file.
+/// What belonged to the old file's pages (panels, the guided spot, its cover) starts again.
+/// Returns the file log entry for the old file, if there was one to bin.
+fn take_over(state: &Shared, conn: &Connection, job: i64, root: &Path, old: i64, new_rel: &str) -> Result<Option<i64>> {
+    let Some(rel) = conn.query_row("SELECT rel_path FROM comics WHERE id=?1", [old], |r| r.get::<_, String>(0)).optional()? else {
+        bail!("it isn't in the library any more");
+    };
+    let path = root.join(&rel);
+    files::rel_ok(&rel)?;
+    files::inside(root, &path)?;
+    let mut entry = None;
+    // Its open file, and the pages unpacked from it (kept under its number, which the new file takes).
+    state.archives.release(old);
+    if path.exists() {
+        let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+        if !files::bin(root).fits(size) {
+            bail!("the Recycle Bin has no room for it");
+        }
+        files::recycle(&path)?;
+        entry = Some(log(conn, job, "binned", &path, None, Some(size), &[old])?);
+    }
+    let file_name = new_rel.rsplit('/').next().unwrap_or(new_rel);
+    // The year its name gives is the new file's ("(2026)" for "(2022)"); your own edits and Comic
+    // Vine's still go over it.
+    let base: Option<String> = conn.query_row("SELECT meta_base FROM comics WHERE id=?1", [old], |r| r.get(0))?;
+    let mut base: serde_json::Map<String, serde_json::Value> = base.and_then(|b| serde_json::from_str(&b).ok()).unwrap_or_default();
+    match crate::scan::year_for(file_name) {
+        Some(y) => base.insert("year".into(), y.into()),
+        None => base.remove("year"),
+    };
+    conn.execute(
+        "UPDATE comics SET rel_path=?2, file_name=?3, size=NULL, mtime=NULL, fp=NULL, num_pages=NULL,
+           cover_ratio=NULL, cover_color=NULL, tall=NULL, meta_base=?4 WHERE id=?1",
+        params![old, new_rel, file_name, serde_json::Value::Object(base).to_string()],
+    )?;
+    for table in ["panels", "user_panels", "guided_spots", "comicinfo_seen"] {
+        conn.execute(&format!("DELETE FROM {table} WHERE comic_id=?1"), [old])?;
+    }
+    crate::db::apply_meta(conn, Some(&[old]))?;
+    state.archives.release(old);
+    let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{old}.jpg")));
+    let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{old}.jpg")));
+    Ok(entry)
 }
 
 /// A job's file log entries that Undo puts back, newest first.

@@ -71,7 +71,8 @@
     return (
       t.series !== null &&
       books.length > 0 &&
-      books.every((x) => x.status === "add" && !x.problem) &&
+      // A new version of a book you have needs your say: replace it, or keep both.
+      books.every((x) => x.status === "add" && !x.problem && !x.replaces) &&
       p.checks.answers &&
       (!p.checks.drive || p.checks.drive.free - p.checks.needed >= p.checks.spare)
     );
@@ -139,7 +140,7 @@
         const target = { series: t.series, collection: t.collection, title: titleFor(t, p) };
         if (plain(t, p)) {
           const n = p.places.filter((x) => x.status === "add").length;
-          await api.queueAdd(p.id, { clashes: {}, fixes: [], moveOriginals: false }, `${n} to ${target.title}`).catch(() => {
+          await api.queueAdd(p.id, { clashes: {}, fixes: [], moveOriginals: false, replaceOld: [] }, `${n} to ${target.title}`).catch(() => {
             files.review = { paths: ev.paths, target, plan: p };
           });
         } else {

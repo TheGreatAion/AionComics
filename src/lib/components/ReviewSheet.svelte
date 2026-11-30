@@ -15,6 +15,8 @@
   let clashes = $state<AddChoices["clashes"]>({});
   let fixes = $state<number[]>([]);
   let moveOriginals = $state(false);
+  // Books chosen to take the place of the older version the series has.
+  let replaceOld = $state<number[]>([]);
 
   let asked = 0;
   $effect(() => {
@@ -24,6 +26,7 @@
     clashes = {};
     fixes = [];
     moveOriginals = false;
+    replaceOld = [];
     error = "";
     changing = null;
     have = {};
@@ -42,7 +45,23 @@
   const refused = $derived(counted("refused"));
   // New series dropped where no library was picked (on Home): they wait for one.
   const homeless = $derived(counted("no-place").filter((p) => !p.problem));
-  const calls = $derived(taken.length + named.length + refused.length + (homeless.length && lib.collections.length ? 1 : 0));
+  // New versions of books the series has under other names, by series.
+  const newer = $derived.by(() => {
+    const by = new Map<string, Placement[]>();
+    for (const p of places) {
+      if (!p.replaces || p.status !== "add" || !p.folder || (p.problem && !fixes.includes(p.index))) continue;
+      const s = seriesOf({ folder: p.folder, section: p.section });
+      by.set(s, [...(by.get(s) ?? []), p]);
+    }
+    return [...by.entries()].map(([series, books]) => ({ series, books }));
+  });
+  let allPairs = $state<string[]>([]);
+  const PAIRS_SHOWN = 4;
+  const setAll = (books: Placement[], on: boolean) => {
+    const ids = books.map((b) => b.index);
+    replaceOld = on ? [...new Set([...replaceOld, ...ids])] : replaceOld.filter((i) => !ids.includes(i));
+  };
+  const calls = $derived(taken.length + named.length + refused.length + newer.length + (homeless.length && lib.collections.length ? 1 : 0));
   // What goes in, as things stand.
   const going = $derived(
     places.filter((p) => {
@@ -127,7 +146,7 @@
     error = "";
     try {
       // Named for where they really go: the review's target can be a series some of them left.
-      await api.queueAdd(plan.id, { clashes, fixes, moveOriginals }, addTitle(going.length, going.map((p) => p.folder ?? "")));
+      await api.queueAdd(plan.id, { clashes, fixes, moveOriginals, replaceOld }, addTitle(going.length, going.map((p) => p.folder ?? "")));
       close();
     } catch (e) {
       error = String(e);
@@ -270,6 +289,38 @@
                 <div class="d">{p.problem}</div>
               </div>
             {/each}
+            {#each newer as g (g.series)}
+              {@const on = g.books.filter((b) => replaceOld.includes(b.index)).length}
+              <div class="call" aria-label="New versions in {nameOf(g.series)}">
+                <div class="t">
+                  {g.books.length === 1 ? `A new version of a book in ${nameOf(g.series)}` : `${g.books.length} new versions of books in ${nameOf(g.series)}`}
+                </div>
+                <div class="d">
+                  {g.books.length === 1 ? "It has the same number as a book you have under another name." : "They have the same numbers as books you have under other names."}
+                  Replace and the old {g.books.length === 1 ? "file goes" : "files go"} to the Recycle Bin, and where you are, read marks, ratings and details move to the new {g.books.length === 1 ? "one" : "ones"}.
+                </div>
+                <div class="pairs">
+                  {#each allPairs.includes(g.series) ? g.books : g.books.slice(0, PAIRS_SHOWN) as b (b.index)}
+                    {@const r = replaceOld.includes(b.index)}
+                    <button class="pair check" class:on={r} role="checkbox" aria-checked={r} onclick={() => setAll([b], !r)}>
+                      <i>{#if r}<Icon name="check" size={12} />{/if}</i>
+                      <span class="was" class:gone={r} title={b.replaces!.fileName}>{b.replaces!.fileName}</span>
+                      <Icon name="arrowRight" size={12} />
+                      <span class="now" title={b.fileName}>{b.fileName}</span>
+                    </button>
+                  {/each}
+                  {#if g.books.length > PAIRS_SHOWN && !allPairs.includes(g.series)}
+                    <button class="link more-pairs" onclick={() => (allPairs = [...allPairs, g.series])}>Show all {g.books.length}</button>
+                  {/if}
+                </div>
+                <div class="seg" role="radiogroup" aria-label="Replace the older versions in {nameOf(g.series)}">
+                  <button class:on={on === 0} role="radio" aria-checked={on === 0} title="The new ones come in beside the ones you have" onclick={() => setAll(g.books, false)}>Keep both</button>
+                  <button class:on={on === g.books.length} role="radio" aria-checked={on === g.books.length} onclick={() => setAll(g.books, true)}>
+                    {g.books.length === 1 ? "Replace the old one" : "Replace the old ones"}
+                  </button>
+                </div>
+              </div>
+            {/each}
             {#each taken as p (p.index)}
               <div class="call">
                 <div class="t">{p.fileName}</div>
@@ -336,9 +387,10 @@
                 {/if}
                 <span class="new">
                   {#each g.books.slice(0, NEW_SHOWN) as b (b.index)}
-                    <span class="cov" title={b.fileName}>
+                    {@const swap = replaceOld.includes(b.index)}
+                    <span class="cov" title={swap ? `${b.fileName}, in place of ${b.replaces?.fileName}` : b.fileName}>
                       <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
-                      <i aria-hidden="true">+</i>
+                      <i aria-hidden="true" class:swap>{#if swap}<Icon name="undo" size={10} />{:else}+{/if}</i>
                     </span>
                   {/each}
                   {#if g.books.length > NEW_SHOWN}<span class="more">+{g.books.length - NEW_SHOWN} more</span>{/if}
@@ -512,6 +564,39 @@
   .call .t {
     color: var(--text);
     font-size: 14px;
+  }
+  .pairs {
+    display: grid;
+    gap: 2px;
+    margin-top: 10px;
+  }
+  .pair {
+    min-width: 0;
+    padding: 3px 0;
+    text-align: left;
+  }
+  .pair .was,
+  .pair .now {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 44%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pair .was {
+    color: var(--text-3);
+  }
+  .pair .was.gone {
+    text-decoration: line-through;
+  }
+  .pair .now {
+    color: var(--text);
+  }
+  .more-pairs {
+    justify-self: start;
+    margin-top: 4px;
+    font-size: 13px;
   }
   .seg {
     display: inline-flex;
