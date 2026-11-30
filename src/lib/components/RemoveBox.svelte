@@ -8,6 +8,7 @@
   import { bytes } from "$lib/files.svelte";
   import { removing } from "$lib/manage.svelte";
   import { lib, nav, undoableWith } from "$lib/state.svelte";
+  import { untrack } from "svelte";
   import Icon from "./Icon.svelte";
 
   let step = $state<"choose" | "delete">("choose");
@@ -18,11 +19,12 @@
   const t = $derived(removing.target);
 
   $effect(() => {
-    void removing.target;
+    const now = removing.target;
     step = "choose";
     check = null;
     typed = "";
     error = "";
+    if (now?.deleteNow) untrack(toDelete);
   });
 
   function close() {
@@ -82,7 +84,7 @@
     if (t && e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (step === "delete") step = "choose";
+      if (step === "delete" && !t.deleteNow) step = "choose";
       else close();
     }
   }
@@ -116,7 +118,11 @@
     {:else}
       <div class="sheet" role="dialog" aria-modal="true" aria-label="Delete {t.title}">
         <div class="caption">Delete</div>
-        <button class="ico x" title="Back (Esc)" aria-label="Back" onclick={() => (step = "choose")}><Icon name="close" size={16} /></button>
+        {#if t.deleteNow}
+          <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
+        {:else}
+          <button class="ico x" title="Back (Esc)" aria-label="Back" onclick={() => (step = "choose")}><Icon name="close" size={16} /></button>
+        {/if}
         <div class="head">
           <h2 class="big">{t.title}</h2>
           <p class="fine">

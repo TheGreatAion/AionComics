@@ -34,6 +34,7 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 | `drop` | A second drop while the review is open joins it |
 | `comicvine` | After adding: "Add a key" without a Comic Vine key, "Find on Comic Vine" per series with one |
 | `matcher` | The matcher's last step, for one book and for a whole series |
+| `picking` | Picking books on a series page with the mouse alone (Pick books, clicking covers, the circle on a hovered cover) and the trash button going straight to the Recycle Bin check |
 | `versions` | New versions of books you have (another name, the same number): paired on the review, and replacing carries your place, rating, read mark, bookmark and Want to read over to the new file |
 
 ## How they work
