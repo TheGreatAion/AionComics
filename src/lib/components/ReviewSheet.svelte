@@ -58,10 +58,10 @@
 
   // One line per destination folder, with covers made from the files themselves.
   const groups = $derived.by(() => {
-    const by = new Map<string, { folder: string; books: Placement[]; isNew: boolean }>();
+    const by = new Map<string, { folder: string; books: Placement[]; isNew: boolean; section: string | null }>();
     for (const p of places) {
       if (!p.folder || !["add", "new-series"].includes(p.status)) continue;
-      const g = by.get(p.folder) ?? { folder: p.folder, books: [], isNew: p.status === "new-series" };
+      const g = by.get(p.folder) ?? { folder: p.folder, books: [], isNew: p.status === "new-series", section: p.section };
       g.books.push(p);
       by.set(p.folder, g);
     }
@@ -70,19 +70,38 @@
   // Each group is shown as its shelf: the last few books the series has already, then the new ones.
   const OLD = 4;
   const NEW_SHOWN = 6;
+  // The format a subfolder is named for (see editions::named_folder).
+  const FOLDER_KINDS: Record<string, string> = {
+    chapters: "chapter",
+    issues: "issue",
+    volumes: "volume",
+    tpb: "volume",
+    tpbs: "volume",
+    trades: "volume",
+    omnibus: "omnibus",
+    omnibuses: "omnibus",
+    annuals: "annual",
+    specials: "special",
+    "one-shots": "special",
+    "one shots": "special",
+  };
   let have = $state<Record<string, { count: number; ids: number[]; library: string }>>({});
   const asking = new Set<string>();
   $effect(() => {
     for (const g of groups) {
       if (g.isNew || asking.has(g.folder)) continue;
       const folder = g.folder;
+      const section = g.section?.toLowerCase();
       asking.add(folder);
       api
         .seriesAt(folder)
         .then((id) => (id ? api.series(id) : null))
         .then((v) => {
           if (!v) return;
-          const books = v.sections.flatMap((x) => x.comics);
+          // Going into its Issues (say): the issues it has, not every book.
+          const kind = section ? FOLDER_KINDS[section] : undefined;
+          const kept = kind ? v.editions.find((e) => e.kind === kind)?.sections.flatMap((x) => x.comics) : undefined;
+          const books = kept?.length ? kept : v.sections.flatMap((x) => x.comics);
           have[folder] = { count: books.length, ids: books.slice(-OLD).map((b) => b.id), library: v.collectionName };
         })
         .catch(() => {});
@@ -95,6 +114,8 @@
     return review && review.paths.length > 1 ? `${parts.slice(-2, -1)[0] ?? ""}` : parts.slice(-2).join(" › ");
   });
   const nameOf = (folder: string) => folder.split("/").pop() ?? folder;
+  // The series a group goes into, without the subfolder ("Indie/Saga" for "Indie/Saga/Issues").
+  const seriesOf = (g: { folder: string; section: string | null }) => (g.section ? g.folder.slice(0, -(g.section.length + 1)) : g.folder);
   const where = (folder: string) => folder.split("/").join(" › ");
 
   function close() {
@@ -284,11 +305,11 @@
             {@const h = have[g.folder]}
             <div class="group">
               <div class="top">
-                <span class="name">{nameOf(g.folder)}</span>
+                <span class="name">{nameOf(seriesOf(g))}</span>
                 {#if g.isNew}<span class="tag">New series</span>{/if}
                 <span class="where">
                   {#if g.isNew}A new folder: {where(g.folder)}
-                  {:else if h}{h.library} · {h.count} {h.count === 1 ? "book" : "books"} there now
+                  {:else if h}{h.library} · {#if g.section}<b class="sec" title="Its {g.section.toLowerCase()} are kept in this folder">{g.section}</b>{" · "}{/if}{h.count} {h.count === 1 ? "book" : "books"} there now
                   {:else}{where(g.folder)}{/if}
                 </span>
                 <span class="right">
@@ -570,6 +591,10 @@
     color: var(--text-3);
     font-size: 13px;
     white-space: nowrap;
+  }
+  .sec {
+    color: var(--text-2);
+    font-weight: 500;
   }
   .right {
     display: flex;
