@@ -1182,18 +1182,11 @@ fn job_action(app: AppHandle, state: State<Shared>, id: i64, action: String) -> 
 #[tauri::command]
 fn queue_undo(app: AppHandle, state: State<Shared>, job: Option<i64>, entry: Option<i64>, title: String) -> CmdResult<i64> {
     let conn = state.conn.lock().unwrap();
-    let log: Vec<i64> = match (job, entry) {
-        (Some(j), _) => conn
-            .prepare("SELECT id FROM file_log WHERE job=?1 AND action IN ('binned', 'moved') AND undone=0 ORDER BY id DESC")
-            .and_then(|mut st| st.query_map([j], |r| r.get(0))?.collect())
-            .map_err(err)?,
-        (None, Some(e)) => vec![e],
+    let id = match (job, entry) {
+        (Some(j), _) => jobs::queue_undo_job(&conn, &state.jobs, j, &title).map_err(err)?,
+        (None, Some(e)) => jobs::queue(&conn, &title, &jobs::Spec::Undo { log: vec![e], job: None }).map_err(err)?,
         _ => return Err("Nothing to undo".into()),
     };
-    if log.is_empty() {
-        return Err("Nothing to undo".into());
-    }
-    let id = jobs::queue(&conn, &title, &jobs::Spec::Undo { log }).map_err(err)?;
     jobs::emit(&app, &conn);
     drop(conn);
     state.jobs.poke();
@@ -1333,7 +1326,7 @@ fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdRe
     if log.is_empty() {
         return Err("They weren't deleted here, so there's nothing to put back. Look in the Recycle Bin.".into());
     }
-    let id = jobs::queue(&conn, "Putting books back", &jobs::Spec::Undo { log }).map_err(err)?;
+    let id = jobs::queue(&conn, "Putting books back", &jobs::Spec::Undo { log, job: None }).map_err(err)?;
     jobs::emit(&app, &conn);
     drop(conn);
     state.jobs.poke();
