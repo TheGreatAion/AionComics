@@ -477,7 +477,7 @@ pub fn gather(src: &str) -> Vec<Found> {
         }
         // A folder of pages and nothing else is one book.
         let Ok(items) = std::fs::read_dir(here) else { continue };
-        let (mut pages, mut size, mut comics) = (0, 0, false);
+        let (mut pages, mut size, mut comics, mut folders) = (0, 0, false, false);
         for i in items.flatten() {
             let n = i.file_name().to_string_lossy().into_owned();
             if i.path().is_file() && crate::archive::is_image(&n) {
@@ -485,9 +485,13 @@ pub fn gather(src: &str) -> Vec<Found> {
                 size += i.metadata().map(|m| m.len()).unwrap_or(0);
             } else if is_comic(&i.path()) {
                 comics = true;
+            } else if i.path().is_dir() && !n.starts_with('.') {
+                folders = true;
             }
         }
-        if pages >= 2 && !comics {
+        // A few pictures beside folders ("cover.jpg" and "folder.jpg" in a series folder whose books
+        // are in "Issues") are art for the folder, not a book.
+        if pages >= 2 && !comics && !(folders && pages < 6) {
             let name = safe_folder(&e.file_name().to_string_lossy());
             out.push(Found {
                 from: Source::Pages(here.to_path_buf()),
@@ -934,7 +938,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
             let mut w = std::io::BufWriter::new(File::create(part)?);
             let mut found = false;
             sevenz_rust2::ArchiveReader::open(arc, sevenz_rust2::Password::empty())?.for_each_entries(|e, r| {
-                if e.name() != entry {
+                if e.name().replace('\\', "/") != *entry {
                     std::io::copy(r, &mut std::io::sink())?;
                     return Ok(true);
                 }
@@ -1050,6 +1054,27 @@ mod tests {
             n += 1;
         }
         Ok(n)
+    }
+
+    #[test]
+    fn folder_art_is_not_a_book() {
+        let base = std::env::temp_dir().join(format!("aion-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let saga = base.join("Saga");
+        std::fs::create_dir_all(saga.join("Issues")).unwrap();
+        std::fs::create_dir_all(saga.join("Saga 055")).unwrap();
+        for f in ["cover.jpg", "folder.jpg"] {
+            std::fs::write(saga.join(f), b"jpeg").unwrap();
+        }
+        std::fs::write(saga.join("Issues/Saga 054.cbz"), b"PK").unwrap();
+        // A book of loose pages in a folder of its own still is one.
+        for n in 1..=3 {
+            std::fs::write(saga.join(format!("Saga 055/{n:02}.jpg")), b"jpeg").unwrap();
+        }
+        let mut names: Vec<String> = gather(&saga.to_string_lossy()).into_iter().map(|f| f.file_name).collect();
+        names.sort();
+        assert_eq!(names, ["Saga 054.cbz", "Saga 055.cbz"]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
