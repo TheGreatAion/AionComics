@@ -133,8 +133,29 @@ pub struct Outcome {
     /// The same, as folders inside the comics folder ("DC/Saga"), to open them.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// How many books went into each of those folders.
+    #[serde(default)]
+    pub counts: Vec<usize>,
     /// Its entries in the file log, for Undo.
     pub log: Vec<i64>,
+}
+
+impl Outcome {
+    /// One more book into `folder`.
+    fn went(&mut self, folder: String) {
+        match self.folders.iter().position(|f| *f == folder) {
+            Some(i) => {
+                if let Some(n) = self.counts.get_mut(i) {
+                    *n += 1;
+                }
+            }
+            None => {
+                self.places.push(folder.replace('/', " › "));
+                self.folders.push(folder);
+                self.counts.push(1);
+            }
+        }
+    }
 }
 
 /// A job as the activity panel shows it.
@@ -527,11 +548,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 match result {
                     Ok(()) => {
                         out.added += 1;
-                        let folder = item.dest.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default();
-                        if !out.folders.contains(&folder) {
-                            out.places.push(folder.replace('/', " › "));
-                            out.folders.push(folder);
-                        }
+                        out.went(item.dest.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default());
                         out.log.push(log(conn, id, "added", &dest, Some(Path::new(&item.origin)), Some(item.size), &[])?);
                     }
                     Err(e) if e.to_string().contains("got there first") => {
@@ -651,11 +668,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                         moved_in_db(conn, item)?;
                         out.moved += 1;
                         // A whole series' folder, or the folder a book went into.
-                        let folder = if item.book.is_none() { item.to.clone() } else { item.to.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() };
-                        if !out.folders.contains(&folder) {
-                            out.places.push(folder.replace('/', " › "));
-                            out.folders.push(folder);
-                        }
+                        out.went(if item.book.is_none() { item.to.clone() } else { item.to.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() });
                         let books: Vec<i64> = item.book.into_iter().collect();
                         out.log.push(log(conn, id, "moved", &to, Some(&from), None, &books)?);
                     }

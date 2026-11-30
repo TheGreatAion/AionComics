@@ -3,7 +3,7 @@
   // with Pause, Cancel, Undo and the like. Opened from the chip in the top bar. Also here: the
   // notice when the comics drive stops answering, and when another AionComics window is busy.
   import { api, type CvAfterAdding, type Job } from "$lib/api";
-  import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen } from "$lib/files.svelte";
+  import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen, placeName } from "$lib/files.svelte";
   import { nav, sheets, undoableWith } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -27,9 +27,13 @@
     const o = j.outcome;
     const ended = !!j.finished;
     switch (j.kind) {
-      case "add":
+      case "add": {
         if (!ended) return `Adding ${t}`;
-        return `Added ${o.added < j.total ? `${o.added} of ${j.total}` : o.added} to ${o.places.length === 1 ? o.places[0] : t.replace(/^\d+ to /, "")}`;
+        const n = o.added < j.total ? `${o.added} of ${j.total}` : `${o.added}`;
+        // One series: named. Several: listed under it.
+        const one = o.folders?.length && new Set(o.folders.map(placeName)).size === 1;
+        return one ? `Added ${n} to ${placeName(o.folders[0])}` : `Added ${n} ${o.added === 1 ? "book" : "books"}`;
+      }
       case "delete":
         return ended ? `Moved ${t} to the Recycle Bin` : `${t} to the Recycle Bin`;
       case "move":
@@ -128,31 +132,33 @@
       <Icon name={j.state === "paused" ? "pause" : j.state === "waiting" ? "lock" : bad ? "alert" : j.finished ? "check" : ICON[j.kind]} size={15} />
     </span>
     <div class="body">
-      {#if j.state === "done" && (j.kind === "add" || j.kind === "move") && j.outcome.folders?.length}
-        <button class="t open" title="Open it in AionComics" onclick={() => goTo(j.outcome.folders[0])}>{title(j)}</button>
-      {:else}
-        <div class="t">{title(j)}</div>
-      {/if}
+      <div class="t">{title(j)}</div>
       {#if detail(j)}<div class="d">{detail(j)}</div>{/if}
-      {#if j.kind === "add" && j.state === "done" && cv[j.id]?.series.length}
-        {@const c = cv[j.id]}
-        <div class="cv" aria-label="Comic Vine">
-          {#if !c.hasKey}
-            <div class="cvrow">
-              <span class="d">Credits, characters and story arcs can come from Comic Vine, with a key of your own</span>
-              <button class="cvbtn" onclick={addKey}><Icon name="key" size={13} />Add a key</button>
-            </div>
-          {:else}
-            {#each c.series as s (s.seriesId)}
-              <div class="cvrow">
-                <span class="nm">{s.name}</span>
+      {#if j.state === "done" && (j.kind === "add" || j.kind === "move") && j.outcome.folders?.length}
+        <!-- Where they went: a row per series, to open it, with how it stands on Comic Vine. -->
+        {@const c = j.kind === "add" ? cv[j.id] : undefined}
+        {@const counts = j.outcome.counts}
+        <div class="dests">
+          {#each j.outcome.folders.slice(0, 6) as f, i (f)}
+            {@const s = c?.series.find((x) => x.folder === f)}
+            <div class="dest">
+              <button class="dn" title="Open it in AionComics" onclick={() => goTo(f)}>{placeName(f)}<Icon name="arrowRight" size={12} /></button>
+              {#if counts?.[i]}<span class="dc">{counts[i]} {counts[i] === 1 ? "book" : "books"}</span>{/if}
+              {#if c?.hasKey && s}
                 {#if s.matched}
-                  <span class="d">On Comic Vine: its details fill in by themselves</span>
+                  <span class="cvok" title="Matched on Comic Vine: new books get their details by themselves"><Icon name="check" size={12} />On Comic Vine</span>
                 {:else}
-                  <button class="cvbtn" title="Pick the right series on Comic Vine, and see how the books pair up" onclick={() => findOnCv(s)}><Icon name="search" size={13} />Find on Comic Vine</button>
+                  <button class="cvbtn" title="Pick the right series on Comic Vine, and see how the books pair up" onclick={() => findOnCv(s)}><Icon name="search" size={12} />Find on Comic Vine</button>
                 {/if}
-              </div>
-            {/each}
+              {/if}
+            </div>
+          {/each}
+          {#if j.outcome.folders.length > 6}<div class="dmore">and {j.outcome.folders.length - 6} more</div>{/if}
+          {#if c && !c.hasKey}
+            <div class="nokey">
+              <span>Credits and characters can come from Comic Vine</span>
+              <button class="cvbtn" onclick={addKey}><Icon name="key" size={12} />Add a key</button>
+            </div>
           {/if}
         </div>
       {/if}
@@ -179,11 +185,6 @@
             <button class="link" onclick={() => api.revealPath(j.outcome.failed[0].path!)}>Show the file</button>
           {/if}
           {#if j.canUndo}<button class="link" onclick={() => undoJob(j)}>Undo</button>{/if}
-          {#if (j.kind === "add" || j.kind === "move") && j.outcome.folders?.length && j.state === "done"}
-            {#each j.outcome.folders.slice(0, 3) as f, i (f)}
-              <button class="link go" title="Open it in AionComics" onclick={() => goTo(f)}>{j.outcome.folders.length > 1 ? `Open ${j.outcome.places[i].split(" › ").pop()}` : "Open it"}</button>
-            {/each}
-          {/if}
         {/if}
       </div>
     </div>
@@ -300,14 +301,6 @@
     font-size: 14px;
     line-height: 1.35;
   }
-  button.t {
-    display: block;
-    text-align: left;
-  }
-  .open:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
-  }
   .d {
     margin-top: 3px;
     color: var(--text-3);
@@ -328,32 +321,65 @@
     transform-origin: left;
     transition: transform var(--normal) linear;
   }
-  /* Comic Vine for what was added: a line per series, matched or a button to look it up. */
-  .cv {
+  /* Where a job's books went: a row per series. */
+  .dests {
     display: grid;
-    gap: 6px;
     margin-top: 10px;
-    padding: 9px 11px;
-    border-left: 2px solid var(--print);
-    background: rgb(var(--fg) / 0.04);
+    border-top: 1px solid var(--line);
   }
-  .cvrow {
+  .dest {
     display: flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line);
   }
-  .cvrow .d {
-    margin: 0;
-  }
-  .cvrow .nm {
-    flex: none;
-    max-width: 45%;
+  .dn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
     overflow: hidden;
     color: var(--text);
-    font-size: 12.5px;
-    text-overflow: ellipsis;
+    font-size: 13px;
+    text-align: left;
     white-space: nowrap;
+  }
+  .dn :global(svg) {
+    flex: none;
+    opacity: 0;
+    transition: opacity var(--quick);
+  }
+  .dn:hover :global(svg) {
+    opacity: 0.7;
+  }
+  .dc {
+    flex: none;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .cvok {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 5px;
+    margin-left: auto;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .dmore {
+    padding: 7px 0 0;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .nokey {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 0 0;
+    color: var(--text-3);
+    font-size: 12px;
   }
   .cvbtn {
     display: inline-flex;

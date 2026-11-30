@@ -1226,6 +1226,8 @@ fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AddedSeries {
+    /// The folder the books went into (the series', or its "Issues").
+    folder: String,
     series_id: i64,
     name: String,
     is_manga: bool,
@@ -1248,12 +1250,9 @@ fn cv_after_adding(state: State<Shared>, folders: Vec<String>) -> CmdResult<CvAf
     let mut series: Vec<AddedSeries> = Vec::new();
     for f in &folders {
         let Some(id) = series_in(&conn, f).map_err(err)? else { continue };
-        if series.iter().any(|s| s.series_id == id) {
-            continue;
-        }
         let name: String = conn.query_row("SELECT name FROM series WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
         let matched = conn.query_row("SELECT COUNT(*) FROM cv_series WHERE series_id=?1", [id], |r| r.get::<_, i64>(0)).map_err(err)? > 0;
-        series.push(AddedSeries { series_id: id, name, is_manga: db::series_is_manga(&conn, id).map_err(err)?, matched });
+        series.push(AddedSeries { folder: f.clone(), series_id: id, name, is_manga: db::series_is_manga(&conn, id).map_err(err)?, matched });
     }
     Ok(CvAfterAdding { has_key: state.comicvine.has_key(), series })
 }
