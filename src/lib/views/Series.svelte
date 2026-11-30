@@ -220,7 +220,7 @@
   let unreadOnly = $state((() => { try { return localStorage.getItem("aion.unreadOnly") === "1"; } catch { return false; } })());
   function toggleUnread() {
     unreadOnly = !unreadOnly;
-    many = [];
+    endPicks();
     try {
       localStorage.setItem("aion.unreadOnly", unreadOnly ? "1" : "0");
     } catch {}
@@ -235,7 +235,7 @@
     const e = data?.editions.find((x) => x.kind === kind);
     if (!e) return;
     chosen = kind;
-    many = [];
+    endPicks();
     const start = startOf(e.sections.flatMap((s) => s.comics));
     if (start) pick(start);
   }
@@ -472,7 +472,7 @@
     // Right-click on one of several picked books: the menu is for all of them. On any other book,
     // the picks go and it's for that one.
     if (many.includes(c.id) && many.length > 1) return manyMenu(e);
-    many = [];
+    endPicks();
     const name = `${c.seriesName.trim()} ${c.label}`;
     showMenu(e, [
       { label: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", action: () => openReader(c.id) },
@@ -500,7 +500,7 @@
     const ids = books.map((b) => b.id);
     const now = books.every((b) => b.edition === books[0].edition) ? books[0].edition : undefined;
     const set = (kind: EditionKind | null) => {
-      many = [];
+      endPicks();
       undoableWith(kind ? `${who} set to ${KIND_NAME[kind]}` : `${who} sorted automatically`, () => api.setEditions(ids, kind), api.restoreEditions);
     };
     return {
@@ -513,16 +513,31 @@
   /* ---- Several books picked in the strip (Ctrl+click, Shift+click), changed together. */
   let many = $state<number[]>([]);
   let anchor: number | null = null;
+  // Picking with the mouse alone: "Pick books" (or a cover's corner circle) starts it, and then a
+  // click on a cover picks or unpicks it.
+  let picking = $state(false);
+  const choosing = $derived(picking || many.length > 0);
+  function endPicks() {
+    many = [];
+    picking = false;
+  }
+  function togglePick(c: ComicCard) {
+    many = many.includes(c.id) ? many.filter((x) => x !== c.id) : [...many, c.id];
+    anchor = c.id;
+  }
+  // The buttons on the bar, for the books picked.
+  const pickedBooks = () => all.filter((b) => many.includes(b.id));
+  const pickedWho = () => `${many.length} ${many.length === 1 ? "book" : "books"}`;
   $effect(() => {
     void id;
-    many = [];
+    endPicks();
     anchor = null;
   });
   function manyMenu(e: MouseEvent) {
     const books = all.filter((b) => many.includes(b.id));
     const who = `${books.length} books`;
     const each = (list: ComicCard[], fn: (id: number) => ReturnType<typeof api.hideFromReading>) => async () => {
-      many = [];
+      endPicks();
       return (await Promise.all(list.map((b) => fn(b.id)))).flat();
     };
     const unread = books.filter((b) => !b.read);
@@ -546,7 +561,7 @@
   // The matcher for just these books.
   function findSome(books: ComicCard[]) {
     if (!data) return;
-    many = [];
+    endPicks();
     const kind = books.every((b) => b.edition === books[0].edition) ? books[0].edition : undefined;
     sheets.matching = {
       seriesId: data.id,
@@ -560,21 +575,28 @@
   // Move to, for these books: into another series or a new one.
   function askMove(books: ComicCard[], title: string) {
     if (!data) return;
-    many = [];
+    endPicks();
     files.move = { books: books.map((b) => b.id), title, library: data.collectionId, seriesId: data.id };
   }
   // The Remove box for these books. Taking every book there is takes the page with it.
-  function askRemove(books: ComicCard[], title: string) {
+  function markPickedRead() {
+    const books = pickedBooks().filter((b) => !b.read);
+    const who = pickedWho();
+    endPicks();
+    if (books.length) undoable(`${who} marked as read`, async () => (await Promise.all(books.map((b) => api.setRead(b.id, true)))).flat());
+  }
+  function askRemove(books: ComicCard[], title: string, deleteNow = false) {
     if (!data) return;
     const all = data.sections.reduce((n, sec) => n + sec.comics.length, 0);
     const one = books.length === 1;
-    many = [];
+    endPicks();
     removing.target = {
       books: books.map((b) => b.id),
       title,
       detail: `${books.length} ${unitWord(data.isManga, books.length)}`,
       what: one ? "the file" : "the files",
       leaves: books.length >= all,
+      deleteNow,
     };
   }
   function clickPick(e: MouseEvent, c: ComicCard) {
@@ -588,8 +610,10 @@
       const from = ids.indexOf(anchor ?? book?.id ?? c.id);
       const to = ids.indexOf(c.id);
       many = from < 0 ? [c.id] : ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+    } else if (choosing) {
+      togglePick(c);
     } else {
-      many = [];
+      endPicks();
       // The book whose details are open closes them; any other opens its own.
       if (c.id === book?.id && !shut) shut = true;
       else {
@@ -694,9 +718,9 @@
   // ← → step through the books, ↑ ↓ a row, Enter opens the one picked, Esc closes its details.
   function onkey(e: KeyboardEvent) {
     if (reader.id !== null || search.open || sheets.editing !== null || sheets.matching || e.defaultPrevented) return;
-    if (e.key === "Escape" && (many.length || drawer)) {
+    if (e.key === "Escape" && (choosing || drawer)) {
       e.preventDefault();
-      if (many.length) many = [];
+      if (choosing) endPicks();
       else shut = true;
       return;
     }
@@ -767,6 +791,9 @@
         <button class="ico" class:on={unreadOnly} title="Only what's still unread" aria-label="Only what's still unread" aria-pressed={unreadOnly} onclick={toggleUnread}>
           <Icon name="unread" size={18} />
         </button>
+        <button class="ico" class:on={choosing} title="Pick books, to change or delete several at once" aria-label="Pick books" aria-pressed={choosing} onclick={() => (choosing ? endPicks() : (picking = true))}>
+          <Icon name="select" size={18} />
+        </button>
         <button
           class="ico pc-only"
           title="Add {unitWord(data.isManga, 2)}"
@@ -834,7 +861,7 @@
     {/if}
 
     <!-- One format at a time; what's picked with Ctrl or Shift; what's missing. -->
-    {#if data.editions.length > 1 || many.length || edition?.missing.length || newHere.length}
+    {#if data.editions.length > 1 || choosing || edition?.missing.length || newHere.length}
       <div class="bar">
         {#if data.editions.length > 1}
           <div class="tabs" class:dragging={drag && !drag.landing} class:landing={drag?.landing} role="tablist" aria-label="Formats" bind:this={tabsEl}>
@@ -855,10 +882,19 @@
             {/each}
           </div>
         {/if}
-        {#if many.length}
-          <span class="picked fine" role="status">
-            {many.length} picked · right-click to change them
-            <button class="ico" title="Clear (Esc)" aria-label="Clear the picks" onclick={() => (many = [])}><Icon name="close" size={13} /></button>
+        {#if choosing}
+          <span class="picked" role="toolbar" aria-label="Picked books">
+            <span class="fine" role="status">{many.length ? `${many.length} picked` : "Click books to pick them"}</span>
+            <button class="link" onclick={() => (many = onShow.map((b) => b.id))}>Pick all</button>
+            {#if many.length}
+              <span class="tools">
+                <button class="ico" title="Mark as read" aria-label="Mark as read" onclick={markPickedRead}><Icon name="check" size={16} /></button>
+                <button class="ico" title="Find on Comic Vine" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /></button>
+                <button class="ico" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /></button>
+                <button class="ico bin" title="Delete: to the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /></button>
+              </span>
+            {/if}
+            <button class="ico" title="Done (Esc)" aria-label="Stop picking" onclick={endPicks}><Icon name="close" size={13} /></button>
           </span>
         {:else if edition?.missing.length || newHere.length}
           <span class="missing fine">
@@ -872,7 +908,7 @@
 
     <!-- Every book as a cover. Click one for its details under its row (again to close them),
          double-click to read; Ctrl and Shift pick several. -->
-    <nav class="gallery" class:multi={many.length > 0} bind:this={gallery} bind:clientWidth={galleryW} aria-label="Books in this series">
+    <nav class="gallery" class:multi={many.length > 0} class:choosing bind:this={gallery} bind:clientWidth={galleryW} aria-label="Books in this series">
       {#if !showing.length && unreadOnly && all.length}
         <p class="all-read">
           You've read all of these.
@@ -893,7 +929,7 @@
               class:sel={many.includes(c.id)}
               data-book={c.id}
               title="{c.label}{storyTitle(c) ? ` · ${storyTitle(c)}` : ''}"
-              aria-pressed={many.length ? many.includes(c.id) : undefined}
+              aria-pressed={choosing ? many.includes(c.id) : undefined}
               aria-expanded={c.id === book?.id ? drawer : undefined}
               onclick={(e) => clickPick(e, c)}
               ondblclick={() => openReader(c.id, gallery?.querySelector<HTMLImageElement>(`[data-book="${c.id}"] img`) ?? null)}
@@ -902,7 +938,11 @@
               <span class="art">
                 <Cover id={c.id} ratio={c.coverRatio} />
                 {#if c.read}<span class="tick"><Icon name="check" size={12} stroke={2.5} /></span>{/if}
-                {#if many.includes(c.id)}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>{/if}
+                {#if many.includes(c.id)}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>
+                {:else}
+                  <!-- Hovered, or while picking: a circle to pick it with a click. -->
+                  <span class="pickme" role="presentation" title="Pick" onclick={(e) => (e.stopPropagation(), togglePick(c))} ondblclick={(e) => e.stopPropagation()}></span>
+                {/if}
                 {#if !c.read && c.currentPage > 0 && c.numPages}
                   <span class="line"><i style:width="{((c.currentPage + 1) / c.numPages) * 100}%"></i></span>
                 {/if}
@@ -1197,7 +1237,19 @@
   .picked {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
+  }
+  .picked .link {
+    font-size: 13px;
+  }
+  .picked .tools {
+    display: inline-flex;
+    gap: 2px;
+    padding-left: 10px;
+    border-left: 1px solid var(--line);
+  }
+  .picked .tools .ico {
+    color: var(--text);
   }
 
   .gallery {
@@ -1281,6 +1333,27 @@
     border-radius: 50%;
     background: var(--text);
     color: var(--bg);
+  }
+  /* The circle a cover is picked with: shown on hover, and on every cover while picking. */
+  .pickme {
+    position: absolute;
+    top: -9px;
+    right: -9px;
+    width: 22px;
+    height: 22px;
+    border: 2px solid rgb(var(--fg) / 0.85);
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity var(--quick, 120ms) var(--ease, ease);
+  }
+  .card:hover .pickme,
+  .gallery.choosing .pickme {
+    opacity: 1;
+  }
+  .pickme:hover {
+    background: rgb(var(--fg) / 0.35);
   }
   .line {
     position: absolute;
