@@ -126,7 +126,7 @@ export const search = $state({ open: false });
 export const sheets = $state({
   editing: null as number | null,
   /** With `comicId`, just that one book is matched (`label` names it; `count`: how many books of its format the series has). */
-  matching: null as { seriesId: number; isManga: boolean; name: string; comicId?: number; label?: string; count?: number } | null,
+  matching: null as { seriesId: number; isManga: boolean; name: string; comicId?: number; comicIds?: number[]; label?: string; count?: number } | null,
 });
 
 export type MenuItem =

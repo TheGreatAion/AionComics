@@ -763,6 +763,8 @@ export const api = {
     call<number>("cv_apply", { seriesId, volumeId, pairs }),
   cvApplyBook: (comicId: number, volumeId: string, issueId: string | null) =>
     call<number>("cv_apply_book", { comicId, volumeId, issueId }),
+  /** Some books of a series, picked on its page: the rest of the series is left as it is. */
+  cvApplyBooks: (volumeId: string, pairs: { comicId: number; issueId: string | null }[]) => call<number>("cv_apply_books", { volumeId, pairs }),
   setUserPanels: (id: number, page: number, panels: Panel[] | null) =>
     call<void>("set_user_panels", { id, page, panels }),
   toggleBookmark: (id: number, page: number) => call<boolean>("toggle_bookmark", { id, page }),
