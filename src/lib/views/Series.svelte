@@ -216,20 +216,12 @@
     return `${n} new, ${mark(newHere[0])} to ${mark(newHere[n - 1])}`;
   });
   const inView = $derived(edition?.sections.flatMap((s) => s.comics) ?? all);
-  // Only what's still unread, when asked; remembered from one series to the next.
-  let unreadOnly = $state((() => { try { return localStorage.getItem("aion.unreadOnly") === "1"; } catch { return false; } })());
-  function toggleUnread() {
-    unreadOnly = !unreadOnly;
-    endPicks();
-    try {
-      localStorage.setItem("aion.unreadOnly", unreadOnly ? "1" : "0");
-    } catch {}
-  }
-  const showing = $derived(
-    (edition?.sections ?? data?.sections ?? [])
-      .map((s) => (unreadOnly ? { name: s.name, comics: s.comics.filter((c) => !c.read) } : s))
-      .filter((s) => s.comics.length),
-  );
+  // The "only what's still unread" filter is gone; one left on from before would hide books with
+  // no way to show them.
+  try {
+    localStorage.removeItem("aion.unreadOnly");
+  } catch {}
+  const showing = $derived((edition?.sections ?? data?.sections ?? []).filter((s) => s.comics.length));
   const onShow = $derived(showing.flatMap((s) => s.comics));
   function choose(kind: Edition["kind"]) {
     const e = data?.editions.find((x) => x.kind === kind);
@@ -788,9 +780,6 @@
         >
           <Icon name={data.wanted ? "bookmark" : "bookmarkOutline"} size={18} /><span class="name">Want</span>
         </button>
-        <button class="ico named" class:on={unreadOnly} title="Only what's still unread" aria-label="Only what's still unread" aria-pressed={unreadOnly} onclick={toggleUnread}>
-          <Icon name="unread" size={18} /><span class="name">Unread</span>
-        </button>
         <button class="ico named" class:on={choosing} title="Pick books, to change or delete several at once" aria-label="Pick books" aria-pressed={choosing} onclick={() => (choosing ? endPicks() : (picking = true))}>
           <Icon name="select" size={18} /><span class="name">Pick</span>
         </button>
@@ -910,12 +899,6 @@
     <!-- Every book as a cover. Click one for its details under its row (again to close them),
          double-click to read; Ctrl and Shift pick several. -->
     <nav class="gallery" class:multi={many.length > 0} class:choosing bind:this={gallery} bind:clientWidth={galleryW} aria-label="Books in this series">
-      {#if !showing.length && unreadOnly && all.length}
-        <p class="all-read">
-          You've read all of these.
-          <button class="link" onclick={toggleUnread}>Show them</button>
-        </p>
-      {/if}
       {#each showing as s, si (si)}
         {@const end = drawer ? rowEnd(s.comics) : -1}
         {@const titled = s.comics.some((c) => storyTitle(c))}
@@ -1149,10 +1132,6 @@
   .tools .ico.on {
     background: rgb(var(--fg) / 0.09);
     color: var(--text);
-  }
-  .all-read {
-    color: var(--text-2);
-    padding: 40px 0;
   }
   .backfill {
     margin: 16px var(--pad) 0;
