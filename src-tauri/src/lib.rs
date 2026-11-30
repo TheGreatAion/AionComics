@@ -649,7 +649,7 @@ async fn remove_books(
 }
 
 /// What's been hidden, for Settings.
-#[tauri::command]
+#[tauri::command(async)]
 fn hidden_list(state: State<Shared>) -> CmdResult<Vec<removal::Hidden>> {
     removal::hidden(&state.conn.lock().unwrap()).map_err(err)
 }
@@ -1118,7 +1118,7 @@ fn queue_move(
 }
 
 /// Jobs for the activity panel.
-#[tauri::command]
+#[tauri::command(async)]
 fn jobs_list(state: State<Shared>) -> CmdResult<Vec<jobs::View>> {
     jobs::views(&state.conn.lock().unwrap()).map_err(err)
 }
@@ -1201,7 +1201,7 @@ fn reveal_path(path: String) -> CmdResult<()> {
 }
 
 /// The series kept in a folder of the comics folder ("DC/Saga"), to open it after adding or moving.
-#[tauri::command]
+#[tauri::command(async)]
 fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
     use rusqlite::OptionalExtension;
     let conn = state.conn.lock().unwrap();
@@ -1220,13 +1220,13 @@ fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
 }
 
 /// The file log, newest first.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_log(state: State<Shared>) -> CmdResult<Vec<jobs::LogEntry>> {
     jobs::log_list(&state.conn.lock().unwrap(), 300).map_err(err)
 }
 
 /// Books whose files have gone, kept for now.
-#[tauri::command]
+#[tauri::command(async)]
 fn missing_list(state: State<Shared>) -> CmdResult<Vec<missing::Missing>> {
     missing::list(&state.conn.lock().unwrap()).map_err(err)
 }
@@ -1307,7 +1307,7 @@ async fn drive_status(state: State<'_, Shared>) -> CmdResult<DriveStatus> {
 }
 
 /// The comic Windows asked AionComics to open when it started, if any (asked once by the window).
-#[tauri::command]
+#[tauri::command(async)]
 fn take_open_request(state: State<Shared>) -> Option<String> {
     state.open_request.lock().unwrap().take()
 }
@@ -1326,7 +1326,7 @@ fn rescan(app: AppHandle, state: State<Shared>) {
 }
 
 /// The database backups there are, newest first.
-#[tauri::command]
+#[tauri::command(async)]
 fn backups(state: State<Shared>) -> CmdResult<Vec<backup::Backup>> {
     backup::list(&backup::dir(&state.data_dir)).map_err(err)
 }
@@ -1651,7 +1651,7 @@ fn edit_comic_meta(state: State<Shared>, id: i64, changes: db::Meta) -> CmdResul
     db::comic_meta(&conn, id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn cv_status(state: State<Shared>) -> CmdResult<cv::Status> {
     cv::status(&state.comicvine, &state.conn.lock().unwrap()).map_err(err)
 }
@@ -1668,7 +1668,7 @@ fn cv_open_site() -> CmdResult<()> {
 /// an exe run from wherever it was saved, with AionComics also installed on this PC; the installer
 /// updates that copy (it goes where the last install went) and opens it. "none": nothing installed,
 /// so it can only point you to the download.
-#[tauri::command]
+#[tauri::command(async)]
 fn install_kind() -> &'static str {
     let here = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("uninstall.exe").exists()));
     if here == Some(true) {
@@ -1927,6 +1927,9 @@ async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option<u32>) -> C
             None => false,
         };
         let (rtl, webtoon) = db::reads_as(facts.said.as_deref(), tall, comic.is_manga);
+        // The page you open on is asked for next: the background work waits for it (see
+        // warm::YIELD_MS) rather than race it to the drive.
+        state.last_page.store(now_ms(), Ordering::SeqCst);
         warm::start(&state, id, n, start, screen);
         let s = state.clone();
         std::thread::spawn(move || tidy_cache(&s, Some(id)));
@@ -1951,7 +1954,7 @@ struct BookTrouble {
     next: Option<db::ComicCard>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn book_trouble(state: State<Shared>, id: i64) -> CmdResult<BookTrouble> {
     let (path, _) = state.comic_path(id).map_err(err)?;
     let file_name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2074,7 +2077,7 @@ fn unhide_from_reading(state: State<Shared>, id: i64) -> CmdResult<()> {
     db::unhide_from_reading(&state.conn.lock().unwrap(), id).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn taken_off_reading(state: State<Shared>) -> CmdResult<Vec<db::ComicCard>> {
     db::taken_off_reading(&state.conn.lock().unwrap()).map_err(err)
 }
@@ -2459,9 +2462,6 @@ pub fn run() {
                     }
                 }
                 drop(lock);
-                if let Err(e) = missing::expire(&conn, scan::now()) {
-                    eprintln!("couldn't let go of long-missing books: {e}");
-                }
             }
             jobs::start(app.handle().clone(), state.clone());
             if let Some(w) = app.get_webview_window("main") {
@@ -2531,6 +2531,10 @@ pub fn run() {
                 let (app, state) = (app.handle().clone(), state.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(STARTUP_QUIET);
+                    // Before the scan, which sets aside what it can't find (see missing.rs).
+                    if let Err(e) = missing::expire(&state.conn.lock().unwrap(), scan::now()) {
+                        eprintln!("couldn't let go of long-missing books: {e}");
+                    }
                     start_scan(&app, &state);
                     tidy_cache(&state, None);
                 });
