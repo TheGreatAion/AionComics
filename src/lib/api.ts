@@ -563,6 +563,8 @@ export type Placement = {
   fixedName: string | null;
   /** The size of the different file already there, for a taken name. */
   thereSize: number | null;
+  /** The subfolder of its series it goes in ("Issues"), when the series keeps its kind of book in one. */
+  section: string | null;
 };
 
 export type Drive = { letter: string; label: string; serial: number; free: number };
