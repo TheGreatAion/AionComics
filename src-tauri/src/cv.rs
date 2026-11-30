@@ -319,9 +319,20 @@ struct Local {
     collected: Option<bool>,
 }
 
+/// Books numbered as the series is: in its own folder, or in a subfolder named for its main format
+/// ("Issues", "Chapters", "Volumes", "TPB"). Other subfolders ("Annuals", "Compendium") number their
+/// books their own way, so they stay out of matching.
+fn main_line(section: &str) -> bool {
+    section.is_empty() || matches!(crate::editions::named_folder(section), Some("issue" | "chapter" | "volume"))
+}
+
+/// The same, as SQL on `comics`, with and without the `c.` before it.
+const MAIN_SQL: &str = "(c.section='' OR lower(c.section) IN ('issues', 'chapters', 'volumes', 'tpb', 'tpbs', 'trades'))";
+const MAIN_SQL_BARE: &str = "(section='' OR lower(section) IN ('issues', 'chapters', 'volumes', 'tpb', 'tpbs', 'trades'))";
+
 fn local_series(conn: &Connection, series_id: i64) -> Result<Local> {
     let name: String = conn.query_row("SELECT name FROM series WHERE id=?1", [series_id], |r| r.get(0))?;
-    let books: i64 = conn.query_row("SELECT COUNT(*) FROM comics WHERE series_id=?1 AND section=''", [series_id], |r| r.get(0))?;
+    let books: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM comics WHERE series_id=?1 AND {MAIN_SQL_BARE}"), [series_id], |r| r.get(0))?;
     let year: Option<i64> = conn.query_row(
         "SELECT MIN(CAST(substr(year,1,4) AS INTEGER)) FROM comics WHERE series_id=?1 AND year GLOB '[12][0-9][0-9][0-9]*'",
         [series_id],
@@ -335,7 +346,7 @@ fn local_series(conn: &Connection, series_id: i64) -> Result<Local> {
             |r| r.get(0),
         )
         .optional()?;
-    let kinds: Vec<&str> = series_books(conn, series_id, "AND c.section=''")?.iter().filter(|b| !b.manga).map(|b| b.kind).collect();
+    let kinds: Vec<&str> = series_books(conn, series_id, &format!("AND {MAIN_SQL}"))?.iter().filter(|b| !b.manga).map(|b| b.kind).collect();
     let trades = kinds.iter().filter(|k| matches!(**k, "volume" | "collection" | "deluxe" | "omnibus")).count();
     let issues = kinds.iter().filter(|k| **k == "issue").count();
     let collected = if trades * 3 >= kinds.len() * 2 && trades > 0 {
@@ -633,7 +644,7 @@ fn holds(books: &[Book], issues: &[Issue]) -> impl Fn(&Book) -> Option<&'static 
         .iter()
         .filter(|i| i.name.as_deref().is_some_and(|n| COLLECTED_NAME.is_match(n)))
         .count();
-    let main: Vec<&Book> = books.iter().filter(|b| b.section.is_empty()).collect();
+    let main: Vec<&Book> = books.iter().filter(|b| main_line(&b.section)).collect();
     let collected = named * 2 > issues.len();
     let all_collected = !main.is_empty() && main.iter().all(|b| collected_kind(b.kind));
     move |b: &Book| match (collected_kind(b.kind), b.kind == "issue") {
@@ -651,9 +662,10 @@ static COLLECTED_NAME: std::sync::LazyLock<regex::Regex> =
 
 /// The issue a book most likely is, by number (and by year when a number repeats), with how sure
 /// that is: "sure" (number and year agree), "check" (number only), or "none". Each issue goes to
-/// one book. Books in sections ("Annuals", "Compendium") stay unmatched: their numbers mean something else.
+/// one book. Books in other subfolders ("Annuals", "Compendium") stay unmatched: their numbers mean
+/// something else (see `main_line`).
 fn pair(b: &Book, issues: &[Issue], taken: &mut HashSet<String>) -> (Option<String>, &'static str) {
-    if !b.section.is_empty() {
+    if !main_line(&b.section) {
         return (None, "none");
     }
     let Some(n) = book_number(b.number.clone(), &b.label) else { return (None, "none") };
@@ -725,7 +737,7 @@ pub fn auto_match(client: &Client, conn: &Connection, now: i64) -> Result<usize>
             conn,
             series_id,
             &format!(
-                "AND c.section='' AND NOT {HAS_CV}
+                "AND {MAIN_SQL} AND NOT {HAS_CV}
                  AND NOT EXISTS (SELECT 1 FROM cv_queue q WHERE q.comic_id=c.id)
                  AND NOT EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND (a.settled=1 OR a.tried_at>{}))",
                 now - RETRY_SECS
@@ -814,7 +826,7 @@ fn date_after(now: i64, days: i64) -> String {
 /// an issue goes on sale, so `until` is two months from today.
 fn new_numbers(books: &[Book], issues: &[Issue], until: &str) -> Vec<String> {
     let holds = holds(books, issues);
-    let held: Vec<&Book> = books.iter().filter(|b| b.section.is_empty() && holds(b) == Some("sure")).collect();
+    let held: Vec<&Book> = books.iter().filter(|b| main_line(&b.section) && holds(b) == Some("sure")).collect();
     let value = |b: &Book| book_number(b.number.clone(), &b.label).and_then(|n| n.parse::<f64>().ok());
     let Some(last) = held.iter().filter_map(|b| value(b)).reduce(f64::max) else { return Vec::new() };
     let paired: HashSet<&str> = held.iter().filter_map(|b| b.cv_id.as_deref()).collect();
@@ -1188,6 +1200,18 @@ mod tests {
         let tried: i64 = conn.query_row("SELECT COUNT(*) FROM cv_auto WHERE comic_id=3 AND settled=0", [], |r| r.get(0)).unwrap();
         assert_eq!(tried, 1);
         assert_eq!(queued(&conn).len(), 2);
+    }
+
+    #[test]
+    fn issues_in_an_issues_folder_match_too() {
+        let (conn, client) = library("issues-folder");
+        // #2 kept in the series' Issues folder, as a book just added there would be.
+        conn.execute("UPDATE comics SET section='Issues', rel_path='DC/Absolute Batman/Issues/2.cbz' WHERE id=2", []).unwrap();
+        auto_match(&client, &conn, 1_000_000).unwrap();
+        assert_eq!(queued(&conn), vec![(2, "1002".into()), (5, "5555".into())]);
+        // A folder named for something else is still left alone: the annual stays unpaired.
+        assert!(!main_line("Annuals") && !main_line("Compendium") && !main_line("Variant Covers"));
+        assert!(main_line("") && main_line("Issues") && main_line("chapters") && main_line("TPB"));
     }
 
     #[test]
