@@ -22,6 +22,8 @@ export const files = $state({
   asked: [] as number[],
   /** Settings opens at the file log (from "All file changes"). */
   toLog: false,
+  /** Settings opened from the panel to add a Comic Vine key: straight to Details. */
+  toDetails: false,
   /** Now, in seconds, a little behind: what's recent in the chip is worked out from it. */
   now: Math.floor(Date.now() / 1000),
 });

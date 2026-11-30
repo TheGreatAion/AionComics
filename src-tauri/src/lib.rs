@@ -1200,23 +1200,62 @@ fn reveal_path(path: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// The series kept in a folder of the comics folder ("DC/Saga"), to open it after adding or moving.
-#[tauri::command(async)]
-fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
+/// The series kept in a folder of the comics folder ("DC/Saga", or its "DC/Saga/Issues").
+fn series_in(conn: &Connection, folder: &str) -> rusqlite::Result<Option<i64>> {
     use rusqlite::OptionalExtension;
-    let conn = state.conn.lock().unwrap();
-    let own: Option<i64> = conn.query_row("SELECT id FROM series WHERE rel_path=?1", [&folder], |r| r.get(0)).optional().map_err(err)?;
+    let own: Option<i64> = conn.query_row("SELECT id FROM series WHERE rel_path=?1", [folder], |r| r.get(0)).optional()?;
     if own.is_some() {
         return Ok(own);
     }
     // Books that joined a series whose place isn't that folder (a single book at the top, say).
     conn.query_row(
         "SELECT series_id FROM comics WHERE substr(rel_path, 1, length(?1) + 1) = ?1 || '/' LIMIT 1",
-        [&folder],
+        [folder],
         |r| r.get(0),
     )
     .optional()
-    .map_err(err)
+}
+
+/// The series kept in a folder of the comics folder ("DC/Saga"), to open it after adding or moving.
+#[tauri::command(async)]
+fn series_at(state: State<Shared>, folder: String) -> CmdResult<Option<i64>> {
+    series_in(&state.conn.lock().unwrap(), &folder).map_err(err)
+}
+
+/// A series books were just added to, and whether it's matched on Comic Vine.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddedSeries {
+    series_id: i64,
+    name: String,
+    is_manga: bool,
+    matched: bool,
+}
+
+/// Comic Vine for what a job added: whether a key is set, and each series' state.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CvAfterAdding {
+    has_key: bool,
+    series: Vec<AddedSeries>,
+}
+
+/// After adding: which of the series the books went into are matched on Comic Vine (new books in
+/// them get their details by themselves) and which aren't yet (they can be looked up).
+#[tauri::command(async)]
+fn cv_after_adding(state: State<Shared>, folders: Vec<String>) -> CmdResult<CvAfterAdding> {
+    let conn = state.conn.lock().unwrap();
+    let mut series: Vec<AddedSeries> = Vec::new();
+    for f in &folders {
+        let Some(id) = series_in(&conn, f).map_err(err)? else { continue };
+        if series.iter().any(|s| s.series_id == id) {
+            continue;
+        }
+        let name: String = conn.query_row("SELECT name FROM series WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
+        let matched = conn.query_row("SELECT COUNT(*) FROM cv_series WHERE series_id=?1", [id], |r| r.get::<_, i64>(0)).map_err(err)? > 0;
+        series.push(AddedSeries { series_id: id, name, is_manga: db::series_is_manga(&conn, id).map_err(err)?, matched });
+    }
+    Ok(CvAfterAdding { has_key: state.comicvine.has_key(), series })
 }
 
 /// The file log, newest first.
@@ -2620,6 +2659,7 @@ pub fn run() {
             job_retry,
             reveal_path,
             series_at,
+            cv_after_adding,
             queue_undo,
             file_log,
             missing_list,

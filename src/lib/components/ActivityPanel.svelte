@@ -2,9 +2,9 @@
   // What's happening to your files: the job under way, what's next, and what's been done today,
   // with Pause, Cancel, Undo and the like. Opened from the chip in the top bar. Also here: the
   // notice when the comics drive stops answering, and when another AionComics window is busy.
-  import { api, type Job } from "$lib/api";
+  import { api, type CvAfterAdding, type Job } from "$lib/api";
   import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen } from "$lib/files.svelte";
-  import { nav, undoableWith } from "$lib/state.svelte";
+  import { nav, sheets, undoableWith } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   const now = $derived(files.jobs.filter((j) => j.state === "running" || (j.state === "paused" && !j.finished)));
@@ -81,6 +81,29 @@
     const c = (await api.nav()).collections.find((x) => x.name === lib);
     if (c) nav.root({ name: "collection", id: c.id });
   }
+  // Comic Vine for what was added: asked each time the panel opens, since matching a series
+  // changes it.
+  let cv = $state<Record<number, CvAfterAdding>>({});
+  $effect(() => {
+    if (!files.panel) return;
+    for (const j of done) {
+      if (j.kind !== "add" || j.state !== "done" || !j.outcome.folders?.length) continue;
+      api
+        .cvAfterAdding(j.outcome.folders)
+        .then((c) => (cv[j.id] = c))
+        .catch(() => {});
+    }
+  });
+  function findOnCv(s: CvAfterAdding["series"][number]) {
+    files.panel = false;
+    sheets.matching = { seriesId: s.seriesId, isManga: s.isManga, name: s.name };
+  }
+  function addKey() {
+    files.panel = false;
+    files.toDetails = true;
+    nav.root({ name: "settings" });
+  }
+
   async function undoJob(j: Job) {
     await undoableWith(`Putting back ${j.title}`, () => api.queueUndo({ job: j.id }, j.title), async () => {});
   }
@@ -111,6 +134,28 @@
         <div class="t">{title(j)}</div>
       {/if}
       {#if detail(j)}<div class="d">{detail(j)}</div>{/if}
+      {#if j.kind === "add" && j.state === "done" && cv[j.id]?.series.length}
+        {@const c = cv[j.id]}
+        <div class="cv" aria-label="Comic Vine">
+          {#if !c.hasKey}
+            <div class="cvrow">
+              <span class="d">Credits, characters and story arcs can come from Comic Vine, with a key of your own</span>
+              <button class="cvbtn" onclick={addKey}><Icon name="key" size={13} />Add a key</button>
+            </div>
+          {:else}
+            {#each c.series as s (s.seriesId)}
+              <div class="cvrow">
+                <span class="nm">{s.name}</span>
+                {#if s.matched}
+                  <span class="d">On Comic Vine: its details fill in by themselves</span>
+                {:else}
+                  <button class="cvbtn" title="Pick the right series on Comic Vine, and see how the books pair up" onclick={() => findOnCv(s)}><Icon name="search" size={13} />Find on Comic Vine</button>
+                {/if}
+              </div>
+            {/each}
+          {/if}
+        </div>
+      {/if}
       {#if j.state === "running" || (j.state === "paused" && j.total > 1)}
         <div class="bar"><i style:transform="scaleX({fraction(j)})"></i></div>
       {/if}
@@ -282,6 +327,50 @@
     background: var(--text);
     transform-origin: left;
     transition: transform var(--normal) linear;
+  }
+  /* Comic Vine for what was added: a line per series, matched or a button to look it up. */
+  .cv {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-left: 2px solid var(--print);
+    background: rgb(var(--fg) / 0.04);
+  }
+  .cvrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .cvrow .d {
+    margin: 0;
+  }
+  .cvrow .nm {
+    flex: none;
+    max-width: 45%;
+    overflow: hidden;
+    color: var(--text);
+    font-size: 12.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cvbtn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    padding: 3px 11px;
+    border: 1px solid rgb(var(--fg) / 0.22);
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .cvbtn:hover {
+    border-color: var(--text);
+    background: rgb(var(--fg) / 0.06);
   }
   .act {
     display: flex;
