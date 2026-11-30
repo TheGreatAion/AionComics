@@ -15,6 +15,8 @@ export type RemoveTarget = {
   what: string;
   /** The page you're on won't be there afterward. */
   leaves?: boolean;
+  /** Straight to deleting (the trash button), past the choice of hiding or deleting. */
+  deleteNow?: boolean;
 };
 
 export const removing = $state({ target: null as RemoveTarget | null });
