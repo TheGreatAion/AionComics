@@ -50,8 +50,8 @@
     {/if}
     <!-- With the side panel away, the way to Want to read. -->
     {#if !side.open}
-      <button class="ico" class:on={route.name === "wanted"} title="Want to read" aria-label="Want to read" onclick={() => nav.root({ name: "wanted" })}>
-        <Icon name="bookmark" size={16} />
+      <button class="ico named" class:on={route.name === "wanted"} title="Want to read" aria-label="Want to read" onclick={() => nav.root({ name: "wanted" })}>
+        <Icon name="bookmark" size={16} /><span class="name">Want</span>
       </button>
     {/if}
     <!-- A new version: downloaded and waiting (or, for the portable copy, out). -->
@@ -74,20 +74,20 @@
         {chipText(job)}
       </button>
     {/if}
-    <button class="ico" title="Search (Ctrl K)" aria-label="Search" onclick={() => (search.open = true)}>
-      <Icon name="search" size={17} />
+    <button class="ico named" title="Search (Ctrl K)" aria-label="Search" onclick={() => (search.open = true)}>
+      <Icon name="search" size={17} /><span class="name">Search</span>
     </button>
-    <button class="ico" class:on={route.name === "stats"} title="Your reading" aria-label="Your reading" onclick={() => nav.root({ name: "stats" })}>
-      <Icon name="stats" size={17} />
+    <button class="ico named" class:on={route.name === "stats"} title="Your reading" aria-label="Your reading" onclick={() => nav.root({ name: "stats" })}>
+      <Icon name="stats" size={17} /><span class="name">Stats</span>
     </button>
     {#if !remote}<button
-      class="ico gear"
+      class="ico gear named"
       class:on={route.name === "settings"}
       title={updates.next ? `Settings · AionComics ${shortVersion(updates.next.version)} is ${updates.portable ? "out" : "ready"}` : "Settings"}
       aria-label={updates.next ? "Settings, an update is ready" : "Settings"}
       onclick={() => nav.root({ name: "settings" })}
     >
-      <Icon name="options" size={17} />
+      <Icon name="options" size={17} /><span class="name">Settings</span>
       {#if updates.next}<span class="badge"></span>{/if}
     </button>{/if}
   </div>

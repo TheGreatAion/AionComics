@@ -778,7 +778,7 @@
       <div class="tools">
         <!-- On your Want to read list, or not: filled in when it is. -->
         <button
-          class="ico"
+          class="ico named"
           class:on={data.wanted}
           title={data.wanted ? "On your Want to read list. Press to take it off" : all.every((b) => b.read) ? "You've read it all" : "Want to read"}
           aria-label="Want to read"
@@ -786,21 +786,21 @@
           disabled={!data.wanted && all.every((b) => b.read)}
           onclick={() => want({ series: data!.id }, !data!.wanted, data!.name.trim())}
         >
-          <Icon name={data.wanted ? "bookmark" : "bookmarkOutline"} size={18} />
+          <Icon name={data.wanted ? "bookmark" : "bookmarkOutline"} size={18} /><span class="name">Want</span>
         </button>
-        <button class="ico" class:on={unreadOnly} title="Only what's still unread" aria-label="Only what's still unread" aria-pressed={unreadOnly} onclick={toggleUnread}>
-          <Icon name="unread" size={18} />
+        <button class="ico named" class:on={unreadOnly} title="Only what's still unread" aria-label="Only what's still unread" aria-pressed={unreadOnly} onclick={toggleUnread}>
+          <Icon name="unread" size={18} /><span class="name">Unread</span>
         </button>
-        <button class="ico" class:on={choosing} title="Pick books, to change or delete several at once" aria-label="Pick books" aria-pressed={choosing} onclick={() => (choosing ? endPicks() : (picking = true))}>
-          <Icon name="select" size={18} />
+        <button class="ico named" class:on={choosing} title="Pick books, to change or delete several at once" aria-label="Pick books" aria-pressed={choosing} onclick={() => (choosing ? endPicks() : (picking = true))}>
+          <Icon name="select" size={18} /><span class="name">Pick</span>
         </button>
         <button
-          class="ico pc-only"
+          class="ico named pc-only"
           title="Add {unitWord(data.isManga, 2)}"
           aria-label="Add {unitWord(data.isManga, 2)}"
           onclick={(e) => addMenu(e, { series: data!.id, title: data!.name })}
         >
-          <Icon name="plus" size={18} />
+          <Icon name="plus" size={18} /><span class="name">Add</span>
         </button>
         <!-- Always here, so a series can fetch its details again (a new issue, a wrong match). -->
         <span class="cvspot">
@@ -823,8 +823,8 @@
             Want to add details?
           </button>
         {/if}
-        <button class="ico pc-only" title={cvLabel} aria-label={cvLabel} onclick={findOnCv}>
-          <Icon name="fetch" size={18} />
+        <button class="ico named pc-only" title={cvLabel} aria-label={cvLabel} onclick={findOnCv}>
+          <Icon name="fetch" size={18} /><span class="name">Details</span>
         </button>
         {#if keyBox}
           <CvKeyBox
@@ -842,7 +842,7 @@
           />
         {/if}
         </span>
-        <button class="ico pc-only" title="More" aria-label="More" onclick={seriesMenu} oncontextmenu={seriesMenu}><Icon name="more" size={18} /></button>
+        <button class="ico named pc-only" title="More" aria-label="More" onclick={seriesMenu} oncontextmenu={seriesMenu}><Icon name="more" size={18} /><span class="name">More</span></button>
       </div>
     </header>
 

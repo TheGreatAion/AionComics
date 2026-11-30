@@ -585,17 +585,17 @@
       <div class="pin fine">{#if panel}{panel}&ensp;·&ensp;{/if}{count}&ensp;·&ensp;{time}</div>
     {/if}
 
-    {#snippet tool(id: string, icon: IconName | null, text = "")}
+    {#snippet tool(id: string, icon: IconName | null, word: string)}
       {@const a = byId[id]}
       <button
-        class="tool"
+        class="tool named"
         class:on={a.checked?.(c)}
         disabled={a.enabled ? !a.enabled(c) : false}
         title={tip(id)}
         aria-label={a.label}
         onclick={() => (a.run(c), wake())}
       >
-        {#if icon}<Icon name={icon} />{:else}<span class="txt fine">{text}</span>{/if}
+        {#if icon}<Icon name={icon} />{/if}<span class="name">{word}</span>
       </button>
     {/snippet}
 
@@ -621,21 +621,21 @@
         <i class="sep"></i>
         <!-- The handful used while reading; everything else is in ⋯ (or right-click) and on the keyboard. -->
         <div class="tools">
-          {@render tool("flow", "strip")}
+          {@render tool("flow", "strip", "Pages")}
           <button
-            class="tool"
+            class="tool named"
             title="{FIT_LABEL[c.view.fit]} (click to change)"
             aria-label="Fit: {FIT_LABEL[c.view.fit]}"
             onclick={() => (c.cycleFit(), wake())}
           >
-            {#if c.view.fit === "full"}<span class="txt fine">1:1</span>{:else}<Icon name={FIT_ICON[c.view.fit]} />{/if}
+            {#if c.view.fit === "full"}<span class="txt fine">1:1</span>{:else}<Icon name={FIT_ICON[c.view.fit]} />{/if}<span class="name">Fit</span>
           </button>
-          {#if !viewport.phone}{@render tool("double", "double")}{/if}
-          {@render tool("guided", "guided")}
-          {@render tool("bookmark", "bookmark")}
-          {@render tool("options", "options")}
-          <button class="tool" onclick={openMenu} title="All tools (or right-click the page)" aria-label="All tools">
-            <Icon name="more" />
+          {#if !viewport.phone}{@render tool("double", "double", "2 pages")}{/if}
+          {@render tool("guided", "guided", "Guided")}
+          {@render tool("bookmark", "bookmark", "Bookmark")}
+          {@render tool("options", "options", "Options")}
+          <button class="tool named" onclick={openMenu} title="All tools (or right-click the page)" aria-label="All tools">
+            <Icon name="more" /><span class="name">More</span>
           </button>
         </div>
         <i class="sep"></i>
@@ -662,14 +662,14 @@
           <span class="dim clock">{time}</span>
         </label>
         <button
-          class="tool"
+          class="tool named"
           class:on={c.fullscreen}
           hidden={remote && !document.fullscreenEnabled}
           onclick={() => c.setFullscreen(!c.fullscreen)}
           title={tip("fullscreen")}
           aria-label="Full screen"
         >
-          <Icon name={c.fullscreen ? "exitFullscreen" : "fullscreen"} />
+          <Icon name={c.fullscreen ? "exitFullscreen" : "fullscreen"} /><span class="name">{c.fullscreen ? "Exit full screen" : "Full screen"}</span>
         </button>
       </div>
       {#if !c.fullscreen && !remote}<div class="win"><WindowControls /></div>{/if}
@@ -888,6 +888,25 @@
   }
   .tool[hidden] {
     display: none;
+  }
+  /* A tool that says what it is under its icon. */
+  .tool.named {
+    width: auto;
+    min-width: 42px;
+    height: auto;
+    padding: 4px 5px 3px;
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+  }
+  .tool.named .name {
+    font-size: 12px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .tool.named .txt {
+    line-height: 16px;
   }
   .tool {
     width: 32px;
