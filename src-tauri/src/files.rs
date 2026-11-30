@@ -178,14 +178,21 @@ pub struct Drive {
     pub free: u64,
 }
 
-/// Where a path really is, past any link on the way: its folder resolved (the file itself may be
-/// gone), written plainly with no `\\?\` in front.
+/// Where a path really is, past any link on the way: the nearest folder of it that's there resolved
+/// and the rest put back (the file, even its folder, may be gone), written plainly with no `\\?\`.
 pub fn real(p: &Path) -> PathBuf {
     let p = plain_path(p);
-    let resolved = match (p.parent(), p.file_name()) {
-        (Some(dir), Some(name)) => std::fs::canonicalize(dir).map(|d| d.join(name)),
-        _ => std::fs::canonicalize(&p),
-    };
+    let mut base = p.parent();
+    let mut rest: Vec<&std::ffi::OsStr> = p.file_name().into_iter().collect();
+    let mut resolved = None;
+    while let Some(dir) = base {
+        if let Ok(d) = std::fs::canonicalize(dir) {
+            resolved = Some(rest.iter().rev().fold(d, |acc, part| acc.join(part)));
+            break;
+        }
+        rest.extend(dir.file_name());
+        base = dir.parent();
+    }
     let r = resolved.unwrap_or(p);
     let s = r.to_string_lossy();
     PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
@@ -342,6 +349,11 @@ pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
     // Something new at the old place stays: nothing is overwritten.
     items.retain(|i| !i.original_path().exists());
     let n = items.len();
+    // Windows puts a file back only into a folder that's there: a series folder that went once it
+    // was empty is made again first, as Explorer's own Restore does.
+    for i in &items {
+        std::fs::create_dir_all(crate::intake::as_folder(&i.original_parent))?;
+    }
     if n > 0 {
         trash::os_limited::restore_all(items)?;
     }
@@ -467,6 +479,10 @@ mod tests {
         let through = real(&base.join("link").join("DC").join("Gone.cbz"));
         let direct = real(&base.join("real").join("DC").join("Gone.cbz"));
         assert_eq!(through, direct, "a file that's gone, through the link, is the same place");
+        // Its folder gone too.
+        let deeper = real(&base.join("link").join("DC").join("Gone").join("Gone 001.cbz"));
+        assert_eq!(deeper, real(&base.join("real").join("DC").join("Gone").join("Gone 001.cbz")));
+        assert!(deeper.to_string_lossy().contains("real"), "{}", deeper.display());
         assert!(!through.to_string_lossy().starts_with(r"\\?\"));
         let _ = std::process::Command::new("cmd").args(["/c", "rmdir"]).arg(base.join("link")).output();
         let _ = std::fs::remove_dir_all(&base);
