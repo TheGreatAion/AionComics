@@ -147,7 +147,7 @@ pub struct Listing {
 }
 
 /// Where a RAR page sits in the file, so it can be read without walking the archive to it.
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Part {
     /// Its block (header and data): where it starts, and how long it is.
     block: (u64, u64),
@@ -287,37 +287,10 @@ pub fn list(path: &Path) -> Result<Listing> {
             }
         }
         Kind::Rar => {
-            let arc = unrar::Archive::new(path).open_for_listing()?;
-            solid = arc.is_solid();
-            // Every file in archive order, to line up with the headers read for parts.
-            let mut files = Vec::new();
-            for e in arc {
-                let e = e?;
-                if e.is_file() {
-                    let n = rar_name(&e);
-                    if is_image(&n) {
-                        pages.push(n.clone());
-                    }
-                    files.push((n, e.unpacked_size, e.file_crc));
-                }
-            }
-            // Only when the headers tell the same story as unrar: as many files, the same sizes.
-            let found = crate::rarindex::entries(path).ok().filter(|ix| {
-                ix.files.len() == files.len() && ix.files.iter().zip(&files).all(|(e, f)| e.unpacked == f.1)
-            });
-            sort_pages(&mut pages);
-            parts = vec![None; pages.len()];
-            if let Some(ix) = found.filter(|_| !solid) {
-                let at: HashMap<&str, Part> = ix
-                    .files
-                    .iter()
-                    .zip(&files)
-                    .filter(|(e, _)| e.alone)
-                    .map(|(e, f)| (f.0.as_str(), Part { block: e.block, data: e.stored, crc: f.2 }))
-                    .collect();
-                parts = pages.iter().map(|p| at.get(p.as_str()).copied()).collect();
-                head = ix.head;
-            }
+            (pages, solid, parts, head) = match crate::rarindex::entries(path).ok().and_then(rar_listing) {
+                Some(l) => l,
+                None => rar_listing_unrar(path)?,
+            };
         }
     }
     if pages.is_empty() {
@@ -327,6 +300,72 @@ pub fn list(path: &Path) -> Result<Listing> {
         sort_pages(&mut pages);
     }
     Ok(Listing { kind, solid, pages, parts, head })
+}
+
+/// What a CBR listing finds: its pages, whether it's solid, where each page sits, and where its
+/// opening headers end.
+type RarListing = (Vec<String>, bool, Vec<Option<Part>>, u64);
+
+/// A CBR listed from its headers alone (see rarindex.rs): read once, seeking past the pages, which
+/// off a USB drive is several times quicker than unrar walking them, and needed anyway for where
+/// each page sits. None when unrar must say: a name that may read differently there, or a page
+/// with no checksum to check it by.
+fn rar_listing(ix: crate::rarindex::Index) -> Option<RarListing> {
+    if !ix.files.iter().all(|e| e.sure_name && e.crc.is_some()) {
+        return None;
+    }
+    let mut pages: Vec<String> = ix.files.iter().filter(|e| is_image(&e.name)).map(|e| e.name.clone()).collect();
+    sort_pages(&mut pages);
+    let mut parts = vec![None; pages.len()];
+    let mut head = 0;
+    if !ix.solid {
+        let at: HashMap<&str, Part> = ix
+            .files
+            .iter()
+            .filter(|e| e.alone)
+            .map(|e| (e.name.as_str(), Part { block: e.block, data: e.stored, crc: e.crc.unwrap_or_default() }))
+            .collect();
+        parts = pages.iter().map(|p| at.get(p.as_str()).copied()).collect();
+        head = ix.head;
+    }
+    Some((pages, ix.solid, parts, head))
+}
+
+/// A CBR listed by unrar, with where each page sits from its headers when the two agree.
+fn rar_listing_unrar(path: &Path) -> Result<RarListing> {
+    let arc = unrar::Archive::new(path).open_for_listing()?;
+    let solid = arc.is_solid();
+    let mut pages = Vec::new();
+    // Every file in archive order, to line up with the headers read for parts.
+    let mut files = Vec::new();
+    for e in arc {
+        let e = e?;
+        if e.is_file() {
+            let n = rar_name(&e);
+            if is_image(&n) {
+                pages.push(n.clone());
+            }
+            files.push((n, e.unpacked_size, e.file_crc));
+        }
+    }
+    // Only when the headers tell the same story as unrar: as many files, the same sizes.
+    let found = crate::rarindex::entries(path).ok().filter(|ix| {
+        ix.files.len() == files.len() && ix.files.iter().zip(&files).all(|(e, f)| e.unpacked == f.1)
+    });
+    sort_pages(&mut pages);
+    let (mut parts, mut head) = (vec![None; pages.len()], 0);
+    if let Some(ix) = found.filter(|_| !solid) {
+        let at: HashMap<&str, Part> = ix
+            .files
+            .iter()
+            .zip(&files)
+            .filter(|(e, _)| e.alone)
+            .map(|(e, f)| (f.0.as_str(), Part { block: e.block, data: e.stored, crc: f.2 }))
+            .collect();
+        parts = pages.iter().map(|p| at.get(p.as_str()).copied()).collect();
+        head = ix.head;
+    }
+    Ok((pages, solid, parts, head))
 }
 
 /// Read a single named entry from a RAR by streaming until we reach it.
@@ -707,12 +746,24 @@ impl Archives {
         if listing.kind == Kind::Pdf || n < 3 {
             return false;
         }
-        let ratios: Vec<f64> = [n / 3, n / 2, n * 2 / 3]
-            .iter()
-            .filter_map(|&i| self.page_if_ready(id, path, i).ok().flatten())
-            .filter_map(|bytes| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok())
-            .map(|(w, h)| f64::from(h) / f64::from(w.max(1)))
-            .collect();
+        let size = |bytes: Vec<u8>| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok();
+        // A page's size is in its first few KB: reading three whole pages off the drive held up the
+        // first opening of every book. The whole page only if its start doesn't say.
+        // The three side by side: a CBR's compressed pages each need unpacking.
+        let ratios: Vec<f64> = std::thread::scope(|s| {
+            let looks: Vec<_> = [n / 3, n / 2, n * 2 / 3]
+                .into_iter()
+                .map(|i| {
+                    let listing = &listing;
+                    s.spawn(move || {
+                        self.page_head(id, path, listing, i)
+                            .and_then(size)
+                            .or_else(|| self.page_if_ready(id, path, i).ok().flatten().and_then(size))
+                    })
+                })
+                .collect();
+            looks.into_iter().filter_map(|h| h.join().ok().flatten()).map(|(w, h)| f64::from(h) / f64::from(w.max(1))).collect()
+        });
         ratios.iter().filter(|r| **r >= TALL).count() * 2 > ratios.len()
     }
 
@@ -731,7 +782,38 @@ impl Archives {
         let _ = fs::remove_file(self.listings_dir.join(format!("{id}.json")));
     }
 
+    /// The first HEAD bytes of a page, without reading the rest: enough for its size. None when it
+    /// can't be got at that way (a CBR page that would need unpacking, a PDF).
+    fn page_head(&self, id: i64, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
+        use std::io::{Seek, SeekFrom};
+        const HEAD: u64 = 64 * 1024;
+        let start = |mut f: File, at: u64, len: u64| -> Option<Vec<u8>> {
+            f.seek(SeekFrom::Start(at)).ok()?;
+            let mut buf = Vec::new();
+            f.take(len.min(HEAD)).read_to_end(&mut buf).ok()?;
+            Some(buf)
+        };
+        let name = listing.pages.get(index)?;
+        match listing.kind {
+            Kind::Zip => self.zip_read_upto(id, path, name, Some(HEAD)).ok(),
+            Kind::Folder => start(File::open(path.join(name)).ok()?, 0, HEAD),
+            Kind::Rar | Kind::SevenZ => {
+                if let Some(f) = self.book_dir(id, path).ok().and_then(|d| File::open(d.join(index.to_string())).ok()) {
+                    return start(f, 0, HEAD);
+                }
+                let (at, len) = listing.parts.get(index).copied().flatten()?.data?;
+                start(File::open(path).ok()?, at, len)
+            }
+            Kind::Pdf => None,
+        }
+    }
+
     fn zip_read(&self, id: i64, path: &Path, name: &str) -> Result<Vec<u8>> {
+        self.zip_read_upto(id, path, name, None)
+    }
+
+    /// A ZIP page, or only its first `most` bytes.
+    fn zip_read_upto(&self, id: i64, path: &Path, name: &str, most: Option<u64>) -> Result<Vec<u8>> {
         let handle = {
             let mut zips = self.zips.lock().unwrap();
             zips.get(id).unwrap_or_else(|| {
@@ -747,8 +829,9 @@ impl Archives {
         };
         let buf = {
             let mut f = zip_entry(&mut z, name)?;
-            let mut buf = Vec::with_capacity(f.size() as usize);
-            f.read_to_end(&mut buf)?;
+            let want = most.map_or(f.size(), |m| m.min(f.size()));
+            let mut buf = Vec::with_capacity(want as usize);
+            (&mut f).take(want).read_to_end(&mut buf)?;
             buf
         };
         let mut spare = handle.lock().unwrap();
@@ -1408,6 +1491,71 @@ mod new_kinds {
         assert!(archives.pages_look_tall(4, &book("Webtoon.cbz", 80, 400)));
         assert!(!archives.pages_look_tall(5, &book("Comic.cbz", 200, 300)));
         assert!(!archives.pages_look_tall(6, &book("Wide.cbz", 400, 200)));
+        // A big page: only its start is read, and its size is still known from that.
+        let big = d.join("Big.cbz");
+        let mut z = zip::ZipWriter::new(File::create(&big).unwrap());
+        for p in 1..=6 {
+            z.start_file(format!("{p}.png"), zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            z.write_all(&png(80, 400)).unwrap();
+            z.write_all(&vec![7u8; 300 * 1024]).unwrap();
+        }
+        z.finish().unwrap();
+        let listing = archives.listing(7, &big).unwrap();
+        let head = archives.page_head(7, &big, &listing, 2).unwrap();
+        assert_eq!(head.len(), 64 * 1024);
+        assert_eq!(image::ImageReader::new(Cursor::new(head)).with_guessed_format().unwrap().into_dimensions().unwrap(), (80, 400));
+        assert!(archives.pages_look_tall(7, &big));
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod real_rar_listings {
+    use super::*;
+    /// Every CBR in a real library (AION_TEST_DB, comics folder AION_TEST_ROOT) listed both ways:
+    /// from its headers alone and by unrar. Pages, order, solid and where each page sits must agree.
+    /// Read-only.
+    #[test]
+    #[ignore]
+    fn headers_alone_agree_with_unrar() {
+        let (Some(db), Some(root)) = (std::env::var_os("AION_TEST_DB"), std::env::var_os("AION_TEST_ROOT")) else { return };
+        let root = PathBuf::from(root);
+        let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut st = conn.prepare("SELECT rel_path FROM comics WHERE lower(rel_path) LIKE '%.cbr' ORDER BY id").unwrap();
+        let rels: Vec<String> = st.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        let (mut own, mut fell_back, mut bad, mut unreadable) = (0, 0, Vec::new(), 0);
+        let (mut own_ms, mut unrar_ms) = (0.0, 0.0);
+        for rel in &rels {
+            let path = root.join(rel);
+            if detect(&path).ok() != Some(Kind::Rar) {
+                continue;
+            }
+            let t = std::time::Instant::now();
+            let mine = crate::rarindex::entries(&path).ok().and_then(rar_listing);
+            own_ms += t.elapsed().as_secs_f64() * 1000.0;
+            let t = std::time::Instant::now();
+            let theirs = rar_listing_unrar(&path);
+            unrar_ms += t.elapsed().as_secs_f64() * 1000.0;
+            let Ok(theirs) = theirs else {
+                unreadable += 1;
+                continue;
+            };
+            match mine {
+                None => fell_back += 1,
+                Some(m) => {
+                    own += 1;
+                    let same_parts = theirs.2.iter().all(|p| p.is_none()) || m.2 == theirs.2;
+                    if m.0 != theirs.0 || m.1 != theirs.1 || !same_parts || (theirs.2.iter().any(|p| p.is_some()) && m.3 != theirs.3) {
+                        bad.push(format!("{rel}: pages same {} solid {}/{} parts same {}", m.0 == theirs.0, m.1, theirs.1, same_parts));
+                    }
+                }
+            }
+        }
+        println!("{} CBRs: {own} listed from headers alone, {fell_back} by unrar instead, {unreadable} unrar couldn't read; {} disagree", rels.len(), bad.len());
+        println!("headers-alone pass {:.0} ms in all (first, from the drive), unrar pass {:.0} ms", own_ms, unrar_ms);
+        for b in bad.iter().take(20) {
+            println!("  {b}");
+        }
+        assert!(bad.is_empty());
     }
 }
