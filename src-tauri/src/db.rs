@@ -1167,7 +1167,7 @@ fn editions_of(conn: &Connection, id: i64, manga: bool) -> Result<Vec<Edition>> 
 }
 
 /// Whether a series reads as manga.
-fn series_is_manga(conn: &Connection, id: i64) -> Result<bool> {
+pub(crate) fn series_is_manga(conn: &Connection, id: i64) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT COALESCE(COALESCE(s.reading, col.reading)='manga', col.is_manga) FROM series s JOIN collections col ON col.id=s.collection_id WHERE s.id=?1",
         [id],
