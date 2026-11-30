@@ -1,0 +1,42 @@
+# End-to-end tests
+
+These drive a real build of AionComics through adding, deleting, moving and matching comics, the way you would, and check what happens to the files.
+
+Each test starts a **test copy** of the app with its own data folder and a scratch comics folder made for it. Your library and your own AionComics data are never touched, and nothing is sent to Comic Vine.
+
+## Running them
+
+From the project folder, after a release build:
+
+```powershell
+.\tests\e2e\run.ps1
+```
+
+Some of them, or another build:
+
+```powershell
+.\tests\e2e\run.ps1 -Test adding,archives
+.\tests\e2e\run.ps1 -Exe path\to\AionComics.exe
+```
+
+It prints each test's checks, then a summary, and exits with an error if any failed. Screenshots of each step go to `aion-e2e\shots` in your temp folder (or the folder in `AION_E2E_DIR`).
+
+Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to make `.rar` test files) and Rust (to build the small tool that makes `.7z` test files); without WinRAR they're skipped.
+
+## The tests
+
+| Test | What it checks |
+| --- | --- |
+| `adding` | The review before adding (name clashes, names Windows won't take, already there), adding, Change to another series, deleting with Undo, Missing files and the file log in Settings, Move to, the Recycle Bin size check, a drive that stops answering, closing in the middle of a copy |
+| `archives` | Adding `.rar`, solid `.rar`, `.7z`, archives of page folders and a single `.cbr`; every book opens with all its pages |
+| `two-windows` | Two windows on one library: one waits while the other copies, and both show the result |
+| `home-library` | Books for a new series dropped on Home ask which library they go in |
+| `drop` | A second drop while the review is open joins it |
+| `comicvine` | After adding: "Add a key" without a Comic Vine key, "Find on Comic Vine" per series with one |
+| `matcher` | The matcher's last step, for one book and for a whole series |
+
+## How they work
+
+`run.ps1` makes the scratch files with `fixtures/library.py` (and `fixtures/archives.py`), copies the build to `AionComics-e2e.exe` in the work folder, starts it with `AION_TEST_HOME` (its own data folder) and a debug port, and runs the test script, which talks to it through `cdp.mjs`. A test copy also lets scripts reach a few things directly (`window.__aionFiles`, `window.__aionNav`), so they can open the review or the matcher without a file dialog.
+
+Comic Vine's answers are made up by answering the app's own calls at the network level (`intercept` in `cdp.mjs`). Wrapping `window.__TAURI_INTERNALS__.invoke` in the page does not catch the app's calls, so it can't be used to block anything.
