@@ -170,6 +170,9 @@
     if (files.toLog) {
       files.toLog = false;
       setTimeout(() => sections.files?.scrollIntoView({ block: "start" }), 80);
+    } else if (files.toDetails) {
+      files.toDetails = false;
+      setTimeout(() => sections.details?.scrollIntoView({ block: "start" }), 80);
     } else if (updates.next) setTimeout(() => sections.updates?.scrollIntoView({ block: "start" }), 50);
   });
 

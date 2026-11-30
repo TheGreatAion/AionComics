@@ -567,6 +567,12 @@ export type Placement = {
   section: string | null;
 };
 
+/** A series books were just added to, and whether it's matched on Comic Vine (see cv_after_adding). */
+export type CvAfterAdding = {
+  hasKey: boolean;
+  series: { seriesId: number; name: string; isManga: boolean; matched: boolean }[];
+};
+
 export type Drive = { letter: string; label: string; serial: number; free: number };
 
 /** A plan for adding, with what was checked (see plan_add). */
@@ -686,6 +692,8 @@ export const api = {
   revealPath: (path: string) => call<void>("reveal_path", { path }),
   /** The series kept in a folder of the comics folder, if any. */
   seriesAt: (folder: string) => call<number | null>("series_at", { folder }),
+  /** After adding: which of these folders' series are matched on Comic Vine, and whether a key is set. */
+  cvAfterAdding: (folders: string[]) => call<CvAfterAdding>("cv_after_adding", { folders }),
   /** Undo a delete or move: a whole job, or one file log entry. Returns the job. */
   queueUndo: (t: { job?: number; entry?: number }, title: string) => call<number>("queue_undo", { job: t.job ?? null, entry: t.entry ?? null, title }),
   fileLog: () => call<FileLogEntry[]>("file_log"),
