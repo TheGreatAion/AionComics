@@ -125,8 +125,8 @@
   /* An update is waiting: a dot in caption-box paper, ringed off from the gear. */
   .badge {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 3px;
+    right: calc(50% - 14px);
     width: 9px;
     height: 9px;
     border-radius: 50%;

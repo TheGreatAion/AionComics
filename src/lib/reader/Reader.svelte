@@ -821,14 +821,14 @@
     top: 0;
     left: 0;
     right: 0;
-    height: 46px;
+    height: 52px;
     display: flex;
     justify-content: center;
     align-items: flex-start;
     transform: translateY(-8px);
   }
   .tab {
-    height: 46px;
+    height: 52px;
     max-width: calc(100% - 300px);
     display: flex;
     align-items: center;
@@ -892,17 +892,21 @@
   /* A tool that says what it is under its icon. */
   .tool.named {
     width: auto;
-    min-width: 42px;
-    height: auto;
-    padding: 4px 5px 3px;
+    min-width: 44px;
+    height: 44px;
+    padding: 0 7px;
     display: inline-flex;
     flex-direction: column;
     align-items: center;
-    gap: 3px;
+    justify-content: center;
+    gap: 5px;
+    border-radius: 6px;
   }
   .tool.named .name {
     font-size: 12px;
-    line-height: 1;
+    font-weight: 500;
+    line-height: 13px;
+    letter-spacing: 0.01em;
     white-space: nowrap;
   }
   .tool.named .txt {
@@ -977,7 +981,7 @@
     position: absolute;
     top: 0;
     right: 0;
-    height: 46px;
+    height: 52px;
     display: flex;
     border-right: 0;
     border-radius: 0 0 0 8px;

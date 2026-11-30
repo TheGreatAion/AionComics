@@ -805,27 +805,28 @@
         <!-- Always here, so a series can fetch its details again (a new issue, a wrong match). -->
         <span class="cvspot">
         {#if noKey && !data.cvVolumeId}
+          <!-- No Comic Vine key yet: Details opens the box that takes one. -->
           <button
-            class="offer cvkey-toggle pc-only"
-            class:open={keyBox}
+            class="ico named nudge cvkey-toggle pc-only"
+            class:on={keyBox}
             title="Comic Vine can fill in this series' details"
+            aria-label="Add details from Comic Vine"
             aria-expanded={keyBox}
             onclick={() => (keyBox = !keyBox)}
           >
-            Add details?
+            <Icon name="fetch" size={18} /><span class="name">Details</span>
           </button>
-        {:else if offer}
+        {:else}
           <button
-            class="offer pc-only"
-            title="Comic Vine has {offer.name}{offer.startYear ? ` (${offer.startYear}${offer.publisher ? `, ${offer.publisher}` : ''})` : ''}"
+            class="ico named pc-only"
+            class:nudge={!!offer}
+            title={offer ? `Comic Vine has ${offer.name}${offer.startYear ? ` (${offer.startYear}${offer.publisher ? `, ${offer.publisher}` : ""})` : ""}: add its details` : cvLabel}
+            aria-label={cvLabel}
             onclick={findOnCv}
           >
-            Want to add details?
+            <Icon name="fetch" size={18} /><span class="name">Details</span>
           </button>
         {/if}
-        <button class="ico named pc-only" title={cvLabel} aria-label={cvLabel} onclick={findOnCv}>
-          <Icon name="fetch" size={18} /><span class="name">Details</span>
-        </button>
         {#if keyBox}
           <CvKeyBox
             name={data.name}
@@ -1120,27 +1121,25 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 6px;
-  }
-  .offer {
-    margin-right: -2px;
-    padding: 4px 4px 4px 8px;
-    font-size: 13px;
-    color: var(--text-2);
-    white-space: nowrap;
-    animation: offer-in var(--slow) var(--ease);
+    gap: 2px;
   }
   .cvspot {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
   }
-  .offer:hover,
-  .offer.open {
-    color: var(--text);
-    text-decoration: underline;
-    text-underline-offset: 3px;
+  /* Comic Vine has something for this series, or a key would let it: a dot on Details. */
+  .nudge::after {
+    content: "";
+    position: absolute;
+    top: 5px;
+    right: calc(50% - 14px);
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text);
+    box-shadow: 0 0 0 2px var(--bg);
   }
   @keyframes offer-in {
     from {
