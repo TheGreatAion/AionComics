@@ -125,6 +125,11 @@ static NUMBER_TAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[\s_.-]+(?:v(?:ol(?:ume)?)?\.?\s*\d+(?:\.\d+)?|#?\d{1,4}(?:\.\d+)?)(?:[\s_.-]+.*)?$").unwrap()
 });
 
+/// A volume marker ("v14", "Vol. 3"): the name ends before it, even when it has a number of its own
+/// ("Kaiju No. 8 v14", "Spider-Man 2099 v02").
+static VOLUME_TAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)[\s_.-]+v(?:ol(?:ume)?)?\.?\s*\d+(?:\.\d+)?(?:[\s_.-]+.*)?$").unwrap());
+
 /// Two numbers in a row: the last is the issue, the first part of the name ("Spider-Man 2099 001").
 static TWO_NUMBERS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(.*\s\d{1,4})[\s_.-]+#?\d{1,4}(?:[\s_.-]+.*)?$").unwrap());
@@ -143,6 +148,10 @@ pub fn series_guess(file_name: &str) -> String {
     let clean = crate::scan::clean_name(&stem.replace('_', " "));
     if let Some(c) = TWO_NUMBERS.captures(&clean) {
         return c[1].trim().to_string();
+    }
+    let by_volume = VOLUME_TAIL.replace(&clean, "").trim().to_string();
+    if !by_volume.is_empty() && by_volume != clean {
+        return by_volume;
     }
     let cut = NUMBER_TAIL.replace(&clean, "").trim().to_string();
     if cut.is_empty() { clean } else { cut }
@@ -969,6 +978,12 @@ mod tests {
         assert_eq!(series_guess("Vinland Saga v12 (2021) (Digital).cbz"), "Vinland Saga");
         assert_eq!(series_guess("Saga 054 - The War for Phang.cbr"), "Saga");
         assert_eq!(series_guess("Batman - The Long Halloween.cbz"), "Batman - The Long Halloween");
+        // A number in the name itself, before the volume.
+        assert_eq!(series_guess("Kaiju No. 8 v14 (2025) (Digital).cbz"), "Kaiju No. 8");
+        assert_eq!(series_guess("Spider-Man 2099 v02.cbz"), "Spider-Man 2099");
+        assert_eq!(series_guess("Saga Vol. 3.cbz"), "Saga");
+        assert_eq!(series_guess("Batman v Superman 001.cbz"), "Batman v Superman");
+        assert_eq!(series_guess("v01.cbz"), "v01");
         assert_eq!(norm("The Walking Dead"), norm("Walking Dead"));
         assert_eq!(safe_folder("What If? Spider: Man."), "What If Spider Man");
     }
@@ -1297,5 +1312,40 @@ mod tests {
         let again = plan(&conn, &root, gather_all(&paths[..3], &root), None, Some(manga), None).unwrap();
         assert!(again.iter().all(|p| p.status == "exists"), "{:?}", again.iter().map(|p| p.status).collect::<Vec<_>>());
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod real_guesses {
+    use super::*;
+    /// Every book in a real library (AION_TEST_DB): does the name read from its file match the series
+    /// it's in, before the volume rule and after? Read-only.
+    #[test]
+    #[ignore]
+    fn guesses_against_a_real_library() {
+        let Some(db) = std::env::var_os("AION_TEST_DB") else { return };
+        let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut st = conn.prepare("SELECT c.file_name, s.name FROM comics c JOIN series s ON s.id=c.series_id").unwrap();
+        let rows: Vec<(String, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+        let before = |f: &str| {
+            let stem = Path::new(f).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let clean = crate::scan::clean_name(&stem.replace('_', " "));
+            if let Some(c) = TWO_NUMBERS.captures(&clean) {
+                return c[1].trim().to_string();
+            }
+            let cut = NUMBER_TAIL.replace(&clean, "").trim().to_string();
+            if cut.is_empty() { clean } else { cut }
+        };
+        let (mut was, mut now, mut gained, mut lost) = (0, 0, Vec::new(), Vec::new());
+        for (f, s) in &rows {
+            let (a, b) = (norm(&before(f)) == norm(s), norm(&series_guess(f)) == norm(s));
+            was += usize::from(a);
+            now += usize::from(b);
+            if b && !a { gained.push(format!("{f} -> {s}")); }
+            if a && !b { lost.push(format!("{f}: now {:?}, series {s}", series_guess(f))); }
+        }
+        println!("{} books: matched {was} before, {now} now; {} newly matched, {} no longer", rows.len(), gained.len(), lost.len());
+        for g in gained.iter().take(8) { println!("  + {g}"); }
+        for l in lost.iter().take(20) { println!("  - {l}"); }
     }
 }
