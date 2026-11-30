@@ -25,6 +25,11 @@ pub struct Entry {
     pub alone: bool,
     /// Its name in the archive, with forward slashes.
     pub name: String,
+    /// The CRC32 of its unpacked bytes, when the header gives one.
+    pub crc: Option<u32>,
+    /// Its name here is surely the one unrar gives it: plain ASCII in RAR 4 (not its own Unicode
+    /// form or a DOS code page, which unrar converts), good UTF-8 in RAR 5.
+    pub sure_name: bool,
 }
 
 /// What `entries` reads.
@@ -33,6 +38,8 @@ pub struct Index {
     /// Where the archive's opening headers (its signature and main header) end.
     pub head: u64,
     pub files: Vec<Entry>,
+    /// Solid: its files can only be unpacked front to back.
+    pub solid: bool,
 }
 
 const RAR4: &[u8] = b"Rar!\x1a\x07\x00";
@@ -73,7 +80,7 @@ fn u32le(b: &[u8]) -> u64 {
 }
 
 fn rar4(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
-    let (mut files, mut head, mut seen) = (Vec::new(), 0, 0);
+    let (mut files, mut head, mut seen, mut solid) = (Vec::new(), 0, 0, false);
     while seen < pictures {
         let start = f.stream_position()?;
         let mut lead = [0u8; 7];
@@ -90,7 +97,10 @@ fn rar4(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
         let mut data = if flags & 0x8000 != 0 && rest.len() >= 4 { u32le(&rest[0..4]) } else { 0 };
         match kind {
             0x73 if flags & 0x0080 != 0 => bail!("encrypted headers"),
-            0x73 => head = start + size + data,
+            0x73 => {
+                head = start + size + data;
+                solid = flags & 0x0008 != 0;
+            }
             0x74 => {
                 if rest.len() < 25 {
                     bail!("short RAR file header");
@@ -105,13 +115,17 @@ fn rar4(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
                 let folder = flags & 0x00e0 == 0x00e0;
                 let name_len = u16le(&rest[19..21]) as usize;
                 let name_at = if flags & 0x0100 != 0 { 33 } else { 25 };
-                let name = name_of(rest.get(name_at..name_at + name_len).unwrap_or(&[]));
+                let name_bytes = rest.get(name_at..name_at + name_len).unwrap_or(&[]);
+                let name = name_of(name_bytes);
                 // Split across volumes (0x01, 0x02), encrypted (0x04) or solid (0x10): not by itself.
                 let alone = flags & 0x0017 == 0;
                 let stored = (alone && method == 0x30).then_some((start + size, packed));
+                let crc = Some(u32le(&rest[9..13]) as u32);
+                // 0x0200: a Unicode name, whose plain part (before a zero byte) may not be all of it.
+                let sure_name = flags & 0x0200 == 0 && name_bytes.is_ascii() && !name_bytes.contains(&0);
                 if !folder {
                     seen += usize::from(crate::archive::is_image(&name));
-                    files.push(Entry { unpacked, block: (start, size + packed), stored, alone, name });
+                    files.push(Entry { unpacked, block: (start, size + packed), stored, alone, name, crc, sure_name });
                 }
             }
             0x7b => break, // end of archive
@@ -119,7 +133,7 @@ fn rar4(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
         }
         f.seek(SeekFrom::Start(start + size + data))?;
     }
-    Ok(Index { head, files })
+    Ok(Index { head, files, solid })
 }
 
 /// A RAR 5 variable-length number, and how many bytes it took.
@@ -155,7 +169,7 @@ fn encrypted(area: &[u8]) -> bool {
 }
 
 fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
-    let (mut files, mut head, mut seen) = (Vec::new(), 0, 0);
+    let (mut files, mut head, mut seen, mut solid) = (Vec::new(), 0, 0, false);
     while seen < pictures {
         let start = f.stream_position()?;
         // CRC32, then the header's size as a vint (at most 3 bytes for a header under 2 MB).
@@ -176,7 +190,11 @@ fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
         let data = if flags & 2 != 0 { take(&h, &mut at)? } else { 0 };
         let data_at = body_at + size;
         match kind {
-            1 => head = data_at + data,
+            1 => {
+                head = data_at + data;
+                // The archive's own flags: 0x0004, solid.
+                solid = take(&h, &mut at)? & 0x0004 != 0;
+            }
             4 => bail!("encrypted archive"),
             2 => {
                 let file_flags = take(&h, &mut at)?;
@@ -185,13 +203,17 @@ fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
                 if file_flags & 2 != 0 {
                     at += 4; // modification time
                 }
+                let mut crc = None;
                 if file_flags & 4 != 0 {
-                    at += 4; // CRC32
+                    crc = h.get(at..at + 4).map(|b| u32le(b) as u32);
+                    at += 4;
                 }
                 let compression = take(&h, &mut at)?;
                 let _host = take(&h, &mut at)?;
                 let name_len = take(&h, &mut at)? as usize;
-                let name = name_of(h.get(at..at + name_len).unwrap_or(&[]));
+                let name_bytes = h.get(at..at + name_len).unwrap_or(&[]);
+                let name = name_of(name_bytes);
+                let sure_name = std::str::from_utf8(name_bytes).is_ok() && !name_bytes.contains(&0);
                 let method = (compression >> 7) & 7;
                 let solid = compression & 0x40 != 0;
                 // Split across volumes: header flags 0x08 (continues from) and 0x10 (continues in).
@@ -201,7 +223,7 @@ fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
                 let stored = (alone && method == 0).then_some((data_at, data));
                 if file_flags & 1 == 0 {
                     seen += usize::from(crate::archive::is_image(&name));
-                    files.push(Entry { unpacked, block: (start, data_at + data - start), stored, alone, name });
+                    files.push(Entry { unpacked, block: (start, data_at + data - start), stored, alone, name, crc, sure_name });
                 }
             }
             5 => break, // end of archive
@@ -209,7 +231,7 @@ fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
         }
         f.seek(SeekFrom::Start(data_at + data))?;
     }
-    Ok(Index { head, files })
+    Ok(Index { head, files, solid })
 }
 
 /// Unpack one file by itself (see `Entry::alone`): its block copied behind the archive's opening
