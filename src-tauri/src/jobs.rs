@@ -83,7 +83,13 @@ pub enum Spec {
     Add { items: Vec<AddItem>, originals: Vec<String> },
     Delete { books: Vec<i64>, files: Vec<String>, folders: Vec<String>, bytes: u64 },
     Move { items: Vec<MoveItem>, folders: Vec<String> },
-    Undo { log: Vec<i64> },
+    /// `job`: everything that job did, worked out when the undo starts (that job is stopped first,
+    /// so what it does up to then is all put back).
+    Undo {
+        log: Vec<i64>,
+        #[serde(default)]
+        job: Option<i64>,
+    },
 }
 
 impl Spec {
@@ -92,7 +98,7 @@ impl Spec {
             Spec::Add { items, .. } => items.len(),
             Spec::Delete { files, .. } => files.len(),
             Spec::Move { items, .. } => items.len(),
-            Spec::Undo { log } => log.len(),
+            Spec::Undo { log, .. } => log.len(),
         }
     }
     fn kind(&self) -> &'static str {
@@ -247,7 +253,8 @@ pub fn views(conn: &Connection) -> Result<Vec<View>> {
         let kind: String = r.get(1)?;
         let state: String = r.get(3)?;
         let outcome: Outcome = result.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
-        let can_undo = state == "done" && matches!(kind.as_str(), "delete" | "move") && !outcome.log.is_empty();
+        // A job stopped partway can be undone too: what it did before it stopped.
+        let can_undo = matches!(state.as_str(), "done" | "cancelled") && matches!(kind.as_str(), "delete" | "move") && !outcome.log.is_empty();
         Ok(View {
             id: r.get(0)?,
             kind,
@@ -316,7 +323,7 @@ pub fn retry(conn: &Connection, id: i64) -> Result<i64> {
         Spec::Add { items, originals } => Spec::Add { items: keep(items, &again), originals },
         Spec::Delete { books, files, folders, .. } => Spec::Delete { books, files: keep(files, &again), folders, bytes: 0 },
         Spec::Move { items, folders } => Spec::Move { items: keep(items, &again), folders },
-        Spec::Undo { log } => Spec::Undo { log: keep(log, &again) },
+        Spec::Undo { log, .. } => Spec::Undo { log: keep(log, &again), job: None },
     };
     if spec.total() == 0 {
         bail!("Nothing to try again");
@@ -326,7 +333,7 @@ pub fn retry(conn: &Connection, id: i64) -> Result<i64> {
 
 /// Let a stopped job go without finishing it.
 pub fn dismiss(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("UPDATE jobs SET state='cancelled', finished=?2 WHERE id=?1 AND state IN ('stopped', 'queued', 'paused')", params![id, now()])?;
+    conn.execute("UPDATE jobs SET state='cancelled', finished=?2 WHERE id=?1 AND state IN ('stopped', 'queued', 'paused', 'waiting')", params![id, now()])?;
     Ok(())
 }
 
@@ -595,9 +602,16 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
             let ids_of = |rel: &str| -> Vec<i64> {
                 conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten().into_iter().collect()
             };
+            let mut stopped = false;
             for (i, rel) in places.iter().enumerate().skip(start) {
-                if let Some(f) = gate(state, &root, id, 0) {
-                    return Ok(f);
+                match gate(state, &root, id, 0) {
+                    // Cancelled: what went so far is tidied up below as for a finished one.
+                    Some(Finish::Cancelled) => {
+                        stopped = true;
+                        break;
+                    }
+                    Some(f) => return Ok(f),
+                    None => {}
                 }
                 progress(i, &name_of(rel));
                 let p = root.join(rel);
@@ -617,6 +631,10 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                     Err(e) => out.failed.push(Note { name: name_of(rel), why: plain(&e), path: Some(p.to_string_lossy().into_owned()), item: Some(i) }),
                 }
                 save(conn, id, i + 1, &out)?;
+            }
+            // Only on a drive that answers: on one that doesn't, every book would look gone.
+            if stopped && !files::answers(&root) {
+                return Ok(Finish::Cancelled);
             }
             // Folders left with nothing in them, deepest first. Never one with anything inside.
             let mut folders = folders.clone();
@@ -640,6 +658,9 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
             crate::missing::set_aside(conn, &gone, "deleted", now())?;
             for b in &gone {
                 let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{b}.jpg")));
+            }
+            if stopped {
+                return Ok(Finish::Cancelled);
             }
             save(conn, id, places.len(), &out)?;
         }
@@ -682,7 +703,19 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 }
             }
         }
-        Spec::Undo { log: entries } => {
+        Spec::Undo { log: mut entries, job } => {
+            // What the job did, now that it's finished or stopped; kept, so carrying on or trying
+            // again works on the same list.
+            if let Some(j) = job.filter(|_| entries.is_empty()) {
+                entries = undoable(conn, j)?;
+                if entries.is_empty() {
+                    bail!("Nothing to undo");
+                }
+                conn.execute(
+                    "UPDATE jobs SET spec=?2, total=?3 WHERE id=?1",
+                    params![id, serde_json::to_string(&Spec::Undo { log: entries.clone(), job: None })?, entries.len() as i64],
+                )?;
+            }
             for (i, entry) in entries.iter().enumerate().skip(start) {
                 if let Some(f) = gate(state, &root, id, 0) {
                     return Ok(f);
@@ -753,6 +786,29 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
         }
     }
     Ok(Finish::Done)
+}
+
+/// A job's file log entries that Undo puts back, newest first.
+pub fn undoable(conn: &Connection, job: i64) -> Result<Vec<i64>> {
+    let mut st = conn.prepare("SELECT id FROM file_log WHERE job=?1 AND action IN ('binned', 'moved') AND undone=0 ORDER BY id DESC")?;
+    let rows = st.query_map([job], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Undo a whole job: stopped first if it isn't finished (the book it's on is finished or cleaned
+/// up), then everything it did put back. Queued after it, so it runs once that job has stopped.
+pub fn queue_undo_job(conn: &Connection, control: &Control, job: i64, title: &str) -> Result<i64> {
+    let state: String = conn.query_row("SELECT state FROM jobs WHERE id=?1", [job], |r| r.get(0))?;
+    match state.as_str() {
+        "running" => control.cancel(job),
+        "queued" | "waiting" | "paused" | "stopped" => dismiss(conn, job)?,
+        _ => {
+            if undoable(conn, job)?.is_empty() {
+                bail!("Nothing to undo");
+            }
+        }
+    }
+    queue(conn, title, &Spec::Undo { log: Vec::new(), job: Some(job) })
 }
 
 /// Replace the file at `dest`: the new one is written and checked under a second name first, then

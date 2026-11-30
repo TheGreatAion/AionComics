@@ -289,6 +289,28 @@ await until(async () => (await inv("missing_list")).length === 0, 20000);
 await until(async () => !(await inv("get_settings")).scanning, 20000);
 const mangaBack = await inv("collection", { id: manga });
 ok("and the series keeps its number", mangaBack.series.some((s) => s.id === vagabond.id));
+// Undo pressed straight after Delete, before the job has done anything: it stops, and all of it
+// comes back (before, Undo saw nothing to put back yet and the delete went ahead).
+const kDelId = await inv("queue_delete", { books: null, series: kingdom.id, library: null, title: "Kingdom" });
+const kUndoId = await inv("queue_undo", { job: kDelId, entry: null, title: "Kingdom" }).catch((e) => String(e));
+ok("Undo is taken at once", typeof kUndoId === "number", String(kUndoId));
+const kDel = await settled(kDelId);
+await settled(kUndoId);
+await until(async () => (await inv("missing_list")).length === 0, 20000);
+await until(async () => !(await inv("get_settings")).scanning, 20000);
+const kBack = ["v01", "v02", "v03"].every((v) => existsSync(`${ROOT}/Manga/Kingdom/Kingdom ${v}.cbz`));
+const kSeries = (await inv("collection", { id: manga })).series.find((s) => s.id === kingdom.id);
+ok("every book still there or put back, same series", kBack && !!kSeries, `${kDel.state} binned ${kDel.outcome.binned}`);
+if (kDel.state === "cancelled" && kDel.outcome.binned > 0) {
+  // A delete stopped partway is still listed, saying how far it got.
+  await c.clickText("header button", "Files:");
+  await wait(800);
+  await away();
+  await c.check("D2 stopped delete in the panel");
+  const panel = await q(`document.querySelector('.activity')?.innerText ?? ""`);
+  ok("the stopped delete is listed with how far it got", /Stopped: \d+ of 3 went to the Recycle Bin/.test(panel), panel.slice(0, 300));
+  await c.clickText("header button", "Files:");
+}
 
 step = 'E';
 // ---- E: too big for the Recycle Bin (the check's answer made up; the real one needs a huge library).
