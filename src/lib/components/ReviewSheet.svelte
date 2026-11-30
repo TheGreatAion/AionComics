@@ -265,7 +265,7 @@
                 >
                   {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
                 </button>
-                <button class="link" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}>Change</button>
+                <button class="change" title="Send {g.books.length === 1 ? 'it' : 'them'} to another series or library" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}><Icon name="move" size={13} />Change</button>
               </div>
               {#if opened.includes(g.folder)}
                 <div class="books">
@@ -274,7 +274,7 @@
                       <span class="cov small"><img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} /></span>
                       <span class="bn">{b.fileName}</span>
                       <span class="bs">{bytes(b.size)}</span>
-                      <button class="link" onclick={() => startChange([b.index], b.fileName, g.folder)}>Change</button>
+                      <button class="link change-one" title="Send this one to another series or library" onclick={() => startChange([b.index], b.fileName, g.folder)}><Icon name="move" size={12} />Change</button>
                     </div>
                   {/each}
                 </div>
@@ -509,6 +509,27 @@
   .n {
     color: var(--text-2);
     font-size: 13px;
+  }
+  /* Where a group goes can be changed: a quiet outline, so it reads as a button. */
+  .change {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border: 1px solid rgb(var(--fg) / 0.22);
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 13px;
+    transition: border-color var(--normal), background var(--normal);
+  }
+  .change:hover {
+    border-color: var(--text);
+    background: rgb(var(--fg) / 0.06);
+  }
+  .change-one {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .tag {
     margin-left: 8px;
