@@ -1,0 +1,46 @@
+// Dropped on Home: books for new series get a library picked on the adding screen.
+import { connect, wait } from "./cdp.mjs";
+import { existsSync } from "node:fs";
+import { WORK as S, HOME, mine } from "./env.mjs";
+const ROOT = S + "io-comics";
+const DL = S + "io-downloads";
+const win = (p) => p.replaceAll("/", "\\");
+const c = await connect(S + "shots/homeshots/");
+await c.size(1400, 900);
+let fails = 0;
+const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? "  ok  " : "  FAIL", what, extra); };
+const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
+const q = (js) => c.ev(js);
+async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
+const ready = () => until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
+await ready(); await wait(1500);
+await inv("set_library_root", { path: win(ROOT) });
+await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
+await q(`location.reload()`); await wait(2000); await ready();
+await until(() => q(`!!window.__aionFiles`), 10000);
+const R = '[aria-label="Adding comics"]';
+// Paper Girls (new anywhere) and Saga 003 (already a series in DC), dropped on Home.
+const paths = [win(`${DL}/batch/Paper Girls 01`), win(`${DL}/batch/Saga 003.cbz`)];
+await q(`window.__aionFiles.review = { paths: ${JSON.stringify(paths)}, target: { series: null, collection: null, title: "your library" } }; 1`);
+await until(() => q(`!!document.querySelector('${R} .libs button')`), 15000);
+await wait(800);
+await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
+await c.check("H1 home drop asks for a library");
+const t1 = await q(`document.querySelector('${R}').innerText`);
+ok("asks which library", /1 book starts a new series/.test(t1) && /Pick the library it goes in/.test(t1), t1.slice(0, 400));
+ok("Saga still goes to DC", /DC · \d+ books? there now/.test(t1));
+await c.clickText(`${R} .libs button`, "^Manga$");
+await until(() => q(`/Manga › Paper Girls/.test(document.querySelector('${R}').innerText)`), 8000);
+await wait(600);
+await c.check("H2 after picking Manga");
+const t2 = await q(`document.querySelector('${R}').innerText`);
+ok("Paper Girls goes in Manga as a new series", /Paper Girls\s*New series[\s\S]*A new folder: Manga › Paper Girls/i.test(t2), t2.slice(0, 600));
+ok("picker gone", !(await q(`!!document.querySelector('${R} .libs')`)));
+const label = await q(`[...document.querySelectorAll('${R} .pill')].pop().innerText`);
+ok("Add counts both", /Add 2/.test(label), label);
+await c.clickText(`${R} .pill`, "^Add");
+await until(async () => (await inv("jobs_list")).some((j) => j.kind === "add" && j.state === "done"), 30000);
+ok("copied into Manga", existsSync(`${ROOT}/Manga/Paper Girls/Paper Girls 01.cbz`) && existsSync(`${ROOT}/DC/Saga/Saga 003.cbz`));
+console.log(fails ? `${fails} failed` : "all passed");
+process.exit(0);
