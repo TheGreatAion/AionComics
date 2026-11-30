@@ -792,6 +792,25 @@ fn free_name(dir: &Path, name: &str, taken: &std::collections::HashSet<PathBuf>)
         .unwrap_or_else(|| format!("{stem} (copy){ext}"))
 }
 
+/// What was dropped that can go to the Recycle Bin once its books are in: each original once, only
+/// when every book in it is either being added or already in the library (one skipped, left out
+/// for its name, or with no place to go keeps its original), and never anything in the comics folder.
+fn originals_to_bin(root: &Path, places: &[intake::Placement], added: &std::collections::HashSet<usize>) -> Vec<String> {
+    let left_out: std::collections::HashSet<&str> = places
+        .iter()
+        .filter(|p| p.from.is_some() && p.status != "exists" && !added.contains(&p.index))
+        .map(|p| p.origin.as_str())
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    places
+        .iter()
+        .filter(|p| added.contains(&p.index))
+        .map(|p| p.origin.clone())
+        .filter(|o| !left_out.contains(o.as_str()) && seen.insert(o.clone()))
+        .filter(|o| files::inside(root, Path::new(o)).is_err())
+        .collect()
+}
+
 /// Add the books of a plan as you chose: queued as a job, done one at a time. Returns the job.
 #[tauri::command]
 fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices: Option<AddChoices>, title: String) -> CmdResult<i64> {
@@ -800,6 +819,7 @@ fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices: Option<Ad
     let places = PLANS.lock().unwrap().1.get(&plan).map(|p| p.places.clone()).ok_or("That's out of date. Drop the comics again.")?;
     let mut items = Vec::new();
     let mut taken = std::collections::HashSet::new();
+    let mut added = std::collections::HashSet::new();
     for p in &places {
         let (Some(folder), Some(from)) = (&p.folder, &p.from) else { continue };
         let choice = choices.clashes.get(&p.index).map(String::as_str).unwrap_or("skip");
@@ -817,20 +837,13 @@ fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices: Option<Ad
         }
         let dest = format!("{folder}/{name}");
         taken.insert(root.join(&dest));
+        added.insert(p.index);
         items.push(jobs::AddItem { from: from.clone(), dest, size: p.size, replace, origin: p.origin.clone() });
     }
     if items.is_empty() {
         return Err("Nothing to add".into());
     }
-    let originals: Vec<String> = if choices.move_originals {
-        let mut o: Vec<String> = items.iter().map(|i| i.origin.clone()).collect();
-        o.dedup();
-        // Never anything inside the comics folder.
-        o.retain(|x| files::inside(&root, Path::new(x)).is_err());
-        o
-    } else {
-        Vec::new()
-    };
+    let originals: Vec<String> = if choices.move_originals { originals_to_bin(&root, &places, &added) } else { Vec::new() };
     let conn = state.conn.lock().unwrap();
     // Adding to somewhere you've hidden means you want it back.
     for i in &items {
@@ -946,10 +959,31 @@ fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<i64>>, seri
             }
         }
     }
-    if let Some(l) = library {
-        let (name, at_top): (String, bool) = conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        if !at_top {
-            folders.push(name);
+    // A whole series or library: the folders between its books and its own folder too ("DC/Saga"
+    // once "DC/Saga/Issues" is empty), never above it.
+    let top: Option<String> = match (series, library) {
+        (Some(s), _) => Some(conn.query_row("SELECT rel_path FROM series WHERE id=?1", [s], |r| r.get(0))?),
+        (_, Some(l)) => {
+            let (name, at_top): (String, bool) = conn.query_row("SELECT name, at_top FROM collections WHERE id=?1", [l], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            (!at_top).then_some(name)
+        }
+        _ => None,
+    };
+    if let Some(top) = top {
+        for dir in folders.clone() {
+            let mut d = dir.as_str();
+            while let Some((up, _)) = d.rsplit_once('/') {
+                if !(up == top || up.starts_with(&format!("{top}/"))) {
+                    break;
+                }
+                if !folders.iter().any(|f| f == up) {
+                    folders.push(up.to_string());
+                }
+                d = up;
+            }
+        }
+        if !folders.contains(&top) {
+            folders.push(top);
         }
     }
     drop(conn);
@@ -2687,6 +2721,53 @@ pub fn run() {
                 send_to_yacreader(app.state::<Shared>().inner());
             }
         });
+}
+
+#[cfg(test)]
+mod adding {
+    use super::*;
+
+    fn place(index: usize, origin: &str, status: &'static str) -> intake::Placement {
+        intake::Placement {
+            index,
+            source: format!("{origin}/{index}.cbz"),
+            origin: origin.into(),
+            file_name: format!("{index}.cbz"),
+            folder: Some("DC/Saga".into()),
+            status,
+            problem: None,
+            fixed_name: None,
+            there_size: None,
+            how: "copy",
+            size: 1,
+            from: Some(intake::Source::File(PathBuf::from(format!("{origin}/{index}.cbz")))),
+            guess: String::new(),
+            section: None,
+        }
+    }
+
+    #[test]
+    fn an_original_goes_only_when_all_its_books_are_in() {
+        let root = std::env::temp_dir().join(format!("aion-orig-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let out = std::env::temp_dir();
+        let o = |n: &str| out.join(n).to_string_lossy().into_owned();
+        let places = vec![
+            // All added, or already there: goes.
+            place(0, &o("a"), "add"),
+            place(1, &o("a"), "exists"),
+            place(2, &o("a"), "add"),
+            // One with its name taken, skipped: stays.
+            place(3, &o("b"), "add"),
+            place(4, &o("b"), "name-taken"),
+            // One with no place: stays.
+            place(5, &o("c"), "add"),
+            place(6, &o("c"), "no-place"),
+        ];
+        let added: std::collections::HashSet<usize> = [0, 2, 3, 5].into();
+        assert_eq!(originals_to_bin(&root, &places, &added), vec![o("a")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 #[cfg(test)]
