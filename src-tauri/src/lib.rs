@@ -1905,6 +1905,30 @@ async fn cv_apply_book(state: State<'_, Shared>, comic_id: i64, volume_id: Strin
     .map_err(err)
 }
 
+/// Match some books of a series (picked on its page) to Comic Vine issues, without changing what
+/// the rest of the series, or the series itself, is matched to.
+#[tauri::command]
+async fn cv_apply_books(state: State<'_, Shared>, volume_id: String, pairs: Vec<cv::Pair>) -> CmdResult<usize> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        let now = scan::now();
+        let Some(first) = pairs.first() else { anyhow::bail!("No books to match") };
+        let series_id: i64 = conn.query_row("SELECT series_id FROM comics WHERE id=?1", [first.comic_id], |r| r.get(0))?;
+        for p in &pairs {
+            let s: i64 = conn.query_row("SELECT series_id FROM comics WHERE id=?1", [p.comic_id], |r| r.get(0))?;
+            if s != series_id {
+                anyhow::bail!("Those books aren't all in one series");
+            }
+        }
+        cv::remember_choices(&conn, &pairs, now)?;
+        cv::apply(&state.comicvine, &conn, series_id, &volume_id, &pairs, false, true, now)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
 #[tauri::command]
 fn toggle_bookmark(state: State<Shared>, id: i64, page: i64) -> CmdResult<bool> {
     if id < 0 {
@@ -2679,6 +2703,7 @@ pub fn run() {
             cv_plan,
             cv_apply,
             cv_apply_book,
+            cv_apply_books,
             plan_add,
             queue_add,
             delete_check,

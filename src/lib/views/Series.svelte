@@ -534,11 +534,28 @@
       ...(unread.length ? [{ label: "Mark as read", action: () => undoable(`${who} marked as read`, each(unread, (id) => api.setRead(id, true))) }] : []),
       ...(read.length ? [{ label: "Mark as unread", action: () => undoable(`${who} marked as unread`, each(read, (id) => api.setRead(id, false))) }] : []),
       ...(going.length ? [{ label: "Remove from Continue reading", action: () => undoable(`${going.length} books taken off`, each(going, api.hideFromReading)) }] : []),
+      "separator",
+      // Details for just these books; the rest of the series stays as it is.
+      { label: "Find on Comic Vine…", action: () => findSome(books) },
       { label: "Move to…", action: () => askMove(books, who) },
       { label: "Remove…", action: () => askRemove(books, who) },
       "separator",
       formatMenu(books, who),
     ]);
+  }
+  // The matcher for just these books.
+  function findSome(books: ComicCard[]) {
+    if (!data) return;
+    many = [];
+    const kind = books.every((b) => b.edition === books[0].edition) ? books[0].edition : undefined;
+    sheets.matching = {
+      seriesId: data.id,
+      isManga: data.isManga,
+      name: data.name,
+      comicIds: books.map((b) => b.id),
+      // How many of that format the series has: for picking the Comic Vine series of the same length.
+      count: kind ? data.editions.find((x) => x.kind === kind)?.sections.reduce((n, s) => n + s.comics.length, 0) : undefined,
+    };
   }
   // Move to, for these books: into another series or a new one.
   function askMove(books: ComicCard[], title: string) {
