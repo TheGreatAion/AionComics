@@ -992,7 +992,8 @@ fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<i64>>, seri
     }
     drop(conn);
     let answers = files::answers(root);
-    // Everything else in those folders stays: a few names to show.
+    // The other files in those folders, which stay: a few names to show. Not the books that aren't
+    // being deleted (some of a series picked), which plainly stay.
     let ours: std::collections::HashSet<String> = rows.iter().map(|r| r.1.to_lowercase()).collect();
     let mut others = Vec::new();
     let mut others_count = 0;
@@ -1001,7 +1002,7 @@ fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<i64>>, seri
             let Ok(items) = std::fs::read_dir(root.join(f)) else { continue };
             for e in items.flatten() {
                 let rel = format!("{f}/{}", e.file_name().to_string_lossy());
-                if e.path().is_file() && !ours.contains(&rel.to_lowercase()) {
+                if e.path().is_file() && !ours.contains(&rel.to_lowercase()) && !intake::is_comic(&e.path()) {
                     others_count += 1;
                     if others.len() < 4 {
                         others.push(e.file_name().to_string_lossy().into_owned());

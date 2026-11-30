@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archive::EXTENSIONS;
 
-fn is_comic(p: &Path) -> bool {
+pub(crate) fn is_comic(p: &Path) -> bool {
     p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).is_some_and(|e| EXTENSIONS.contains(&e.as_str()))
 }
 
