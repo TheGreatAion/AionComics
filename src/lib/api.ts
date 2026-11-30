@@ -570,7 +570,7 @@ export type Placement = {
 /** A series books were just added to, and whether it's matched on Comic Vine (see cv_after_adding). */
 export type CvAfterAdding = {
   hasKey: boolean;
-  series: { seriesId: number; name: string; isManga: boolean; matched: boolean }[];
+  series: { folder: string; seriesId: number; name: string; isManga: boolean; matched: boolean }[];
 };
 
 export type Drive = { letter: string; label: string; serial: number; free: number };
@@ -626,6 +626,8 @@ export type Job = {
     places: string[];
     /** The same, as folders inside the comics folder ("DC/Saga"). */
     folders: string[];
+    /** How many books went into each of those folders (missing on jobs from before it was kept). */
+    counts?: number[];
     log: number[];
   };
   canUndo: boolean;
