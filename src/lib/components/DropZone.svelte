@@ -40,9 +40,12 @@
   let aimed = "";
   let asked = 0;
   async function aim(t: Target) {
+    // With the review open, a drop joins it: shown going where the review's books go.
+    const open = files.review;
+    if (open) t = { key: "review", series: open.target.series, collection: open.target.collection };
     if (t.key === aimed) return;
     aimed = t.key;
-    dropOn.key = t.key.startsWith("page:") ? null : t.key;
+    dropOn.key = t.key.startsWith("page:") || t.key === "review" ? null : t.key;
     const n = ++asked;
     const p = await api.planAdd(paths, t.series, t.collection).catch(() => null);
     if (n === asked && aimed) plan = p?.places ?? null;
@@ -120,6 +123,16 @@
       } else if (ev.type === "drop") {
         const t = targetAt(ev.position);
         stop();
+        // More dropped while the review is still open: they join it, going where it was going,
+        // rather than take its place. (It's looked over again with them in.)
+        const open = files.review;
+        if (open) {
+          // Named for the library it's going into, unless it was all for the one series.
+          const library = open.target.series === null ? lib.collections.find((c) => c.id === open.target.collection)?.name : undefined;
+          const target = { ...open.target, title: library ?? open.target.title };
+          files.review = { paths: [...new Set([...open.paths, ...ev.paths])], target };
+          return;
+        }
         // Planned again for where it landed: the pointer may have moved since the last plan.
         const p = await api.planAdd(ev.paths, t.series, t.collection).catch(() => null);
         if (!p) return;
@@ -176,7 +189,7 @@
       {#if count("not-comic")}<p class="aside">{count("not-comic")} not a comic, a folder or a .zip of comics</p>{/if}
       {#if made("unpack")}<p class="aside">{made("unpack")} unpacked from a .zip or .rar</p>{/if}
       {#if made("pack")}<p class="aside">{made("pack")} made from {made("pack") === 1 ? "a folder" : "folders"} of pages</p>{/if}
-      {#if groups.length}<p class="hint fine">copied in, your originals stay where they are</p>{/if}
+      {#if groups.length}<p class="hint fine">{files.review ? "joins the comics you're looking over" : "copied in, your originals stay where they are"}</p>{/if}
     </div>
   </div>
 {/if}
