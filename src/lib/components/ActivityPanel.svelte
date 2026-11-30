@@ -4,13 +4,15 @@
   // notice when the comics drive stops answering, and when another AionComics window is busy.
   import { api, type CvAfterAdding, type Job } from "$lib/api";
   import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen, placeName } from "$lib/files.svelte";
-  import { nav, sheets, undoableWith } from "$lib/state.svelte";
+  import { nav, sheets } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   const now = $derived(files.jobs.filter((j) => j.state === "running" || (j.state === "paused" && !j.finished)));
   const next = $derived(files.jobs.filter((j) => (j.state === "queued" || j.state === "waiting") && !now.includes(j)).reverse());
   const stopped = $derived(files.jobs.filter((j) => j.state === "stopped"));
-  const done = $derived(files.jobs.filter((j) => j.finished && j.state !== "cancelled"));
+  // A cancelled job is shown when it did something before it stopped (to undo it).
+  const did = (j: Job) => j.outcome.added + j.outcome.binned + j.outcome.moved + j.outcome.restored > 0;
+  const done = $derived(files.jobs.filter((j) => j.finished && (j.state !== "cancelled" || did(j))));
   const driveJob = $derived(files.jobs.find((j) => j.state === "paused" && j.note === "drive"));
   const otherWindow = $derived(files.jobs.some((j) => j.state === "waiting" && j.note === "other-window"));
   let known = $state<{ letter: string; label: string } | null>(null);
@@ -26,6 +28,10 @@
     const t = j.title;
     const o = j.outcome;
     const ended = !!j.finished;
+    if (j.state === "cancelled") {
+      const n = `${{ add: o.added, delete: o.binned, move: o.moved, undo: o.restored + o.moved }[j.kind]} of ${j.total}`;
+      return { add: `Stopped: added ${n}`, delete: `Stopped: ${n} went to the Recycle Bin`, move: `Stopped: moved ${n}`, undo: `Stopped: put back ${n}` }[j.kind];
+    }
     switch (j.kind) {
       case "add": {
         if (!ended) return `Adding ${t}`;
@@ -109,7 +115,7 @@
   }
 
   async function undoJob(j: Job) {
-    await undoableWith(`Putting back ${j.title}`, () => api.queueUndo({ job: j.id }, j.title), async () => {});
+    await api.queueUndo({ job: j.id }, j.title);
   }
   function onkey(e: KeyboardEvent) {
     if (files.panel && e.key === "Escape") {
