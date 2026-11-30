@@ -2,7 +2,7 @@
   // Before anything is copied: where each book goes, what was checked, and anything that needs
   // your say (a name that's taken by a different file, a name Windows won't take). Nothing is
   // written until you press Add; then it's a job, done one book at a time (see the activity panel).
-  import { api, planCoverUrl, type AddChoices, type AddPlan, type Placement, type SeriesSummary } from "$lib/api";
+  import { api, coverUrl, planCoverUrl, type AddChoices, type AddPlan, type Placement, type SeriesSummary } from "$lib/api";
   import { bytes, files } from "$lib/files.svelte";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
@@ -26,6 +26,8 @@
     moveOriginals = false;
     error = "";
     changing = null;
+    have = {};
+    asking.clear();
     if (!r || r.plan) return;
     api
       .planAdd(r.paths, r.target.series, r.target.collection)
@@ -64,6 +66,27 @@
       by.set(p.folder, g);
     }
     return [...by.values()];
+  });
+  // Each group is shown as its shelf: the last few books the series has already, then the new ones.
+  const OLD = 4;
+  const NEW_SHOWN = 6;
+  let have = $state<Record<string, { count: number; ids: number[]; library: string }>>({});
+  const asking = new Set<string>();
+  $effect(() => {
+    for (const g of groups) {
+      if (g.isNew || asking.has(g.folder)) continue;
+      const folder = g.folder;
+      asking.add(folder);
+      api
+        .seriesAt(folder)
+        .then((id) => (id ? api.series(id) : null))
+        .then((v) => {
+          if (!v) return;
+          const books = v.sections.flatMap((x) => x.comics);
+          have[folder] = { count: books.length, ids: books.slice(-OLD).map((b) => b.id), library: v.collectionName };
+        })
+        .catch(() => {});
+    }
   });
   const total = $derived(places.filter((p) => !["not-comic", "refused"].includes(p.status)).length);
   const from = $derived.by(() => {
@@ -158,6 +181,13 @@
         {#if !plan}
           <p class="fine">{error || "Looking through what you picked…"}</p>
         {:else}
+          {#if drive && roomy && plan.checks.answers && plan.checks.sameDrive && !named.length}
+            <div class="ok" aria-label="Checked">
+              <span><Icon name="check" size={12} />Room on {drive.letter} (needs {bytes(needed)}, {bytes(drive.free)} free)</span>
+              <span><Icon name="check" size={12} />{drive.letter} is answering</span>
+              <span><Icon name="check" size={12} />Same drive as last time</span>
+            </div>
+          {:else}
           <h4>Checked</h4>
           <div class="checks">
             {#if drive}
@@ -190,6 +220,7 @@
               </div>
             {/if}
           </div>
+          {/if}
 
           {#if calls}
             <h4><Icon name="alert" size={14} />Needs your call · {calls}</h4>
@@ -249,23 +280,47 @@
             {/each}
           {/if}
 
-          {#if groups.length}<h4>Where they go</h4>{/if}
           {#each groups as g (g.folder)}
+            {@const h = have[g.folder]}
             <div class="group">
-              <div>
-                <div class="name">{nameOf(g.folder)}{#if g.isNew}<span class="tag">New series</span>{/if}</div>
-                <div class="where">{g.isNew ? `A new folder: ${where(g.folder)}` : where(g.folder)}</div>
+              <div class="top">
+                <span class="name">{nameOf(g.folder)}</span>
+                {#if g.isNew}<span class="tag">New series</span>{/if}
+                <span class="where">
+                  {#if g.isNew}A new folder: {where(g.folder)}
+                  {:else if h}{h.library} · {h.count} {h.count === 1 ? "book" : "books"} there now
+                  {:else}{where(g.folder)}{/if}
+                </span>
+                <span class="right">
+                  <button
+                    class="n"
+                    aria-expanded={opened.includes(g.folder)}
+                    title="Show each book, to send one somewhere else"
+                    onclick={() => (opened = opened.includes(g.folder) ? opened.filter((f) => f !== g.folder) : [...opened, g.folder])}
+                  >
+                    {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
+                  </button>
+                  <button class="change" title="Send {g.books.length === 1 ? 'it' : 'them'} to another series or library" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}><Icon name="move" size={13} />Change</button>
+                </span>
               </div>
-              <div class="right">
-                <button
-                  class="n"
-                  aria-expanded={opened.includes(g.folder)}
-                  title="Show each book, to send one somewhere else"
-                  onclick={() => (opened = opened.includes(g.folder) ? opened.filter((f) => f !== g.folder) : [...opened, g.folder])}
-                >
-                  {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
-                </button>
-                <button class="change" title="Send {g.books.length === 1 ? 'it' : 'them'} to another series or library" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}><Icon name="move" size={13} />Change</button>
+              <div class="line" title={g.isNew ? "" : "The books you have, then the new ones"}>
+                {#if g.isNew}
+                  <span class="slots" aria-hidden="true"><i></i><i></i></span>
+                {:else if h}
+                  {#if h.count > h.ids.length}<span class="more">{h.count - h.ids.length} more</span>{/if}
+                  <span class="old" aria-hidden="true">
+                    {#each h.ids as id (id)}<img src={coverUrl(id)} alt="" loading="lazy" />{/each}
+                  </span>
+                {/if}
+                <span class="new">
+                  {#each g.books.slice(0, NEW_SHOWN) as b (b.index)}
+                    <span class="cov" title={b.fileName}>
+                      <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
+                      <i aria-hidden="true">+</i>
+                    </span>
+                  {/each}
+                  {#if g.books.length > NEW_SHOWN}<span class="more">+{g.books.length - NEW_SHOWN} more</span>{/if}
+                </span>
               </div>
               {#if opened.includes(g.folder)}
                 <div class="books">
@@ -279,14 +334,6 @@
                   {/each}
                 </div>
               {/if}
-              <div class="covers" class:gone={opened.includes(g.folder)}>
-                {#each g.books.slice(0, 10) as b (b.index)}
-                  <span class="cov" title={b.fileName}>
-                    <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
-                  </span>
-                {/each}
-                {#if g.books.length > 10}<span class="more">+{g.books.length - 10}</span>{/if}
-              </div>
             </div>
           {/each}
 
@@ -347,7 +394,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    width: min(760px, calc(100vw - 48px));
+    width: min(980px, calc(100vw - 48px));
     max-height: calc(100vh - 80px);
     border: 4px solid var(--ink);
     background: var(--raised);
@@ -481,34 +528,159 @@
     background: var(--text);
     color: var(--bg);
   }
-  .group {
-    display: grid;
-    grid-template-columns: 1fr auto;
+  /* Everything checked and fine: one quiet line, not a section. */
+  .ok {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+    padding: 14px 0 2px;
+    color: var(--text-3);
+    font-size: 12.5px;
+  }
+  .ok span {
+    display: inline-flex;
     align-items: center;
-    gap: 2px 18px;
-    padding: 10px 0;
+    gap: 6px;
+  }
+  /* A shelf per series: its name, the last books it has (faded), a line, then the new ones. */
+  .group {
+    padding: 20px 0 18px;
     border-bottom: 1px solid var(--line);
   }
   .group:last-of-type {
     border-bottom: 0;
   }
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
   .name {
+    min-width: 0;
+    overflow: hidden;
     color: var(--text);
-    font-size: 15px;
+    font: 400 26px/1 var(--display);
+    letter-spacing: 0.04em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .where {
-    margin-top: 3px;
+    flex: none;
     color: var(--text-3);
-    font-size: 12px;
+    font-size: 13px;
+    white-space: nowrap;
   }
   .right {
     display: flex;
+    flex: none;
     align-items: center;
     gap: 14px;
+    margin-left: auto;
   }
   .n {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--text-2);
     font-size: 13px;
+  }
+  .n:hover {
+    color: var(--text);
+  }
+  .chev {
+    display: inline-block;
+    font-size: 12px;
+    transition: transform var(--quick) var(--ease);
+  }
+  .chev.up {
+    transform: rotate(180deg);
+  }
+  .line {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    overflow: hidden;
+  }
+  .old {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    opacity: 0.34;
+    filter: grayscale(0.6);
+  }
+  .old img,
+  .slots i {
+    display: block;
+    width: 58px;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    background: var(--track);
+  }
+  .slots {
+    display: flex;
+    gap: 8px;
+  }
+  .slots i {
+    border: 1.5px dashed rgb(var(--fg) / 0.22);
+    background: none;
+  }
+  .new {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    margin-left: 4px;
+    padding-left: 14px;
+    border-left: 2px solid var(--print);
+  }
+  .cov {
+    position: relative;
+    display: block;
+    flex: none;
+    width: 78px;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    background: var(--track);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+  }
+  .cov img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: cover-in var(--normal) var(--ease);
+  }
+  .cov i {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 2px solid var(--ink);
+    border-radius: 50%;
+    background: var(--print);
+    color: var(--ink);
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 600;
+    line-height: 1;
+  }
+  .more {
+    align-self: center;
+    color: var(--text-3);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .tag {
+    flex: none;
+    padding: 1px 7px;
+    background: var(--print);
+    color: var(--ink);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
   /* Where a group goes can be changed: a quiet outline, so it reads as a button. */
   .change {
@@ -531,66 +703,9 @@
     align-items: center;
     gap: 5px;
   }
-  .tag {
-    margin-left: 8px;
-    padding: 1px 7px;
-    background: var(--print);
-    color: var(--ink);
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    vertical-align: 2px;
-  }
-  .covers {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 8px;
-  }
-  .cov {
-    display: block;
-    flex: none;
-    width: 38px;
-    aspect-ratio: 2 / 3;
-    overflow: hidden;
-    background: var(--track);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-  }
-  .cov img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    animation: cover-in var(--normal) var(--ease);
-  }
-  .covers.gone {
-    display: none;
-  }
-  .more {
-    color: var(--text-3);
-    font-size: 12px;
-  }
-  .n {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .n:hover {
-    color: var(--text);
-  }
-  .chev {
-    display: inline-block;
-    font-size: 12px;
-    transition: transform var(--quick) var(--ease);
-  }
-  .chev.up {
-    transform: rotate(180deg);
-  }
   .books {
-    grid-column: 1 / -1;
     display: grid;
-    margin-top: 6px;
+    margin-top: 12px;
   }
   .book {
     display: flex;
