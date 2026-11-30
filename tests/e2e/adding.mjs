@@ -277,6 +277,18 @@ ok("series folder moved, same number", existsSync(`${ROOT}/DC/Vagabond/Vagabond 
 await settled(await inv("queue_undo", { job: dJob, entry: null, title: "Vagabond" }));
 ok("series moved back", existsSync(`${ROOT}/Manga/Vagabond/Vagabond v01.cbz`));
 await until(async () => !(await inv("get_settings")).scanning, 20000);
+await wait(1500);
+const mangaNow = await inv("collection", { id: manga });
+ok("same series number after moving back", mangaNow.series.some((s) => s.id === vagabond.id), JSON.stringify(mangaNow.series.map((s) => [s.name, s.id])));
+// A series with nothing else in its folder: the folder goes with it, and Undo makes it again.
+const vDel = await settled(await inv("queue_delete", { books: null, series: vagabond.id, library: null, title: "Vagabond" }));
+ok("series folder gone with its books", vDel.outcome.binned === 1 && !existsSync(`${ROOT}/Manga/Vagabond`), vDel.state + " " + vDel.note);
+const vUndo = await settled(await inv("queue_undo", { job: vDel.id, entry: null, title: "Vagabond" }));
+ok("Undo puts it back in a folder made again", vUndo.outcome.restored === 1 && existsSync(`${ROOT}/Manga/Vagabond/Vagabond v01.cbz`), JSON.stringify(vUndo.outcome.failed));
+await until(async () => (await inv("missing_list")).length === 0, 20000);
+await until(async () => !(await inv("get_settings")).scanning, 20000);
+const mangaBack = await inv("collection", { id: manga });
+ok("and the series keeps its number", mangaBack.series.some((s) => s.id === vagabond.id));
 
 step = 'E';
 // ---- E: too big for the Recycle Bin (the check's answer made up; the real one needs a huge library).

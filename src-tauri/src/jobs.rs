@@ -720,10 +720,21 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                         for b in &ids {
                             state.archives.release(*b);
                         }
-                        files::rename_new(&p, &back)?;
                         let rel = |q: &Path| crate::rel_of(&root, q);
                         let (Some(from_rel), Some(to_rel)) = (rel(&p), rel(&back)) else { bail!("Outside the comics folder") };
-                        moved_in_db(conn, &MoveItem { book: ids.first().copied(), series: None, from: from_rel, to: to_rel })?;
+                        // A whole series' folder: its series goes back with it, keeping its number.
+                        let series: Option<i64> = if ids.is_empty() {
+                            conn.query_row("SELECT id FROM series WHERE rel_path=?1", [&from_rel], |r| r.get(0)).optional()?
+                        } else {
+                            None
+                        };
+                        files::rename_new(&p, &back)?;
+                        // The folder a book was moved into, if that left it empty (a series made for it).
+                        // Never one straight in the comics folder, which could be a library's.
+                        if let Some((dir, _)) = from_rel.rsplit_once('/').filter(|(d, _)| !ids.is_empty() && d.contains('/')) {
+                            files::remove_if_empty(&root.join(dir));
+                        }
+                        moved_in_db(conn, &MoveItem { book: ids.first().copied(), series, from: from_rel, to: to_rel })?;
                         out.moved += 1;
                         out.log.push(log(conn, id, "moved", &back, Some(&p), None, &ids)?);
                         Ok(())
