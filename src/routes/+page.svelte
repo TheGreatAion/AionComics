@@ -245,7 +245,7 @@
 
 <SearchOverlay />
 {#if sheets.editing !== null}{#key sheets.editing}<MetaEditor id={sheets.editing} />{/key}{/if}
-{#if sheets.matching}<Matcher seriesId={sheets.matching.seriesId} isManga={sheets.matching.isManga} name={sheets.matching.name} comicId={sheets.matching.comicId} comicIds={sheets.matching.comicIds} label={sheets.matching.label} count={sheets.matching.count} />{/if}
+{#if sheets.matching}<Matcher seriesId={sheets.matching.seriesId} isManga={sheets.matching.isManga} name={sheets.matching.name} comicId={sheets.matching.comicId} comicIds={sheets.matching.comicIds} others={sheets.matching.others} label={sheets.matching.label} count={sheets.matching.count} />{/if}
 <ContextMenu />
 {#if !remote}<DropZone /><ReviewSheet /><MoveSheet /><ActivityPanel /><StoppedSheet />{/if}
 <RemoveBox />

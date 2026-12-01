@@ -299,7 +299,7 @@ pub fn norm_number(n: &str) -> String {
 
 /// A book's number: what the metadata says, else the number in its label ("Vol. 12", "#3").
 fn book_number(number: Option<String>, label: &str) -> Option<String> {
-    number.filter(|n| !n.trim().is_empty()).or_else(|| {
+    number.filter(|n| n.chars().any(|c| c.is_ascii_digit())).or_else(|| {
         let digits: String = label
             .chars()
             .skip_while(|c| !c.is_ascii_digit())
@@ -593,6 +593,7 @@ struct Book {
     cv_volume_id: Option<String>,
     /// You left it unpaired in the matcher.
     settled: bool,
+    file: String,
 }
 
 /// A series' books in order (sections last), optionally narrowed by a condition on `c`.
@@ -626,6 +627,7 @@ fn series_books(conn: &Connection, series_id: i64, and: &str) -> Result<Vec<Book
                 cv_id: r.get(9)?,
                 cv_volume_id: r.get(10)?,
                 settled: r.get(11)?,
+                file,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1111,9 +1113,433 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
     }
 }
 
+// ---------- the other books: annuals, specials and trades ----------
+//
+// A series' annuals, specials and (often) trades aren't part of its own Comic Vine series: each annual
+// run is a series of its own ("Titans Annual" 2016), so is each special, and many trades are too
+// ("Y: The Last Man - Cycles"). Matching the series can't reach them, so they're looked for here: the
+// annuals by the series' name and "Annual" and the year, each special by its own name, and trades in
+// one collected series of the same name or else each by its subtitle.
+
+/// A book the series' own match leaves out, with the Comic Vine series and issue proposed for it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherBook {
+    pub comic_id: i64,
+    pub label: String,
+    /// "annual", "special" or the trade's format ("volume", "collection"…).
+    pub kind: &'static str,
+    pub file_name: String,
+    /// What it was looked for by, to search again from.
+    pub query: String,
+    pub volume: Option<Volume>,
+    pub issue: Option<Issue>,
+    /// "sure", "check" or "none".
+    pub confidence: &'static str,
+}
+
+/// One book of the other books, as saved: its Comic Vine series and issue.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherPair {
+    pub comic_id: i64,
+    pub volume_id: String,
+    pub issue_id: Option<String>,
+}
+
+fn is_trade(kind: &str) -> bool {
+    matches!(kind, "volume" | "collection" | "deluxe" | "omnibus")
+}
+
+/// The series' books its own Comic Vine match can't hold and that have no details from Comic Vine
+/// yet: annuals and specials, and a comic's trades (a manga's volumes are its main run).
+fn other_books(conn: &Connection, series_id: i64) -> Result<Vec<Book>> {
+    Ok(series_books(conn, series_id, "")?
+        .into_iter()
+        .filter(|b| b.cv_id.is_none() && !b.settled)
+        .filter(|b| matches!(b.kind, "annual" | "special") || (!b.manga && is_trade(b.kind)))
+        .collect())
+}
+
+/// How many of a series' books are the other books (to offer looking for them).
+pub fn other_count(conn: &Connection, series_id: i64) -> Result<usize> {
+    Ok(other_books(conn, series_id)?.len())
+}
+
+/// The year a book came out, from its details or its file name.
+fn book_year(b: &Book) -> Option<i64> {
+    b.year
+        .as_deref()
+        .and_then(|y| y.get(..4))
+        .and_then(|y| y.parse().ok())
+        .or_else(|| crate::scan::year_for(&b.file).and_then(|y| y.parse().ok()))
+}
+
+static TRADE_SUBTITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)(?:\b|_)(?:vol(?:ume)?|v|book|tpb|part)\.?\s*0*\d{1,3}\s*[-–:.]\s*(.+)$").unwrap()
+});
+static TAGS_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\s*[\(\[][^\)\]]*[\)\]]").unwrap());
+/// A site's name left in a file name by whoever shared it ("GetComics.INFO").
+static SITE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\s*\S+\.(?:info|com|net|org|to)").unwrap());
+
+/// A trade's own title after its volume number: "Y - The Last Man vol. 02 - Cycles (2003)" is "Cycles".
+fn trade_subtitle(file: &str) -> Option<String> {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = TAGS_RE.replace_all(stem, "");
+    let stem = SITE_RE.replace_all(&stem, "");
+    let sub = TRADE_SUBTITLE.captures(stem.trim())?.get(1)?.as_str().trim().trim_end_matches(['-', '–', ':', ' ']);
+    (sub.chars().filter(|c| c.is_alphabetic()).count() >= 3).then(|| sub.to_string())
+}
+
+/// A special's own name: "Titans Special 01 (2018) (digital)" is "Titans Special".
+fn special_name(file: &str) -> String {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let clean = TAGS_RE.replace_all(stem, "");
+    let guess = crate::intake::series_guess(&format!("{}.cbz", clean.trim()));
+    if guess.trim().is_empty() { clean.trim().to_string() } else { guess }
+}
+
+/// Comic Vine series found by a search, as full records, English editions only, and never the one
+/// the series itself is matched to (these books are what that one doesn't hold).
+fn found(client: &Client, conn: &Connection, series_id: i64, query: &str) -> Result<Vec<Volume>> {
+    let own: Option<String> = conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
+    Ok(search(client, conn, series_id, query)?.into_iter().filter(|v| v.language.is_none() && Some(&v.id) != own.as_ref()).collect())
+}
+
+/// A book's own name, when it's another series' book in this folder (a reading order's "027 - Nova
+/// Annual (2008)" in "Marvel Cosmic"): without the place in the order. None when it's this series'.
+fn own_series(file: &str, series: &str) -> Option<String> {
+    let title = plain_title(file);
+    let title = ORDER_PREFIX.replace(&title, "").trim().to_string();
+    if bare_name(&title).contains(&bare_name(series)) {
+        return None;
+    }
+    let named = special_name(&format!("{title}.cbz"));
+    (named.chars().filter(|c| c.is_alphabetic()).count() >= 3).then_some(named)
+}
+static ORDER_PREFIX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^\d{1,4}\s*[-–.]?\s+").unwrap());
+
+/// A book's file name without tags or a site's name: "Doom Patrol 001 Director's Cut".
+fn plain_title(file: &str) -> String {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let stem = TAGS_RE.replace_all(stem, "");
+    SITE_RE.replace_all(&stem, "").trim().to_string()
+}
+
+fn start_year(v: &Volume) -> Option<i64> {
+    v.start_year.as_deref().and_then(|y| y.parse().ok())
+}
+
+/// Of the series named like `name`, the one that began nearest before `year` (an annual run started
+/// before its later annuals), favoring the publisher of the books here.
+fn pick_by_year<'a>(list: &'a [Volume], name: &str, year: Option<i64>, publisher: Option<&str>) -> Option<&'a Volume> {
+    let named: Vec<&Volume> = list.iter().filter(|v| closeness(&v.name, name) >= 0.8).collect();
+    let same_pub = |v: &Volume| match (publisher, v.publisher.as_deref()) {
+        (Some(a), Some(b)) => norm_name(a).contains(&norm_name(b)) || norm_name(b).contains(&norm_name(a)),
+        _ => true,
+    };
+    // The name itself first ("Titans Annual", not "Teen Titans Annual"; a year in it doesn't count),
+    // then the publisher, then a start before the book (a run's later annuals came after it began).
+    let fit = |v: &&Volume| -> (i64, i64, i64) {
+        let gap = match (start_year(v), year) {
+            (Some(s), Some(y)) if s <= y => (y - s) * 2,
+            (Some(s), Some(y)) if s == y + 1 => 1,
+            (Some(s), Some(y)) => 200 + (s - y),
+            _ => 100,
+        };
+        (i64::from(bare_name(&v.name) != bare_name(name)), i64::from(!same_pub(v)), gap)
+    };
+    named.into_iter().min_by_key(fit)
+}
+
+/// A name without years in it, to compare: "Absolute Batman 2025 Annual" is "absolute batman annual".
+fn bare_name(n: &str) -> String {
+    norm_name(n).split(' ').filter(|w| !(w.len() == 4 && w.chars().all(|c| c.is_ascii_digit()))).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a Comic Vine series' name says it's another edition than the series here: an edition word
+/// the series' own name doesn't have ("Absolute Batman" is a series, not an Absolute Edition).
+fn another_edition(cv_name: &str, series: &str) -> bool {
+    let own = series.to_lowercase();
+    EDITION_WORDS.find_iter(cv_name).any(|m| !own.contains(&m.as_str().to_lowercase()))
+}
+
+/// Words for an edition of its own (a deluxe hardcover holds two trades): a series named so isn't
+/// where a series' plain trades are.
+static EDITION_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\b(deluxe|omnibus|compendium|absolute|hardcover|hc|library edition|oversized|treasury|artist'?s edition|gallery edition)\b").unwrap()
+});
+
+/// The issue a book is in a Comic Vine series: by its number, or the only issue there is.
+fn issue_for(issues: &[Issue], b: &Book) -> (Option<Issue>, &'static str) {
+    if let Some(n) = book_number(b.number.clone(), &b.label) {
+        if let Some(i) = issues.iter().find(|i| i.number.as_deref().map(norm_number).as_deref() == Some(n.as_str())) {
+            return (Some(i.clone()), "sure");
+        }
+    }
+    match issues {
+        [only] => (Some(only.clone()), "check"),
+        _ => (None, "none"),
+    }
+}
+
+/// Look for the other books on Comic Vine: a proposal for each. About a request a second, so a
+/// series with many trades takes a little while.
+pub fn find_others(client: &Client, conn: &Connection, series_id: i64) -> Result<Vec<OtherBook>> {
+    let books = other_books(conn, series_id)?;
+    let local = local_series(conn, series_id)?;
+    let name = default_query(conn, series_id)?;
+    let publisher = local.publisher.clone();
+    let mut out: Vec<OtherBook> = Vec::new();
+    let mut listed: HashMap<String, Vec<Issue>> = HashMap::new();
+    let mut listing = |id: &str| -> Result<Vec<Issue>> {
+        if let Some(l) = listed.get(id) {
+            return Ok(l.clone());
+        }
+        let l = issues(client, id, 7)?;
+        listed.insert(id.to_string(), l.clone());
+        Ok(l)
+    };
+    let propose = |b: &Book, query: String, v: Option<&Volume>, picked: (Option<Issue>, &'static str)| OtherBook {
+        comic_id: b.id,
+        label: b.label.clone(),
+        kind: b.kind,
+        file_name: b.file.clone(),
+        query,
+        volume: v.cloned(),
+        confidence: if v.is_some() { picked.1 } else { "none" },
+        issue: picked.0,
+    };
+
+    // Annuals: one search for the series' annuals, each book to the run of its year.
+    let annuals: Vec<&Book> = books.iter().filter(|b| b.kind == "annual").collect();
+    if !annuals.is_empty() {
+        let q = format!("{name} Annual");
+        let list = found(client, conn, series_id, &q)?;
+        for b in annuals {
+            // Another series' annual in this folder: by its own name.
+            if let Some(own) = own_series(&b.file, &name) {
+                let list = found(client, conn, series_id, &own)?;
+                let v = pick_by_year(&list, &own, book_year(b), publisher.as_deref());
+                let picked = match v {
+                    Some(v) => issue_for(&listing(&v.id)?, b),
+                    None => (None, "none"),
+                };
+                out.push(propose(b, own, v, picked));
+                continue;
+            }
+            let v = pick_by_year(&list, &q, book_year(b), publisher.as_deref());
+            let picked = match v {
+                Some(v) => issue_for(&listing(&v.id)?, b),
+                None => (None, "none"),
+            };
+            out.push(propose(b, q.clone(), v, picked));
+        }
+    }
+
+    // Specials and one-shots: each by its own name.
+    for b in books.iter().filter(|b| b.kind == "special") {
+        let q = match special_name(&b.file) {
+            q if bare_name(&q) == bare_name(&name) => plain_title(&b.file),
+            q => q,
+        };
+        let list = found(client, conn, series_id, &q)?;
+        let v = pick_by_year(&list, &q, book_year(b), publisher.as_deref());
+        let picked = match v {
+            Some(v) => issue_for(&listing(&v.id)?, b),
+            None => (None, "none"),
+        };
+        out.push(propose(b, q, v, picked));
+    }
+
+    // Trades: one collected series holding them by number, if there is one; the rest each by its subtitle.
+    let trades: Vec<&Book> = books.iter().filter(|b| is_trade(b.kind)).collect();
+    if !trades.is_empty() {
+        let mut left: Vec<&Book> = trades.clone();
+        let list = found(client, conn, series_id, &name)?;
+        let plain = trades.iter().all(|b| matches!(b.kind, "volume" | "collection"));
+        let collected: Vec<&Volume> = list
+            .iter()
+            .filter(|v| closeness(&v.name, &name) >= 0.9 && v.count >= 2 && looks_collected(v) && !(plain && another_edition(&v.name, &name)))
+            .take(2)
+            .collect();
+        for v in collected {
+            let issues = listing(&v.id)?;
+            let held: Vec<(&Book, Issue)> = left
+                .iter()
+                .filter_map(|b| match issue_for(&issues, b) {
+                    (Some(i), "sure") => Some((*b, i)),
+                    _ => None,
+                })
+                .collect();
+            // Most of them, or it's another run that only happens to share numbers.
+            if held.len() * 2 >= left.len() && !held.is_empty() {
+                for (b, i) in held {
+                    out.push(propose(b, name.clone(), Some(v), (Some(i), "check")));
+                    left.retain(|x| x.id != b.id);
+                }
+                break;
+            }
+        }
+        for b in left {
+            // Another series' trade in this folder: by its own name.
+            if let (None, Some(own)) = (trade_subtitle(&b.file), own_series(&b.file, &name)) {
+                let list = found(client, conn, series_id, &own)?;
+                let v = pick_by_year(&list, &own, book_year(b), publisher.as_deref());
+                let picked = match v {
+                    Some(v) => {
+                        let (i, c) = issue_for(&listing(&v.id)?, b);
+                        (i, if c == "none" { "none" } else { "check" })
+                    }
+                    None => (None, "none"),
+                };
+                out.push(propose(b, own, v, picked));
+                continue;
+            }
+            let Some(sub) = trade_subtitle(&b.file) else {
+                let same: Vec<Volume> = list.iter().filter(|v| looks_collected(v) && !another_edition(&v.name, &name)).cloned().collect();
+                let v = pick_by_year(&same, &name, book_year(b), publisher.as_deref()).filter(|v| bare_name(&v.name) == bare_name(&name));
+                let picked = match v {
+                    Some(v) => {
+                        let (i, c) = issue_for(&listing(&v.id)?, b);
+                        (i, if c == "none" { "none" } else { "check" })
+                    }
+                    None => (None, "none"),
+                };
+                out.push(propose(b, name.clone(), v, picked));
+                continue;
+            };
+            let q = format!("{name} {sub}");
+            let list = found(client, conn, series_id, &q)?;
+            // Its own series: named for the subtitle, the series' name or not.
+            let v = list
+                .iter()
+                .filter(|v| closeness(&v.name, &q) >= 0.7 || closeness(&v.name, &sub) >= 0.9)
+                .min_by_key(|v| (i64::from(v.count != 1), start_year(v).zip(book_year(b)).map_or(50, |(s, y)| (s - y).abs())));
+            let picked = match v {
+                Some(v) => {
+                    let (i, c) = issue_for(&listing(&v.id)?, b);
+                    (i, if c == "none" { "none" } else { "check" })
+                }
+                None => (None, "none"),
+            };
+            out.push(propose(b, q, v, picked));
+        }
+    }
+    // In the series page's order.
+    let order: HashMap<i64, usize> = books.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+    out.sort_by_key(|o| order.get(&o.comic_id).copied().unwrap_or(usize::MAX));
+    Ok(out)
+}
+
+/// Save the other books: each Comic Vine series' books together, without changing what the series
+/// itself is matched to. Returns how many got details.
+pub fn apply_others(client: &Client, conn: &Connection, pairs: &[OtherPair], now: i64) -> Result<usize> {
+    let mut by_volume: Vec<(String, Vec<Pair>)> = Vec::new();
+    for p in pairs {
+        let pair = Pair { comic_id: p.comic_id, issue_id: p.issue_id.clone() };
+        match by_volume.iter_mut().find(|(v, _)| *v == p.volume_id) {
+            Some((_, list)) => list.push(pair),
+            None => by_volume.push((p.volume_id.clone(), vec![pair])),
+        }
+    }
+    let mut n = 0;
+    for (volume_id, list) in &by_volume {
+        let series_id: i64 = conn.query_row("SELECT series_id FROM comics WHERE id=?1", [list[0].comic_id], |r| r.get(0))?;
+        remember_choices(conn, list, now)?;
+        n += apply(client, conn, series_id, volume_id, list, false, false, now)?;
+    }
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn vol(id: &str, name: &str, year: &str, publisher: &str, count: i64) -> Volume {
+        Volume {
+            id: id.into(),
+            name: name.into(),
+            start_year: Some(year.into()),
+            publisher: Some(publisher.into()),
+            count,
+            image: None,
+            deck: None,
+            description: None,
+            language: None,
+            first_issue: None,
+            last_issue: None,
+            score: 0.0,
+        }
+    }
+
+    /// `AION_TEST_DB=<copy of library.db> cargo test --lib real_others -- --ignored --nocapture`:
+    /// looks for a few series' other books on Comic Vine (read only; nothing is saved).
+    #[test]
+    #[ignore]
+    fn real_others() {
+        let Ok(path) = std::env::var("AION_TEST_DB") else { return };
+        let conn = Connection::open(&path).unwrap();
+        let key: String = conn.query_row("SELECT value FROM settings WHERE key='cv_api_key'", [], |r| r.get(0)).unwrap();
+        let cache = std::env::temp_dir().join("aion-real-others");
+        let client = Client::new(&cache, Some(key));
+        let names = std::env::var("AION_TEST_SERIES").unwrap_or_default();
+        for name in names.split('|') {
+            let Ok(id) = conn.query_row("SELECT id FROM series WHERE name=?1", [name], |r| r.get::<_, i64>(0)) else {
+                println!("== {name}: no such series");
+                continue;
+            };
+            println!("== {name}: {} other books", other_count(&conn, id).unwrap());
+            match find_others(&client, &conn, id) {
+                Ok(found) => {
+                    for o in found {
+                        let v = o.volume.as_ref().map(|v| format!("{} ({}) [{}]", v.name, v.start_year.clone().unwrap_or_default(), v.id)).unwrap_or("-".into());
+                        let i = o.issue.as_ref().map(|i| format!("#{} {}", i.number.clone().unwrap_or_default(), i.name.clone().unwrap_or_default())).unwrap_or_default();
+                        println!("   {:<6} {:<40} -> {v} {i}  [{}]  query: {}", o.kind, o.file_name.chars().take(40).collect::<String>(), o.confidence, o.query);
+                    }
+                }
+                Err(e) => println!("   error: {e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn other_books_are_found_by_name_and_year() {
+        // A trade's own title, after its volume number.
+        assert_eq!(trade_subtitle("Y - The Last Man vol. 02 - Cycles (2003) (digital TPB) (Minutemen-Ghus).cbz").as_deref(), Some("Cycles"));
+        assert_eq!(trade_subtitle("Cable & Deadpool Vol. 02 - The Burnt Offering (2004) GetComics.INFO.cbr").as_deref(), Some("The Burnt Offering"));
+        assert_eq!(trade_subtitle("Injustice 2 v01 (TPB) (2017) GetComics.INFO.cbz"), None);
+        // A special's own name.
+        assert_eq!(special_name("Titans Special 01 (2018) (digital) (Minutemen-Thoth).cbz"), "Titans Special");
+        assert_eq!(plain_title("Doom Patrol 001 Director's Cut (2017) (Digital) GetComics.INFO.cbz"), "Doom Patrol 001 Director's Cut");
+        // Another series' book in a reading order's folder goes by its own name.
+        assert_eq!(own_series("027 - Nova Annual (2008) (digital-Empire).cbr", "Marvel Cosmic").as_deref(), Some("Nova Annual"));
+        assert_eq!(own_series("War of Kings (2010) GetComics.INFO.cbr", "Marvel Cosmic").as_deref(), Some("War of Kings"));
+        assert_eq!(own_series("Titans Annual 002 (2018) (digital).cbz", "Titans"), None);
+        assert_eq!(own_series("Injustice 2 Annual 002 (2019) (webrip-DCP).cbr", "Injustice 2"), None);
+        // A number in a book's details that isn't one ("TPB") gives way to the one in its label.
+        assert_eq!(book_number(Some("TPB".into()), "Vol. 1").as_deref(), Some("1"));
+        // Of the "Titans Annual" runs (Comic Vine's real answers), the one started nearest before the book's year.
+        let runs = [
+            vol("116842", "Teen Titans Annual", "2019", "DC Comics", 2),
+            vol("48069", "Titans Annual", "1976", "World Distributors", 2),
+            vol("100388", "Titans Annual", "2016", "DC Comics", 2),
+            vol("33770", "The Titans Annual", "2000", "DC Comics", 1),
+            vol("165981", "Titans Annual", "2025", "DC Comics", 1),
+            vol("41148", "Titans Annual", "2011", "DC Comics", 1),
+            vol("4204", "The New Titans Annual", "1989", "DC Comics", 7),
+        ];
+        assert_eq!(pick_by_year(&runs, "Titans Annual", Some(2018), Some("DC Comics")).map(|v| v.id.as_str()), Some("100388"));
+        assert_eq!(pick_by_year(&runs, "Titans Annual", Some(2025), Some("DC Comics")).map(|v| v.id.as_str()), Some("165981"));
+        // A year in the name ("Absolute Batman 2025 Annual") still counts as the annual.
+        let abs = [vol("168013", "Absolute Batman 2025 Annual", "2025", "DC Comics", 1), vol("160294", "Absolute Batman", "2024", "DC Comics", 25)];
+        assert_eq!(pick_by_year(&abs, "Absolute Batman Annual", Some(2025), Some("DC Comics")).map(|v| v.id.as_str()), Some("168013"));
+        // A deluxe hardcover isn't where plain trades are.
+        assert!(EDITION_WORDS.is_match("Y: The Last Man - The Deluxe Edition"));
+        assert!(!EDITION_WORDS.is_match("Injustice 2"));
+        assert!(another_edition("Y: The Last Man - The Deluxe Edition", "Y - The Last Man"));
+        assert!(!another_edition("Absolute Batman", "Absolute Batman"));
+    }
 
     #[test]
     fn search_stubs() {
@@ -1344,6 +1770,7 @@ mod tests {
             cv_id: None,
             cv_volume_id: None,
             settled: false,
+            file: String::new(),
         };
         let issue = |name: Option<&str>| Issue { id: "1".into(), number: Some("1".into()), name: name.map(Into::into), cover_date: None, store_date: None, image: None, description: None };
         let singles = [issue(None), issue(Some("The Paper"))];
@@ -1418,6 +1845,7 @@ mod tests {
             cv_id: cv.map(Into::into),
             cv_volume_id: None,
             settled: false,
+            file: String::new(),
         };
         let issue = |id: &str, n: &str, date: &str| Issue {
             id: id.into(),
