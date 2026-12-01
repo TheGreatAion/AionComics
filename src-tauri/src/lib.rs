@@ -598,6 +598,12 @@ fn set_series_reading(app: AppHandle, state: State<Shared>, id: i64, reading: Op
     Ok(())
 }
 
+/// Give a series' tab a name of its own (`None`: its folder's name again). The folder isn't renamed.
+#[tauri::command(async)]
+fn rename_tab(state: State<Shared>, series_id: i64, tab: String, name: Option<String>) -> CmdResult<()> {
+    db::rename_tab(&state.conn.lock().unwrap(), series_id, &tab, name.as_deref()).map_err(err)
+}
+
 /// Put a series' formats in this order, the first being what it opens on. Returns how they were, for Undo.
 #[tauri::command]
 fn set_format_order(state: State<Shared>, id: i64, order: Option<Vec<String>>) -> CmdResult<Option<Vec<String>>> {
@@ -2083,6 +2089,7 @@ fn external_card(path: &Path, id: i64, pages: usize) -> db::ComicCard {
         last_read_at: None,
         cover_color: None,
         edition: None,
+        format: None,
         collects: None,
         after: None,
         rating: None,
@@ -2824,6 +2831,7 @@ pub fn run() {
             cv_find_others,
             cv_arc,
             series_arcs,
+            rename_tab,
             name_arc,
             cv_missing,
             cv_apply_others,

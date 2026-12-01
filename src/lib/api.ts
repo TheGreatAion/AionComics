@@ -75,7 +75,10 @@ export interface ComicCard {
   /** The color the cover reads as, "#rrggbb", once worked out. */
   coverColor: string | null;
   /** On the series page: the book's format, and the issues a collection holds ("#13–18"). */
-  edition?: EditionKind;
+  /** On the series page: the tab it's under ("folder:" and its subfolder). */
+  edition?: string;
+  /** On the series page: its format. */
+  format?: EditionKind;
   collects?: string;
   /** On the series page: what an annual or special follows in the story ("#12"). */
   after?: string;
@@ -133,9 +136,13 @@ export interface ReadState {
 }
 
 export interface Edition {
-  /** A format, "order" (the whole story in order), or "also:…" for another edition of the books (colored…). */
-  kind: EditionKind | "order" | `also:${string}`;
+  /** Which tab: "folder:" and the series' subfolder it is ("folder:" for the series' own folder), or "order". */
+  kind: string;
   name: string;
+  /** The folder's own name, when you've given the tab another. */
+  folderName: string | null;
+  /** The format most of its books are. */
+  format: EditionKind | "order";
   sections: { name: string; comics: ComicCard[] }[];
   /** Issue numbers missing from the run, when only a few are. */
   missing: number[];
@@ -805,6 +812,8 @@ export const api = {
   cvOtherCount: (seriesId: number) => call<number>("cv_other_count", { seriesId }),
   /** Look for those books on Comic Vine: a proposal for each. */
   cvFindOthers: (seriesId: number) => call<CvOtherBook[]>("cv_find_others", { seriesId }),
+  /** Give a series' tab a name of its own, or null for its folder's name again (the folder isn't renamed). */
+  renameTab: (seriesId: number, tab: string, name: string | null) => call<void>("rename_tab", { seriesId, tab, name }),
   /** Each book's story arc in a series, for the books that have one: [book id, arc]. */
   /** Name the arc these books are in, by hand, as parts 1 to n in this order; null takes it back off. */
   nameArc: (ids: number[], arc: string | null) => call<void>("name_arc", { ids, arc }),

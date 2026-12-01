@@ -119,7 +119,8 @@
           if (!v) return;
           // Going into its Issues (say): the issues it has, not every book.
           const kind = section ? FOLDER_KINDS[section] : undefined;
-          const kept = kind ? v.editions.find((e) => e.kind === kind)?.sections.flatMap((x) => x.comics) : undefined;
+          const tab = section ? (v.editions.find((e) => e.kind === `folder:${section}`) ?? v.editions.find((e) => e.format === kind)) : undefined;
+          const kept = tab?.sections.flatMap((x) => x.comics);
           const books = kept?.length ? kept : v.sections.flatMap((x) => x.comics);
           have[folder] = { count: books.length, ids: books.slice(-OLD).map((b) => b.id), library: v.collectionName };
         })
