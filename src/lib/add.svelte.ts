@@ -25,8 +25,8 @@ async function choose(target: AddTarget, folder: boolean) {
 
 /** The choices for adding: comic files, or a folder of them. */
 export const addItems = (target: AddTarget): MenuItem[] => [
-  { label: "Choose comics…", action: () => choose(target, false) },
-  { label: "Choose a folder…", action: () => choose(target, true) },
+  { label: "Choose comics…", icon: "files", action: () => choose(target, false) },
+  { label: "Choose a folder…", icon: "folder", action: () => choose(target, true) },
 ];
 
 /** The + buttons' menu. */

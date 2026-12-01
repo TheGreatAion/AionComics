@@ -47,8 +47,10 @@ export async function want(t: { series?: number; book?: number }, on: boolean, n
 }
 
 /** The Want to read line of a series' or book's menu. */
-export function wantItem(t: { series?: number; book?: number }, on: boolean, name: string): MenuItem {
-  return on ? { label: "Take off Want to read", action: () => want(t, false, name) } : { label: "Want to read", action: () => want(t, true, name) };
+export function wantItem(t: { series?: number; book?: number }, on: boolean, name: string): Exclude<MenuItem, "separator"> {
+  return on
+    ? { label: "Take off Want to read", icon: "bookmark", action: () => want(t, false, name) }
+    : { label: "Want to read", icon: "bookmarkOutline", action: () => want(t, true, name) };
 }
 
 /** A series' menu, when it's right-clicked anywhere but its own page. */
@@ -57,11 +59,11 @@ export function seriesMenu(e: MouseEvent, s: SeriesSummary, here: boolean) {
   showMenu(e, [
     // A series read all through has nothing left to want.
     ...(s.readCount < s.count || s.wanted ? [wantItem({ series: s.id }, s.wanted, name), "separator" as const] : []),
-    { label: `Add ${unitWord(s.isManga, 2)}`, items: addItems({ series: s.id, title: name }) },
-    { label: "Read as", items: readAsItems(s.reading, (r) => api.setSeriesReading(s.id, r)) },
+    { label: `Add ${unitWord(s.isManga, 2)}`, icon: "plus", items: addItems({ series: s.id, title: name }) },
+    { label: "Read as", icon: "readRtl", items: readAsItems(s.reading, (r) => api.setSeriesReading(s.id, r)) },
     "separator",
-    { label: "Move to another library…", action: () => (files.move = { series: s.id, title: name, library: libraryOf(s.id) }) },
-    { label: "Remove…", action: () => (removing.target = { series: s.id, title: name, detail: `${s.count.toLocaleString()} ${unitWord(s.isManga, s.count)}`, what: "its files", leaves: here }) },
+    { label: "Move to another library…", icon: "move", action: () => (files.move = { series: s.id, title: name, library: libraryOf(s.id) }) },
+    { label: "Remove…", icon: "bin", action: () => (removing.target = { series: s.id, title: name, detail: `${s.count.toLocaleString()} ${unitWord(s.isManga, s.count)}`, what: "its files", leaves: here }) },
   ]);
 }
 
@@ -83,9 +85,9 @@ export function libraryMenu(
   const series = c.seriesCount === 1 ? "1 series" : `${c.seriesCount.toLocaleString()} series`;
   const books = c.comicCount === 1 ? "1 book" : `${c.comicCount.toLocaleString()} books`;
   showMenu(e, [
-    { label: "Add a series", items: addItems({ collection: c.id, title: c.name }) },
-    { label: "Read everything here as", items: readAsItems(c.reading, (r) => api.setLibraryReading(c.id, r)) },
+    { label: "Add a series", icon: "plus", items: addItems({ collection: c.id, title: c.name }) },
+    { label: "Read everything here as", icon: "readRtl", items: readAsItems(c.reading, (r) => api.setLibraryReading(c.id, r)) },
     "separator",
-    { label: "Remove…", action: () => (removing.target = { library: c.id, title: c.name, detail: `${series}, ${books}`, what: "everything in it", leaves: here }) },
+    { label: "Remove…", icon: "bin", action: () => (removing.target = { library: c.id, title: c.name, detail: `${series}, ${books}`, what: "everything in it", leaves: here }) },
   ]);
 }

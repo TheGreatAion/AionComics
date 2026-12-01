@@ -9,6 +9,22 @@
   let sub = $state<{ at: number; items: MenuItem[]; row: DOMRect; x: number; y: number } | null>(null);
   const close = () => (menu.open = false);
   const ticked = (items: MenuItem[]) => items.some((i) => i !== "separator" && i.checked !== undefined);
+  const iconed = (items: MenuItem[]) => items.some((i) => i !== "separator" && !!i.icon);
+  type Row = Exclude<MenuItem, "separator">;
+  // The menu's most-used actions: a row of icons with words along its top.
+  const quick = $derived(menu.items.filter((x): x is Row => x !== "separator" && !!x.quick));
+  // The rest listed under it, with a separator only between two groups. Each keeps its place in
+  // the menu, which is how the list beside an item is told apart.
+  const listed = $derived.by(() => {
+    const out: { item: MenuItem; i: number }[] = [];
+    menu.items.forEach((item, i) => {
+      if (item !== "separator" && item.quick) return;
+      if (item === "separator" && (!out.length || out[out.length - 1].item === "separator")) return;
+      out.push({ item, i });
+    });
+    while (out.length && out[out.length - 1].item === "separator") out.pop();
+    return out;
+  });
 
   // Keep the menu on screen near the window edges.
   $effect(() => {
@@ -48,7 +64,7 @@
 
 <svelte:window onclick={close} onblur={close} onkeydowncapture={onkey} onresize={close} />
 
-{#snippet row(item: Exclude<MenuItem, "separator">, ticks: boolean, at: number | null)}
+{#snippet row(item: Exclude<MenuItem, "separator">, ticks: boolean, at: number | null, icons: boolean)}
   <button
     role="menuitem"
     class:open={at !== null && sub?.at === at}
@@ -70,6 +86,7 @@
       item.action?.();
     }}
   >
+    {#if icons}<span class="ic">{#if item.icon}<Icon name={item.icon} size={16} />{/if}</span>{/if}
     {#if ticks}<span class="tick">{item.checked ? "✓" : ""}</span>{/if}
     <span class="label">{item.label}</span>
     {#if item.hint}<span class="hint" class:val={!!item.items}>{item.hint}</span>{/if}
@@ -79,11 +96,30 @@
 
 {#if menu.open}
   <div class="menu" bind:this={el} style:left="{pos.x || menu.x}px" style:top="{pos.y || menu.y}px" role="menu">
-    {#each menu.items as item, i}
+    {#if quick.length}
+      <div class="quick" style:grid-template-columns="repeat({quick.length}, minmax(0, 1fr))">
+        {#each quick as q (q.label)}
+          <button
+            role="menuitem"
+            title={q.label}
+            disabled={q.disabled}
+            onpointerenter={() => (sub = null)}
+            onclick={() => {
+              close();
+              q.action?.();
+            }}
+          >
+            {#if q.icon}<Icon name={q.icon} size={20} />{/if}
+            <span>{q.short ?? q.label}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+    {#each listed as { item, i } (i)}
       {#if item === "separator"}
         <div class="sep"></div>
       {:else}
-        {@render row(item, ticked(menu.items), i)}
+        {@render row(item, ticked(menu.items), i, iconed(menu.items))}
       {/if}
     {/each}
   </div>
@@ -93,7 +129,7 @@
         {#if item === "separator"}
           <div class="sep"></div>
         {:else}
-          {@render row(item, ticked(sub.items), null)}
+          {@render row(item, ticked(sub.items), null, iconed(sub.items))}
         {/if}
       {/each}
     </div>
@@ -175,6 +211,45 @@
     display: flex;
     margin-right: -4px;
     color: var(--text-3);
+  }
+  /* An icon beside an item, quiet until it's pointed at. */
+  .ic {
+    align-self: center;
+    display: flex;
+    width: 16px;
+    flex: none;
+    color: var(--text-3);
+  }
+  button:hover:not(:disabled) .ic {
+    color: var(--text);
+  }
+  /* The most-used actions along the top: an icon each, its word under it. */
+  .quick {
+    display: grid;
+    gap: 2px;
+    padding: 0 0 6px;
+    margin-bottom: 5px;
+    border-bottom: 1px solid var(--line);
+  }
+  .quick:last-child {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  .quick button {
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    min-width: 58px;
+    padding: 9px 4px 7px;
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1.15;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .quick button :global(svg) {
+    color: var(--text);
   }
   .sep {
     height: 1px;

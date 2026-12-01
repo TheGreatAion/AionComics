@@ -80,7 +80,8 @@ await fire(kb[2].id, "click", true);
 await fire(kb[2].id, "contextmenu", false);
 await wait(500);
 await c.check("M3a picked books menu");
-ok("the menu for two picked books has Find on Comic Vine", /2 books picked[\s\S]*Find on Comic Vine/.test(await q(`document.querySelector('[role="menu"]')?.innerText ?? ""`)));
+// Its top row: Details (Find on Comic Vine…) among them; nothing for one book alone, like Read.
+ok("the menu for two picked books has Find on Comic Vine", await q(`[...document.querySelectorAll('[role="menu"] .quick button')].some((b) => b.title === "Find on Comic Vine…" && /Details/.test(b.textContent)) && !/Edit details|Show in Explorer/.test(document.querySelector('[role="menu"]').innerText)`));
 const vols = [1, 2, 3].map((n) => ({ id: `k${n}`, number: String(n), name: `Volume ${n}`, coverDate: "2006-01-01", storeDate: null, image: null, description: null }));
 const kvol = { ...volume, id: "9002", name: "Kingdom", startYear: "2006", publisher: "Shueisha", count: 3, image: null, deck: null, firstIssue: null, lastIssue: null };
 let applied = null;

@@ -166,9 +166,9 @@
               role="group"
               oncontextmenu={(e) =>
                 showMenu(e, [
-                  { label: "Read", action: () => openReader(c.id) },
+                  { label: "Read", icon: "play", action: () => openReader(c.id) },
                   "separator",
-                  { label: "Remove from Continue reading", action: () => undoable(`${c.seriesName.trim()} ${c.label} taken off`, () => api.hideFromReading(c.id)) },
+                  { label: "Remove from Continue reading", icon: "close", action: () => undoable(`${c.seriesName.trim()} ${c.label} taken off`, () => api.hideFromReading(c.id)) },
                 ])}
             >
               <button class="row" title="{c.seriesName.trim()} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })}>

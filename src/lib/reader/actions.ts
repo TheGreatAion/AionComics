@@ -2,6 +2,7 @@
 
 import { remote } from "$lib/api";
 import type { MenuItem } from "$lib/state.svelte";
+import type { IconName } from "$lib/components/Icon.svelte";
 import type { Ctl } from "./ctl.svelte";
 import { pretty } from "./keys";
 import { prefs, savePrefs } from "./prefs.svelte";
@@ -252,6 +253,45 @@ export const PC_ONLY = new Set(["open", "openFolder", "save", "extract", "editPa
 /** Tools for a keyboard and mouse: left out on a phone or tablet. */
 const POINTER_ONLY = new Set(["shortcuts", "magnifier"]);
 
+/** The reader menu's icons, by action. */
+const MENU_ICON: Partial<Record<string, IconName>> = {
+  open: "files",
+  openFolder: "folder",
+  save: "arrived",
+  extract: "strip",
+  prevComic: "readRtl",
+  nextComic: "play",
+  prev: "arrowLeft",
+  next: "arrowRight",
+  goto: "goto",
+  prevChapter: "chevronLeft",
+  nextChapter: "chevronRight",
+  flow: "strip",
+  fitHeight: "fitHeight",
+  fitWidth: "fitWidth",
+  fitPage: "fitPage",
+  fullSize: "fullSize",
+  scroll: "scroll",
+  rotateLeft: "rotateLeft",
+  rotateRight: "rotateRight",
+  double: "double",
+  doubleManga: "doubleRtl",
+  magnifier: "magnifier",
+  zoomIn: "zoomIn",
+  zoomOut: "zoomOut",
+  zoomReset: "undo",
+  bookmark: "bookmarkOutline",
+  bookmarks: "bookmarks",
+  guided: "guided",
+  editPanels: "editPanels",
+  fullscreen: "fullscreen",
+  shortcuts: "keyboard",
+  options: "options",
+  close: "back",
+};
+/** The reader menu's row along its top, with their words there. */
+const MENU_QUICK: Record<string, string> = { prev: "Previous", next: "Next", goto: "Go to page", bookmark: "Bookmark", close: "Library" };
+
 export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem[] {
   const items: MenuItem[] = [];
   let group = "";
@@ -269,6 +309,9 @@ export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem
       hint: touch() ? undefined : arrow ? pretty(arrow) : keys[0] ? pretty(keys[0]) : undefined,
       checked: a.checked ? a.checked(c) : false,
       disabled: a.enabled ? !a.enabled(c) : false,
+      icon: MENU_ICON[a.id],
+      quick: a.id in MENU_QUICK,
+      short: MENU_QUICK[a.id],
       action: () => a.run(c),
     });
     // The chapters themselves, to jump straight to one, after the page strip.
@@ -276,6 +319,7 @@ export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem
       const at = c.chapterAt;
       items.push({
         label: "Chapters",
+        icon: "order",
         items: c.chapters.map((ch, k) => ({
           label: chapterName(ch),
           hint: String(ch.page + 1),
