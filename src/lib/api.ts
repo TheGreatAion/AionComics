@@ -133,7 +133,8 @@ export interface ReadState {
 }
 
 export interface Edition {
-  kind: EditionKind | "order";
+  /** A format, "order" (the whole story in order), or "also:…" for another edition of the books (colored…). */
+  kind: EditionKind | "order" | `also:${string}`;
   name: string;
   sections: { name: string; comics: ComicCard[] }[];
   /** Issue numbers missing from the run, when only a few are. */

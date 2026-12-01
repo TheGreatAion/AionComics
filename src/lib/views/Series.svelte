@@ -806,7 +806,7 @@
     }
   }
   const KINDS: EditionKind[] = ["volume", "issue", "chapter", "collection", "deluxe", "omnibus", "annual", "special"];
-  const KIND_NAME: Record<Edition["kind"], string> = {
+  const KIND_NAME: Record<string, string> = {
     order: "In order",
     volume: "Volume",
     issue: "Issue",
@@ -958,7 +958,7 @@
          caption box on its corner, a cover printed behind the letters. -->
     <div class="top" class:inked={look.backdrop && backdrop}>
       <div class="caption count">
-        {mainCount.toLocaleString()} {!edition ? unitWord(data.isManga, mainCount) : mainCount === 1 ? KIND_NAME[edition.kind] : edition.name} · {mainRead === mainCount && mainCount ? "all read" : `${mainRead.toLocaleString()} read`}
+        {mainCount.toLocaleString()} {!edition || edition.kind.startsWith("also:") ? unitWord(data.isManga, mainCount) : mainCount === 1 ? KIND_NAME[edition.kind] : edition.name} · {mainRead === mainCount && mainCount ? "all read" : `${mainRead.toLocaleString()} read`}
       </div>
       {#if look.backdrop && backdrop}
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />

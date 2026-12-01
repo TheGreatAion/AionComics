@@ -116,6 +116,33 @@ static AFTER_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:annual|special|i
 static ANY_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|[\s#_-])0*(\d{1,4}(?:\.\d)?)(?:[\s(._-]|$)"));
 static WORD_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"\bbook (one|two|three|four|five|six|seven|eight|nine|ten)\b"));
 
+/// Words for another edition of the same books: colored, fan-translated, remastered, a fan's own
+/// collection. Its story is the original's, so it shares the original's details, but it's shown
+/// apart from it, under a tab of its own.
+static OTHER_EDITION: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(?:colou?r(?:ed|ized|ised)?|full[- ]colou?r|fan[- ]?(?:colou?r\w*|translat\w*|edit\w*|collection|made|scan\w*|tl)?|scanlat\w*|re-?translat\w*|remaster\w*|uncensored)\b")
+});
+
+/// Which other edition a book is (see `OTHER_EDITION`), named for its tab: its subfolder says so,
+/// or its file name does past the series' own name ("Chainsaw Man v01 (Colored)").
+pub fn other_edition(section: &str, file: &str, series: &str) -> Option<&'static str> {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    let folder = section.rsplit('/').next().unwrap_or("");
+    let m = OTHER_EDITION.find(folder).or_else(|| OTHER_EDITION.find(without_series(stem, series)))?;
+    let w = m.as_str().to_lowercase();
+    Some(if w.contains("translat") || w.contains("scan") || w.ends_with("tl") {
+        "Fan translation"
+    } else if w.contains("colo") {
+        "Colored"
+    } else if w.contains("remaster") {
+        "Remastered"
+    } else if w.contains("uncensored") {
+        "Uncensored"
+    } else {
+        "Fan edition"
+    })
+}
+
 /// The file name with the series' own name taken off the front, so a number in the name isn't
 /// taken for the book's: "Ben 10 001" is " 001" in the series "Ben 10". Names are compared by
 /// their letters and digits only ("Spider-Man" is "Spider Man"), without tags like "(2024)".
