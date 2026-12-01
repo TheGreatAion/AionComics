@@ -1,7 +1,7 @@
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, type Backup, type ComicCard, type CvStatus, type FileLogEntry, type MissingBook, type Options, type RemoteStatus, type Settings, type Storage } from "$lib/api";
+  import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings, type Storage } from "$lib/api";
   import { files } from "$lib/files.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
@@ -61,71 +61,6 @@
     s = await api.settings();
   }
 
-  // Books whose files have gone, kept for a while in case they come back; and every change made to
-  // files, with Undo where it can be.
-  let missingItems = $state<MissingBook[]>([]);
-  let logItems = $state<FileLogEntry[]>([]);
-  let logFilter = $state<"all" | FileLogEntry["action"]>("all");
-  let logAll = $state(false);
-  $effect(() => {
-    void lib.version;
-    void files.jobs.length;
-    api.missingList().then((v) => (missingItems = v)).catch(() => {});
-    api.fileLog().then((v) => (logItems = v)).catch(() => {});
-  });
-  const logShown = $derived(logItems.filter((e) => logFilter === "all" || e.action === logFilter));
-  const logDays = $derived.by(() => {
-    const days: { day: string; items: FileLogEntry[] }[] = [];
-    const today = new Date().toDateString();
-    const yesterday = new Date(Date.now() - 86_400_000).toDateString();
-    for (const e of logShown.slice(0, logAll ? 300 : 8)) {
-      const d = new Date(e.at * 1000).toDateString();
-      const day = d === today ? "Today" : d === yesterday ? "Yesterday" : new Date(e.at * 1000).toLocaleDateString(undefined, { month: "long", day: "numeric" });
-      const last = days[days.length - 1];
-      if (last?.day === day) last.items.push(e);
-      else days.push({ day, items: [e] });
-    }
-    return days;
-  });
-  const LOG_ICON = { added: "arrived", binned: "bin", moved: "move", restored: "undo" } as const;
-  const shortPath = (p: string) => {
-    const root = (s?.libraryRoot ?? "").replace(/[\\/]+$/, "");
-    const rest = root && p.toLowerCase().startsWith(root.toLowerCase()) ? p.slice(root.length + 1) : p;
-    return rest.split(/[\\/]/).filter(Boolean).join(" › ");
-  };
-  const fileOf = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-  /** Where a file is: its place in the comics folder ("DC › Saga"), or the folder it's in elsewhere. */
-  function placeOf(p: string): string {
-    const root = (s?.libraryRoot ?? "").replace(/[\\/]+$/, "");
-    const parts = p.split(/[\\/]/).filter(Boolean);
-    parts.pop();
-    if (root && p.toLowerCase().startsWith(root.toLowerCase())) return shortPath(parts.join("\\")) || "your comics folder";
-    return parts.slice(-2).join(" › ");
-  }
-  function logLine(e: FileLogEntry): string {
-    const name = fileOf(e.path);
-    if (e.action === "added") return `Added ${name}`;
-    if (e.action === "binned") return `${name} to the Recycle Bin`;
-    if (e.action === "moved") return `Moved ${name}`;
-    return `Put back ${name}`;
-  }
-  async function undoEntry(e: FileLogEntry) {
-    await api.queueUndo({ entry: e.id }, shortPath(e.path).split(" › ").pop() ?? "it");
-    files.panel = true;
-  }
-  async function forgetMissing(m: MissingBook) {
-    missingItems = missingItems.filter((x) => x !== m);
-    await api.missingForget([m.id]);
-  }
-  async function restoreMissing(m: MissingBook) {
-    try {
-      await api.missingRestore([m.id]);
-      files.panel = true;
-    } catch (e) {
-      error = String(e);
-    }
-  }
-
   // What you've hidden from the app, with the way back.
   let hiddenItems = $state<{ label: string; at: number }[]>([]);
   $effect(() => {
@@ -166,42 +101,27 @@
   $effect(() => {
     api.storage().then((v) => (storage = v));
     getVersion().then((v) => (version = v));
-    // Here from the gear's dot: straight to the update. From the files panel: to the file log.
-    if (files.toLog) {
-      files.toLog = false;
-      setTimeout(() => sections.files?.scrollIntoView({ block: "start" }), 80);
-    } else if (files.toDetails) {
+    // Here to add a Comic Vine key: that section. From the gear's dot: the update.
+    if (files.toDetails) {
       files.toDetails = false;
-      setTimeout(() => sections.details?.scrollIntoView({ block: "start" }), 80);
-    } else if (updates.next) setTimeout(() => sections.updates?.scrollIntoView({ block: "start" }), 50);
+      shown = "details";
+    } else if (updates.next) shown = "updates";
   });
 
-  // ---------- sections and the jump bar ----------
+  // ---------- the list of sections: one shows at a time ----------
   const SECTIONS: { id: string; icon: IconName; name: string }[] = [
     { id: "look", icon: "theme", name: "Look" },
     { id: "reading", icon: "fitPage", name: "Reading" },
     { id: "guided", icon: "guided", name: "Guided View" },
     { id: "keys", icon: "keyboard", name: "Keyboard" },
     { id: "library", icon: "folder", name: "Library" },
-    { id: "files", icon: "arrived", name: "Files" },
-    { id: "updates", icon: "arrived", name: "Updates" },
-    { id: "details", icon: "fetch", name: "Details" },
-    { id: "remote", icon: "phone", name: "Devices" },
+    { id: "details", icon: "fetch", name: "Comic Vine" },
+    { id: "updates", icon: "update", name: "Updates" },
+    { id: "remote", icon: "phone", name: "Other devices" },
     { id: "storage", icon: "storage", name: "Storage" },
     { id: "backups", icon: "undo", name: "Backups" },
   ];
-  const sections: Record<string, HTMLElement> = {};
-  let here = $state("look");
-  function jump(id: string) {
-    sections[id]?.scrollIntoView({ behavior: look.motion === "off" ? "auto" : "smooth", block: "start" });
-  }
-  // The section you're in: the last one whose caption has scrolled up past the top bar.
-  function onscroll() {
-    let at = SECTIONS[0].id;
-    for (const { id } of SECTIONS) if ((sections[id]?.getBoundingClientRect().top ?? 1e9) < 160) at = id;
-    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) at = "backups";
-    here = at;
-  }
+  let shown = $state("look");
 
   // ---------- look ----------
   const THEMES: { key: ThemeChoice; label: string }[] = [
@@ -384,7 +304,7 @@
     new Date(t * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
-<svelte:window onkeydowncapture={capture} {onscroll} />
+<svelte:window onkeydowncapture={capture} />
 
 {#snippet toggle(on: boolean, flip: () => void, label: string)}
   <button class="tog" class:on role="switch" aria-checked={on} aria-label={label} onclick={flip}><i></i></button>
@@ -410,17 +330,22 @@
     <div class="top">
       <div class="caption">AionComics{version ? ` ${version}` : ""}</div>
       <h1>Settings</h1>
-      <nav class="jump" aria-label="Sections">
-        {#each SECTIONS as sec (sec.id)}
-          <button class:on={here === sec.id} onclick={() => jump(sec.id)}><Icon name={sec.icon} size={20} /><span>{sec.name}</span></button>
-        {/each}
-      </nav>
     </div>
 
     {#if s}
+      <div class="split">
+      <nav class="list" aria-label="Settings">
+        {#each SECTIONS as sec (sec.id)}
+          <button class:on={shown === sec.id} aria-current={shown === sec.id ? "page" : undefined} onclick={() => (shown = sec.id)}><Icon name={sec.icon} size={18} /><span>{sec.name}</span></button>
+        {/each}
+        <hr />
+        <!-- Your files have a page of their own. -->
+        <button class="go" onclick={() => nav.root({ name: "files" })}><Icon name="files" size={18} /><span>Files</span><Icon name="arrowRight" size={13} /></button>
+      </nav>
+      <div class="pane">
       <div class="cols">
         <div>
-          <section bind:this={sections.look}>
+          <section class:shown={shown === "look"}>
             <div class="caption">Look</div>
             <div class="pics wide-row" role="radiogroup" aria-label="Theme">
               {#each THEMES as t (t.key)}
@@ -446,7 +371,7 @@
             </div>
           </section>
 
-          <section bind:this={sections.guided}>
+          <section class:shown={shown === "guided"}>
             <div class="caption">Guided View</div>
             <div class="row">
               <div class="lbl">Start books in Guided View<small>Press V in a book to switch</small></div>
@@ -495,7 +420,7 @@
         </div>
 
         <div>
-          <section bind:this={sections.reading}>
+          <section class:shown={shown === "reading"}>
             <div class="caption">Reading</div>
             <div class="row">
               <div class="lbl">Page brightness<small>For dim or faded scans · {prefs.brightness}%</small></div>
@@ -558,7 +483,7 @@
             {/each}
           </section>
 
-          <section bind:this={sections.library}>
+          <section class:shown={shown === "library"}>
             <div class="caption">Library</div>
             <div class="row">
               <div class="lbl">
@@ -627,77 +552,8 @@
       </div>
 
 
-      <!-- Your files: what's missing, and everything done to them. Full width: the log is long. -->
       <div class="cols">
-        <section class="wide files-sec" bind:this={sections.files}>
-          <div class="caption">Files</div>
-          <div class="files-cols">
-            <div>
-            <div class="row open">
-              <div class="lbl">Missing files<small>Books whose files aren't where they were. Their place, bookmarks and details are kept for 30 days, and they come back by themselves if the files turn up again, even in another folder.</small></div>
-              <button class="link" onclick={rescan} disabled={lib.scanning}>Look again</button>
-            </div>
-            {#if !missingItems.length}
-              <p class="fine quiet">Nothing's missing.</p>
-            {:else}
-              {#each missingItems.slice(0, 30) as m (m.id)}
-                <div class="row book">
-                  <div class="lbl">
-                    {m.label}
-                    <small class="fine">
-                      {m.series} · {m.reason === "deleted" ? `deleted ${when(m.since)}` : `missing since ${when(m.since)}`} · kept until {new Date(m.until * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                    </small>
-                  </div>
-                  <div class="ctl">
-                    {#if m.reason === "deleted"}<button class="link" onclick={() => restoreMissing(m)}>Put back</button>{/if}
-                    <button class="link" onclick={() => forgetMissing(m)}>Forget it</button>
-                  </div>
-                </div>
-              {/each}
-              {#if missingItems.length > 30}<p class="fine more">and {missingItems.length - 30} more</p>{/if}
-            {/if}
-            </div>
-            <div>
-            <div class="row open">
-              <div class="lbl">File changes<small>Every file AionComics added to your comics folder, moved, or put in the Recycle Bin. It never renames or overwrites anything.</small></div>
-            </div>
-            {#if !logItems.length}
-              <p class="fine quiet">Nothing yet. Books you add, move or delete here are listed as it happens.</p>
-            {:else}
-              <div class="filters" role="radiogroup" aria-label="Show">
-                {#each [["all", "All"], ["added", "Added"], ["moved", "Moved"], ["binned", "Recycle Bin"], ["restored", "Put back"]] as [k, label] (k)}
-                  <button class:on={logFilter === k} role="radio" aria-checked={logFilter === k} onclick={() => (logFilter = k as typeof logFilter)}>{label}</button>
-                {/each}
-              </div>
-              {#each logDays as d (d.day)}
-                <p class="day">{d.day}</p>
-                {#each d.items as e (e.id)}
-                  <div class="row book log">
-                    <span class="lic"><Icon name={LOG_ICON[e.action]} size={15} /></span>
-                    <div class="lbl">
-                      {logLine(e)}
-                      <small class="fine">
-                        {new Date(e.at * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {e.action === "moved" ? "to" : "in"} {placeOf(e.path)}{e.fromPath ? ` · ${e.action === "moved" ? "was in" : "from"} ${placeOf(e.fromPath)}` : ""}{e.size ? ` · ${bytes(e.size)}` : ""}{e.undone ? " · undone" : ""}
-                      </small>
-                    </div>
-                    <div class="ctl">
-                      {#if (e.action === "binned" || e.action === "moved") && !e.undone}<button class="link" onclick={() => undoEntry(e)}>Undo</button>{/if}
-                      {#if e.action === "added" || e.action === "restored" || (e.action === "moved" && !e.undone)}<button class="link" onclick={() => api.revealPath(e.path)}>Show</button>{/if}
-                    </div>
-                  </div>
-                {/each}
-              {/each}
-              {#if logShown.length > 8}
-                <button class="link more" onclick={() => (logAll = !logAll)}>{logAll ? "Show fewer" : `Show all ${logShown.length}`}</button>
-              {/if}
-            {/if}
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <div class="cols">
-        <section class="wide" bind:this={sections.keys}>
+        <section class="wide" class:shown={shown === "keys"}>
           <div class="caption">Keyboard</div>
           <div class="keybar">
             <label class="find">
@@ -732,7 +588,7 @@
 
       <div class="cols">
         <div>
-          <section bind:this={sections.updates}>
+          <section class:shown={shown === "updates"}>
             <div class="caption">Updates</div>
             <div class="row">
               <div class="lbl">
@@ -780,11 +636,11 @@
             </div>
           </section>
 
-          <section bind:this={sections.details}>
-            <div class="caption">Details</div>
+          <section class:shown={shown === "details"}>
+            <div class="caption">Comic Vine</div>
             <form class="row" onsubmit={(e) => (e.preventDefault(), cvKey.trim() && saveKey(cvKey))}>
               <div class="lbl">
-                Comic Vine
+                Your key
                 <small class="fine">free key at <button type="button" class="url" title="Open in your browser" onclick={() => api.cvOpenSite()}>comicvine.gamespot.com/api</button></small>
               </div>
               <div class="ctl">
@@ -827,7 +683,7 @@
           </section>
 
           <!-- Reading progress, bookmarks, panel edits and metadata, copied once a day. -->
-          <section bind:this={sections.backups}>
+          <section class:shown={shown === "backups"}>
             <div class="caption">Backups</div>
             <div class="row">
               <div class="lbl">
@@ -879,7 +735,7 @@
 
         <div>
           <!-- Reading from a phone, tablet or another computer, in its web browser (see remote.rs). -->
-          <section bind:this={sections.remote}>
+          <section class:shown={shown === "remote"}>
             <div class="caption">Other devices</div>
             <div class="row">
               <div class="lbl">Read on another device<small>A phone, tablet or another computer, in its web browser, while AionComics is open here</small></div>
@@ -914,7 +770,7 @@
             {/if}
           </section>
 
-          <section bind:this={sections.storage}>
+          <section class:shown={shown === "storage"}>
             <div class="caption">Storage</div>
             <div class="meter big">
               <div class="used">
@@ -958,6 +814,9 @@
         </div>
       </div>
 
+      </div>
+      </div>
+
       <div class="about fine">
         AionComics {version} · Your data is kept in {s.dataDir}
         <button class="ico" title="Open this folder" aria-label="Open this folder" onclick={() => api.openDataFolder()}><Icon name="folder" size={14} /></button>
@@ -970,7 +829,7 @@
     padding: 0 0 120px;
   }
 
-  /* The heading in a frame, like a collection's name, with a jump to each section. */
+  /* The heading in a frame, like a collection's name. */
   .top {
     position: relative;
     margin: 64px var(--pad) 0;
@@ -994,30 +853,77 @@
     font: 400 var(--t-hero)/0.82 var(--display);
     letter-spacing: 0.01em;
   }
-  .jump {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .jump button {
+  /* The sections down the left; the one picked fills the right. */
+  .split {
     display: grid;
-    justify-items: center;
-    gap: 7px;
-    width: 74px;
-    padding: 10px 0 8px;
+    grid-template-columns: 220px minmax(0, 760px);
+    gap: 56px;
+    align-items: start;
+    margin: 36px var(--pad) 0;
+  }
+  .list {
+    position: sticky;
+    top: 84px;
+    display: grid;
+    gap: 2px;
+  }
+  .list button {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
     color: var(--text-2);
-    font-size: 12px;
-    border-radius: 4px;
+    font-size: 14px;
+    text-align: left;
     transition:
       color var(--quick),
       background var(--quick);
   }
-  .jump button:hover {
+  .list button:hover {
     color: var(--text);
+    background: rgb(var(--fg) / 0.05);
   }
-  .jump button.on {
+  .list button.on {
     color: var(--text);
-    background: rgb(var(--fg) / 0.07);
+    background: rgb(var(--fg) / 0.09);
+  }
+  .list button :global(svg) {
+    flex: none;
+  }
+  .list .go :global(svg:last-child) {
+    margin-left: auto;
+    opacity: 0.6;
+  }
+  .list hr {
+    margin: 10px 14px;
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .pane section:not(.shown) {
+    display: none;
+  }
+  .pane .cols,
+  .pane .cols > div {
+    display: contents;
+  }
+  .pane section {
+    margin-top: 0;
+  }
+  /* A narrow window: the list runs across the top. */
+  @media (max-width: 900px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 24px;
+    }
+    .list {
+      position: static;
+      display: flex;
+      flex-wrap: wrap;
+    }
+    .list hr {
+      display: none;
+    }
   }
 
   /* Two columns, each a stack, so a short section leaves no hole beside a long one. */
@@ -1029,18 +935,6 @@
   }
   .wide {
     grid-column: 1 / -1;
-  }
-  /* Files: what's missing beside the log of changes. */
-  .files-cols {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
-    gap: 0 56px;
-    align-items: start;
-  }
-  .quiet {
-    margin: 2px 0 14px;
-    color: var(--text-3);
-    font-size: 13px;
   }
   section {
     margin-top: 44px;
@@ -1078,51 +972,11 @@
   .row.book .lbl {
     flex: 1;
   }
-  .row.book .ctl {
-    display: flex;
-    gap: 14px;
-  }
-  .row.book .ctl .link,
   .more {
     font-size: 13px;
   }
   .more {
     margin: 6px 0 4px;
-  }
-  .filters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 0 0 4px;
-  }
-  .filters button {
-    padding: 5px 12px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    color: var(--text-2);
-    font-size: 12px;
-  }
-  .filters button.on {
-    border-color: var(--text);
-    background: var(--text);
-    color: var(--bg);
-  }
-  .day {
-    margin: 14px 0 0;
-    color: var(--text-3);
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-  .lic {
-    display: grid;
-    place-items: center;
-    flex: none;
-    width: 30px;
-    height: 30px;
-    border-radius: 50%;
-    background: rgb(var(--fg) / 0.06);
-    color: var(--text-2);
   }
   .thumb {
     flex: none;
