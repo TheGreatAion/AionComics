@@ -218,16 +218,18 @@ await wait(1500);
 await c.check("B2 undo bar after deleting");
 const missing = await inv("missing_list");
 ok("kept as missing", missing.filter((m) => m.reason === "deleted").length === 2);
-// Settings: missing files and the file log.
+// The Files page, from Settings: the drive, missing books and the file log.
 await c.clickText("header button", "^Settings");
 await wait(1500);
-await q(`[...document.querySelectorAll(".row.open")].find((r) => /Missing files/.test(r.innerText))?.scrollIntoView({ block: "start" }); window.scrollBy(0, -90); 1`);
-await wait(700);
+await c.check("B3 settings");
+ok("Settings shows one section, with Files as a page of its own", (await q(`[...document.querySelectorAll("section")].filter((s) => s.offsetParent !== null).length`)) === 1 && !(await q(`[...document.querySelectorAll("section")].some((s) => /Missing books|File changes/.test(s.innerText))`)));
+await c.clickText("nav.list button", "Files");
+await until(() => q(`/Missing books/.test(document.querySelector("main")?.innerText ?? "")`), 10000);
+await wait(800);
 await away();
-await c.check("B3 settings missing files");
-await q(`[...document.querySelectorAll(".row.open")].find((r) => /File changes/.test(r.innerText))?.scrollIntoView({ block: "start" }); window.scrollBy(0, -90); 1`);
-await wait(500);
-await c.check("B4 settings file changes");
+await c.check("B4 files page");
+const filesText = await q(`document.querySelector("main").innerText`);
+ok("the Files page shows the drive, the Recycle Bin, the missing books and the changes", /Drive/i.test(filesText) && /Recycle Bin/i.test(filesText) && /Batman/.test(filesText) && /to the Recycle Bin/.test(filesText), filesText.slice(0, 400));
 const undoB = await inv("queue_undo", { job: delJob.id, entry: null, title: "Batman" });
 const ub = await settled(undoB);
 ok("put back from the Recycle Bin", ub.outcome.restored === 2, JSON.stringify(ub.outcome.failed));
