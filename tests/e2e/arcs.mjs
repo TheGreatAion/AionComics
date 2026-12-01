@@ -50,9 +50,11 @@ const MISSING = {
     { issueId: "00", number: "0", name: "Prologue", date: "2011-12-01", image: null },
   ],
 };
+let realArcs = false;
 // The series view is real except for its Comic Vine match, which the test copy hasn't got.
 await c.intercept(async (cmd, args) => {
   if (cmd === "cv_arc") return { ok: true, body: args.name === "The Zoo" || args.name === '"Saga" The Zoo' ? ARC : null };
+  if (cmd === "series_arcs" && realArcs) return null;
   if (cmd === "series_arcs") return { ok: true, body: args.seriesId === saga.id ? [[sb[0].id, '"Saga" The Zoo'], [sb[1].id, '"Saga" The Zoo']] : [] };
   if (cmd === "cv_missing") return { ok: true, body: args.seriesId === saga.id ? MISSING : null };
   if (cmd === "series" && args.id === saga.id) return { ok: true, body: { ...view, cvVolumeId: "900" } };
@@ -127,8 +129,40 @@ ok("and stays hidden", (await q(`document.querySelectorAll(".card.ghost").length
 await q(`document.querySelector(".arcs .arc-card").click(); 1`);
 await until(() => q(`!!document.querySelector(".arc .order .part")`), 10000);
 ok("the card opens the arc's reading order", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");
-await q(`history.back(); 1`);
+await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
 await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
+await wait(500);
 await c.clickText(".cvbar .sw", "Show missing");
+
+// 3. Naming an arc by hand for picked books (Comic Vine has none for them, say).
+realArcs = true;
+await q(`document.querySelector('[aria-label="Pick books"]').click(); 1`);
+await wait(300);
+await c.clickText('[aria-label="Picked books"] .link', "Pick all");
+await wait(300);
+await q(`document.querySelector('[aria-label="Picked books"] [aria-label="Story arc"]').click(); 1`);
+await until(() => q(`!!document.querySelector(".arcsheet .as-input")`), 5000);
+ok("the box is for both books, in order", /2 books/.test(await q(`document.querySelector(".arcsheet h2").textContent`)) && /#1 to #2/.test(await q(`document.querySelector(".as-head .fine").textContent`)));
+await q(`(() => { const i = document.querySelector(".as-input"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, "Agent of the Shinigami"); i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`);
+await wait(200);
+await away();
+await c.check("A5 naming an arc");
+await c.clickText(".as-foot .pill", "Name it");
+await until(() => q(`!document.querySelector(".arcsheet")`), 5000);
+const m2 = await inv("comic_meta", { id: sb[1].id });
+ok("saved as part 2 of 2, by hand", m2.fields.story_arc === "Agent of the Shinigami" && m2.fields.arc_number === "2" && m2.fields.arc_count === "2" && m2.edited.includes("story_arc"), JSON.stringify([m2.fields.story_arc, m2.fields.arc_number, m2.fields.arc_count]));
+await until(() => q(`/Agent of the Shinigami/.test(document.querySelector(".arcs")?.textContent ?? "")`), 5000);
+ok("the series shows it", /Agent of the Shinigami/.test(await q(`document.querySelector(".arcs")?.textContent ?? ""`)));
+ok("the picks are done", !(await q(`!!document.querySelector('[aria-label="Picked books"]')`)));
+// Taken off again from one book's menu.
+await q(`document.querySelector('[data-book="${sb[0].id}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 500, clientY: 400 })); 1`);
+await wait(300);
+await c.clickText(".menu button, [role=menuitem]", "^Story arc");
+await until(() => q(`!!document.querySelector(".arcsheet")`), 5000);
+ok("one book's box has its arc filled in", (await q(`document.querySelector(".as-input").value`)) === "Agent of the Shinigami");
+await c.clickText(".as-foot .link", "Use Comic Vine");
+await until(() => q(`!document.querySelector(".arcsheet")`), 5000);
+const m1 = await inv("comic_meta", { id: sb[0].id });
+ok("taken back off that book", !m1.fields.story_arc && !m1.edited.includes("story_arc"), JSON.stringify(m1.fields.story_arc));
 console.log(fails ? `${fails} failed` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 3));
 process.exit(0);

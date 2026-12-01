@@ -1516,6 +1516,11 @@ pub struct ArcView {
     pub parts: Vec<ArcPart>,
 }
 
+/// An arc's name without the series Comic Vine files it under ('"Bleach" Soul Society').
+fn without_series(n: &str) -> &str {
+    n.strip_prefix('"').and_then(|r| r.split_once('"')).map(|(_, rest)| rest.trim_start()).unwrap_or(n)
+}
+
 /// The arc's id on Comic Vine: from a book here that has it, else by its name.
 fn arc_id(client: &Client, conn: &Connection, name: &str) -> Result<Option<String>> {
     let kept: Option<String> = conn
@@ -1532,7 +1537,15 @@ fn arc_id(client: &Client, conn: &Connection, name: &str) -> Result<Option<Strin
     // Comic Vine's filter takes no commas in a value.
     let body = client.get("story_arcs", &[("filter", format!("name:{}", name.replace(',', " "))), ("field_list", "id,name".into()), ("limit", "20".into())], 30, false)?;
     let list: Vec<(String, String)> = results(&body).filter_map(|a| Some((s(a, "id")?, s(a, "name")?))).collect();
-    Ok(list.iter().find(|(_, n)| norm_name(n) == norm_name(name)).or(list.first()).map(|(id, _)| id.clone()))
+    // The same name, or the same once the series it's filed under is set aside ('"Bleach" Soul
+    // Society' for "Soul Society"). A name only part of theirs is too loose a match to show.
+    let bare = |n: &str| norm_name(without_series(n));
+    let want = norm_name(name);
+    Ok(list
+        .iter()
+        .find(|(_, n)| norm_name(n) == want)
+        .or_else(|| list.iter().find(|(_, n)| bare(n) == bare(name)))
+        .map(|(id, _)| id.clone()))
 }
 
 /// A story arc's parts in reading order, with the books here among them. None when Comic Vine
@@ -1911,6 +1924,21 @@ mod tests {
                 { "id": 1001, "issue_number": "1", "volume": { "name": "Absolute Batman" }, "cover_date": "2024-12-01" },
             ]}),
         );
+        assert_eq!(without_series("\"Bleach\" Soul Society"), "Soul Society");
+        assert_eq!(without_series("Soul Society"), "Soul Society");
+        // A name that only partly matches theirs isn't taken for it.
+        put(
+            "story_arcs",
+            &[("filter", "name:Zoo".into()), ("field_list", "id,name".into()), ("limit", "20".into())],
+            json!({ "results": [ { "id": 49, "name": "Zoo Story" }, { "id": 50, "name": "The Zoo" } ] }),
+        );
+        assert_eq!(arc_id(&client, &conn, "Zoo").unwrap().as_deref(), Some("50"));
+        put(
+            "story_arcs",
+            &[("filter", "name:Agent".into()), ("field_list", "id,name".into()), ("limit", "20".into())],
+            json!({ "results": [ { "id": 7, "name": "Secret Agent Man" } ] }),
+        );
+        assert_eq!(arc_id(&client, &conn, "Agent").unwrap(), None);
         let arc = arc_view(&client, &conn, "The Zoo").unwrap().unwrap();
         assert_eq!((arc.id.as_str(), arc.name.as_str(), arc.publisher.as_deref()), ("50", "The Zoo", Some("DC Comics")));
         let parts: Vec<(usize, Option<&str>, Option<&str>, Option<i64>)> =

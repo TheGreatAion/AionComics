@@ -805,6 +805,8 @@ export const api = {
   /** Look for those books on Comic Vine: a proposal for each. */
   cvFindOthers: (seriesId: number) => call<CvOtherBook[]>("cv_find_others", { seriesId }),
   /** Each book's story arc in a series, for the books that have one: [book id, arc]. */
+  /** Name the arc these books are in, by hand, as parts 1 to n in this order; null takes it back off. */
+  nameArc: (ids: number[], arc: string | null) => call<void>("name_arc", { ids, arc }),
   seriesArcs: (seriesId: number) => call<[number, string][]>("series_arcs", { seriesId }),
   /** A story arc's reading order on Comic Vine, with the books here among it (null if unknown). */
   cvArc: (name: string) => call<CvArc | null>("cv_arc", { name }),
