@@ -587,6 +587,22 @@
   let mbFor = $state<number | null>(null);
   let mbRelated = $state<MbRelated[]>([]);
   let mbMore = $state(false);
+  // Related series stay folded until opened; the choice is remembered.
+  let relatedOpen = $state(
+    (() => {
+      try {
+        return localStorage.getItem("aion.relatedOpen") === "1";
+      } catch {
+        return false;
+      }
+    })(),
+  );
+  function toggleRelated() {
+    relatedOpen = !relatedOpen;
+    try {
+      localStorage.setItem("aion.relatedOpen", relatedOpen ? "1" : "0");
+    } catch {}
+  }
   function showMb(sid: number, a: MbSeriesAbout) {
     mb = a;
     mbFor = sid;
@@ -1175,9 +1191,16 @@
         {/if}
       </section>
       {#if mbRelated.length}
+        {@const mine = mbRelated.filter((r) => r.seriesId)}
+        <!-- Folded away by default: a line that opens the row, so it doesn't crowd the books. -->
         <section class="mb-related" aria-label="Related series">
-          <div class="mb-h"><h2>Related series</h2><span class="fine">{mbRelated.filter((r) => r.seriesId).length} in your library</span></div>
-          <div class="mb-row">
+          <button class="mb-fold" aria-expanded={relatedOpen} onclick={toggleRelated}>
+            <span class="mb-chev" class:open={relatedOpen}><Icon name="chevronRight" size={14} /></span>
+            Related series · {mbRelated.length}
+            {#if mine.length}<span class="fine">· {mine.length === 1 ? `${mine[0].title} is in your library` : `${mine.length} in your library`}</span>{/if}
+          </button>
+          {#if relatedOpen}
+          <div class="mb-row" transition:slide={{ duration: motionMs(160, 240) }}>
             {#each mbRelated as r (r.id)}
               {@const sub = r.seriesId ? "In your library" : [r.year, kindName(r.kind), "not in your library"].filter(Boolean).join(" · ")}
               {#if r.seriesId}
@@ -1194,6 +1217,7 @@
               {/if}
             {/each}
           </div>
+          {/if}
         </section>
       {/if}
       <p class="mb-credit fine">
@@ -1912,8 +1936,7 @@
     grid-template-columns: minmax(0, 1fr) 300px;
     gap: 18px 48px;
   }
-  .mb-about h2,
-  .mb-h h2 {
+  .mb-about h2 {
     font: 400 26px/1 var(--display);
     letter-spacing: 0.04em;
     color: var(--text);
@@ -1969,16 +1992,31 @@
     font-size: 12px;
   }
   .mb-related {
-    margin: 26px var(--pad) 8px;
+    margin: 22px var(--pad) 0;
   }
-  .mb-h {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
-    margin-bottom: 14px;
+  .mb-fold {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-2);
+    font-size: 14px;
+    transition: color var(--quick);
+  }
+  .mb-fold:hover {
+    color: var(--text);
+  }
+  .mb-fold .fine {
     color: var(--text-3);
   }
+  .mb-chev {
+    display: inline-flex;
+    transition: transform var(--quick);
+  }
+  .mb-chev.open {
+    transform: rotate(90deg);
+  }
   .mb-row {
+    padding-top: 16px;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
     gap: 20px 18px;
