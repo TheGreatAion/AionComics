@@ -443,6 +443,8 @@
       { label: "Read as", items: readAsItems(data.reading, (r) => api.setSeriesReading(sid, r)) },
       "separator",
       { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", action: findOnCv },
+      // Annuals, specials and trades: Comic Vine series of their own, which matching the series can't reach.
+      { label: "Find annuals, specials and trades…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, others: true }) },
       { label: "Show in Explorer", action: () => first && api.reveal(first.id) },
       "separator",
       { label: "Move to another library…", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },

@@ -414,6 +414,19 @@ export interface CvBookExtras {
   firsts: { name: string; image: string | null }[];
 }
 
+/** A book a series' own Comic Vine match leaves out (an annual, a special, a trade), with what was found for it. */
+export type CvOtherBook = {
+  comicId: number;
+  label: string;
+  kind: string;
+  fileName: string;
+  /** What it was looked for by, to search again from. */
+  query: string;
+  volume: CvVolume | null;
+  issue: CvIssue | null;
+  confidence: "sure" | "check" | "none";
+};
+
 export interface CvProposal {
   comicId: number;
   label: string;
@@ -767,6 +780,11 @@ export const api = {
     call<number>("cv_apply_book", { comicId, volumeId, issueId }),
   /** Some books of a series, picked on its page: the rest of the series is left as it is. */
   cvApplyBooks: (volumeId: string, pairs: { comicId: number; issueId: string | null }[]) => call<number>("cv_apply_books", { volumeId, pairs }),
+  /** How many of a series' books its own match leaves out (annuals, specials, trades). */
+  cvOtherCount: (seriesId: number) => call<number>("cv_other_count", { seriesId }),
+  /** Look for those books on Comic Vine: a proposal for each. */
+  cvFindOthers: (seriesId: number) => call<CvOtherBook[]>("cv_find_others", { seriesId }),
+  cvApplyOthers: (pairs: { comicId: number; volumeId: string; issueId: string | null }[]) => call<number>("cv_apply_others", { pairs }),
   setUserPanels: (id: number, page: number, panels: Panel[] | null) =>
     call<void>("set_user_panels", { id, page, panels }),
   toggleBookmark: (id: number, page: number) => call<boolean>("toggle_bookmark", { id, page }),

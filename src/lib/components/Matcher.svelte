@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, paragraphs, shortDate, unitWord, type CvIssue, type CvProposal, type CvVolume } from "$lib/api";
+  import { api, paragraphs, shortDate, unitWord, type CvIssue, type CvOtherBook, type CvProposal, type CvVolume } from "$lib/api";
   import { lib, nav, sheets } from "$lib/state.svelte";
   import { untrack } from "svelte";
   import Cover from "./Cover.svelte";
@@ -9,6 +9,7 @@
   // which issue each book is. Confident pairs are filled in; only the uncertain ones need a look.
   // With `comicId`, just that one book: pick its Comic Vine series, then its issue from the list.
   // With `comicIds`, just those books (picked on the series page); the rest are left as they are.
+  // With `others`, straight to the series' other books: annuals, specials and trades.
   let {
     seriesId,
     isManga,
@@ -17,11 +18,13 @@
     comicIds,
     label,
     count,
-  }: { seriesId: number; isManga: boolean; name: string; comicId?: number; comicIds?: number[]; label?: string; count?: number } = $props();
+    others = false,
+  }: { seriesId: number; isManga: boolean; name: string; comicId?: number; comicIds?: number[]; label?: string; count?: number; others?: boolean } = $props();
   const single = untrack(() => comicId != null);
   const some = untrack(() => (!single && comicIds?.length ? comicIds : null));
 
-  let step = $state<"search" | "review" | "done">("search");
+  const onlyOthers = untrack(() => others && !single && !some);
+  let step = $state<"search" | "review" | "done" | "others">(untrack(() => (onlyOthers ? "others" : "search")));
   // Start from the folder name without scene tags like "(2015) (Digital)".
   let query = $state(untrack(() => name.replace(/\s*[([][^)\]]*[)\]]/g, "").trim()));
   let volumes = $state<CvVolume[]>([]);
@@ -61,7 +64,7 @@
     }
   }
   // Search straight away with the starting name.
-  search(untrack(() => query));
+  if (!onlyOthers) search(untrack(() => query));
 
   async function next() {
     if (!chosen) return;
@@ -175,6 +178,55 @@
   let lookAt = $state<string | null>(null);
   const seen = $derived(byId.get(lookAt ?? rows[0]?.issueId ?? "") ?? null);
 
+  // ---- the other books: annuals, specials and trades, each in a Comic Vine series of its own ----
+  type OtherRow = CvOtherBook & { use: boolean; open: boolean; q: string; found: CvVolume[] | null; list: CvIssue[] | null };
+  const KIND: Record<string, string> = { annual: "Annual", special: "Special", volume: "Trade", collection: "Collection", deluxe: "Deluxe", omnibus: "Omnibus" };
+  let otherRows = $state<OtherRow[]>([]);
+  let otherCount = $state(0);
+  let othersSaved = $state<number | null>(null);
+  let lookedForOthers = $state(false);
+  // Once a series is matched: whether it has books its match left out, to offer them.
+  $effect(() => {
+    if (step === "done" && !single && !some && othersSaved === null) api.cvOtherCount(seriesId).then((n) => (otherCount = n)).catch(() => {});
+  });
+  async function findOthers() {
+    step = "others";
+    othersSaved = null;
+    const r = await run("Looking them up", () => api.cvFindOthers(seriesId));
+    lookedForOthers = true;
+    if (!r) return;
+    otherRows = r.map((o) => ({ ...o, use: o.confidence !== "none" && !!o.issue, open: false, q: o.query, found: null, list: null }));
+  }
+  async function openOther(o: OtherRow) {
+    o.open = !o.open;
+    if (o.open && o.volume && !o.list) o.list = (await run("Loading", () => api.cvVolumeIssues(o.volume!.id))) ?? null;
+  }
+  async function searchOther(o: OtherRow) {
+    const r = await run("Searching", () => api.cvSearch(seriesId, o.q));
+    if (r) o.found = r.volumes.filter((v) => !v.language).slice(0, 8);
+  }
+  async function pickOther(o: OtherRow, v: CvVolume) {
+    const list = await run("Loading", () => api.cvVolumeIssues(v.id));
+    if (!list) return;
+    const n = o.label.match(/\d+(?:\.\d+)?/)?.[0];
+    o.volume = v;
+    o.list = list;
+    o.issue = (n ? list.find((i) => i.number && Number(i.number) === Number(n)) : undefined) ?? list[0] ?? null;
+    o.confidence = "check";
+    o.use = !!o.issue;
+    o.found = null;
+  }
+  const otherReady = $derived(otherRows.filter((o) => o.use && o.volume && o.issue));
+  async function saveOthers() {
+    const pairs = otherReady.map((o) => ({ comicId: o.comicId, volumeId: o.volume!.id, issueId: o.issue!.id }));
+    const n = await run("Saving", () => api.cvApplyOthers(pairs));
+    if (n === undefined) return;
+    othersSaved = n;
+    step = "done";
+    lib.version++;
+  }
+  if (onlyOthers) findOthers();
+
   const close = () => (sheets.matching = null);
 
   function onkey(e: KeyboardEvent) {
@@ -189,10 +241,12 @@
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="sheet" class:wide={step === "search" || (step === "review" && single)} class:finished={step === "done"} role="dialog" aria-label="Find on Comic Vine">
+  <div class="sheet" class:wide={step === "search" || step === "others" || (step === "review" && single)} class:finished={step === "done"} role="dialog" aria-label="Find on Comic Vine">
     <header>
       <h2>
-        {#if step === "done"}{saved ? "Matched" : "Not matched"}
+        {#if step === "done" && othersSaved !== null}{othersSaved ? "Matched" : "Not matched"}
+        {:else if step === "others"}Other books in {name}
+        {:else if step === "done"}{saved ? "Matched" : "Not matched"}
         {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : some ? `Find ${some.length} ${unit(some.length)} on Comic Vine` : "Find on Comic Vine"}{/if}
       </h2>
       {#if step === "review" && !single}
@@ -274,6 +328,55 @@
           {/if}
         </div>
       </div>
+    {:else if step === "others"}
+      <!-- The books matching the series can't reach, each with the Comic Vine series and issue found for it. -->
+      <p class="intro fine">Annuals, specials and many trades are series of their own on Comic Vine, so matching {name} can't reach them. Here's what was found for each.</p>
+      {#if busy && !otherRows.length}
+        <div class="wait" title={busy}><span class="spin"><Icon name="rescan" size={22} stroke={1.2} /></span></div>
+        <p class="empty">Looking them up on Comic Vine, about a second each…</p>
+      {:else if lookedForOthers && !otherRows.length && !error}
+        <p class="empty">Nothing else in this series needs details.</p>
+      {/if}
+      <div class="pairs others">
+        {#each otherRows as o (o.comicId)}
+          {@const pic = o.issue?.image ?? o.volume?.image}
+          <div class="other" class:none={!o.volume} class:check={o.confidence === "check"}>
+            <input type="checkbox" bind:checked={o.use} disabled={!o.issue} aria-label="Use this for {o.label}" />
+            <Cover id={o.comicId} width={40} />
+            <span class="local">{o.label}<span class="section">{KIND[o.kind] ?? o.kind}</span></span>
+            <span class="arrow">→</span>
+            {#if pic}<img src={pic} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
+            <span class="cvname">
+              {#if o.volume}
+                {o.volume.name}
+                <span class="fine dim">{[o.volume.startYear, o.issue?.number ? `#${o.issue.number}` : null, o.issue?.name].filter(Boolean).join(" · ")}</span>
+              {:else}
+                <span class="fine dim">Not found on Comic Vine</span>
+              {/if}
+            </span>
+            <button class="link" onclick={() => openOther(o)}>{o.open ? "Close" : "Change"}</button>
+          </div>
+          {#if o.open}
+            <div class="change">
+              {#if o.list && o.list.length > 1}
+                <select value={o.issue?.id ?? ""} aria-label="Issue for {o.label}" onchange={(e) => ((o.issue = o.list?.find((i) => i.id === (e.currentTarget as HTMLSelectElement).value) ?? null), (o.use = !!o.issue))}>
+                  {#each o.list as i (i.id)}<option value={i.id}>{issueLabel(i)}</option>{/each}
+                </select>
+              {/if}
+              <form class="search small" onsubmit={(e) => (e.preventDefault(), searchOther(o))}>
+                <input bind:value={o.q} placeholder="Search Comic Vine" spellcheck="false" />
+                <button class="ico" title="Search" aria-label="Search" disabled={!!busy}><Icon name="search" size={16} /></button>
+              </form>
+              {#each o.found ?? [] as v (v.id)}
+                <button class="hit" onclick={() => pickOther(o, v)}>
+                  {#if v.image}<img src={v.image} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
+                  <span>{v.name}<span class="fine dim">{[v.startYear, v.publisher, v.count ? `${v.count} ${v.count === 1 ? "issue" : "issues"}` : null].filter(Boolean).join(" · ")}</span></span>
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/each}
+      </div>
     {:else if step === "review" && single}
       {@const row = rows[0]}
       <!-- The one book, and the issues of the chosen series to say which it is. -->
@@ -341,7 +444,15 @@
       {@const paired = rows.filter((r) => r.issueId)}
       {@const series = chosen ? [chosen.name, chosen.startYear, chosen.publisher].filter(Boolean).join(" · ") : ""}
       <div class="result">
-        {#if single}
+        {#if othersSaved !== null}
+          {@const got = otherReady}
+          <h3 class="what">{othersSaved} other {othersSaved === 1 ? "book" : "books"} matched</h3>
+          <div class="meta">Annuals, specials and trades, each to its own series on Comic Vine</div>
+          <div class="strip done-strip">
+            {#each got.slice(0, 9) as o (o.comicId)}<Cover id={o.comicId} width={62} />{/each}
+            {#if got.length > 9}<span class="more">+{got.length - 9}</span>{/if}
+          </div>
+        {:else if single}
           {@const row = rows[0]}
           {@const issue = row?.issueId ? byId.get(row.issueId) : null}
           <div class="both">
@@ -373,8 +484,11 @@
           <h3 class="what">Its {unit(2)} aren't paired with Comic Vine</h3>
           <div class="meta">{series}</div>
         {/if}
-        {#if saved}
+        {#if saved || othersSaved}
           <p class="next"><Icon name="fetch" size={14} />Credits, characters and story arcs fill in by themselves over the next few minutes.</p>
+        {/if}
+        {#if othersSaved === null && !single && !some && otherCount}
+          <button class="btn ghost others-btn" onclick={findOthers}>Find the other {otherCount} {otherCount === 1 ? "book" : "books"}: annuals, specials and trades</button>
         {/if}
       </div>
     {/if}
@@ -402,6 +516,8 @@
           <!-- Saving with nothing paired is how a wrong match is undone. -->
           <button class="btn" disabled={!rows.length || !!busy} onclick={save}>Save {matched}</button>
         {/if}
+      {:else if step === "others"}
+        <button class="btn" disabled={!otherReady.length || !!busy} onclick={saveOthers}>Save {otherReady.length}</button>
       {:else}
         <button class="btn" onclick={close}>Done</button>
       {/if}
@@ -410,6 +526,81 @@
 </div>
 
 <style>
+  /* The other books: a row each, and a search under it to change what was found. */
+  .intro {
+    margin: 4px 0 0;
+    color: var(--text-3);
+    font-size: 13px;
+  }
+  .other {
+    display: grid;
+    grid-template-columns: 18px 40px minmax(110px, 190px) 18px 30px minmax(0, 1fr) auto;
+    gap: 14px;
+    align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid #1c1c1c;
+  }
+  .other.none {
+    opacity: 0.75;
+  }
+  .other img,
+  .hit img {
+    width: 30px;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+  }
+  .other.check .cvname {
+    color: var(--text-2);
+  }
+  .cvname {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .cvname .dim {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .other .link {
+    font-size: 13px;
+  }
+  .change {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 10px 186px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: rgb(var(--fg) / 0.04);
+  }
+  .change select {
+    max-width: 100%;
+  }
+  .search.small input {
+    font-size: 13px;
+  }
+  .hit {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 6px;
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 13px;
+    text-align: left;
+  }
+  .hit span {
+    display: grid;
+    gap: 2px;
+  }
+  .hit:hover {
+    background: rgb(var(--fg) / 0.06);
+  }
+  .others-btn {
+    margin-top: 18px;
+  }
   .issues {
     overflow-y: auto;
     display: flex;

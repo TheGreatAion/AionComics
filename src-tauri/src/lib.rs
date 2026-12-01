@@ -1913,6 +1913,38 @@ async fn cv_apply_book(state: State<'_, Shared>, comic_id: i64, volume_id: Strin
     .map_err(err)
 }
 
+/// How many of a series' books its own Comic Vine match leaves out (annuals, specials, trades).
+#[tauri::command(async)]
+fn cv_other_count(state: State<Shared>, series_id: i64) -> CmdResult<usize> {
+    cv::other_count(&state.conn.lock().unwrap(), series_id).map_err(err)
+}
+
+/// Look for a series' annuals, specials and trades on Comic Vine: a proposal for each.
+#[tauri::command]
+async fn cv_find_others(state: State<'_, Shared>, series_id: i64) -> CmdResult<Vec<cv::OtherBook>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        cv::find_others(&state.comicvine, &conn, series_id)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Save what was chosen for the other books, each to its own Comic Vine series.
+#[tauri::command]
+async fn cv_apply_others(state: State<'_, Shared>, pairs: Vec<cv::OtherPair>) -> CmdResult<usize> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        cv::apply_others(&state.comicvine, &conn, &pairs, scan::now())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
 /// Match some books of a series (picked on its page) to Comic Vine issues, without changing what
 /// the rest of the series, or the series itself, is matched to.
 #[tauri::command]
@@ -2712,6 +2744,9 @@ pub fn run() {
             cv_apply,
             cv_apply_book,
             cv_apply_books,
+            cv_other_count,
+            cv_find_others,
+            cv_apply_others,
             plan_add,
             queue_add,
             delete_check,
