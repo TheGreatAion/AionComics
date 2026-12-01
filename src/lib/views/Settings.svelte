@@ -680,10 +680,6 @@
               <div class="lbl">Read details stored in the files<small>Writers, artists and dates inside each comic</small></div>
               {@render toggle(s.options.readFileDetails, () => setOption("readFileDetails", !s!.options.readFileDetails), "Read details stored in the files")}
             </div>
-            <div class="row">
-              <div class="lbl">Manga series details from MangaBaka<small>A summary, who made it, how many volumes and related series, looked up by the series' name when you open it</small></div>
-              {@render toggle(s.options.mangaDetails, () => setOption("mangaDetails", !s!.options.mangaDetails), "Manga series details from MangaBaka")}
-            </div>
           </section>
 
           <!-- Reading progress, bookmarks, panel edits and metadata, copied once a day. -->
