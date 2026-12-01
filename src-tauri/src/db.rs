@@ -1062,7 +1062,14 @@ struct SeriesBook {
     when: Option<String>,
     /// Its file name starts with a place in a reading order.
     in_reading_order: bool,
+    /// Another edition of the series' books (colored, fan-translated…): the tab it goes under.
+    also: Option<&'static str>,
     card: ComicCard,
+}
+
+/// The tab for another edition of a series' books: "also:colored" for "Colored".
+fn also_kind(name: &str) -> String {
+    format!("also:{}", name.to_lowercase().replace(' ', "-"))
 }
 
 /// A series' books, format by format, labeled and in order within each.
@@ -1095,10 +1102,11 @@ fn series_books(conn: &Connection, id: i64, manga: bool) -> Result<Vec<SeriesBoo
         if matches!(kind, "volume" | "collection" | "deluxe" | "omnibus") {
             c.collects = editions::collects(&synopsis).or_else(|| editions::chapters(&synopsis));
         }
-        c.edition = Some(kind.to_string());
+        let also = editions::other_edition(&sec, &file, &series);
+        c.edition = Some(also.map_or_else(|| kind.to_string(), also_kind));
         // A place in a reading order isn't an issue number.
         let span = if place.is_some() { None } else { editions::span(kind, n, &synopsis, &series) };
-        books.push(SeriesBook { kind, section: sec, number: n, span, when, in_reading_order: place.is_some(), card: c });
+        books.push(SeriesBook { kind, section: sec, number: n, span, when, in_reading_order: place.is_some(), also, card: c });
     }
     // Format by format; subfolders in the order they first come; numbered books in number order.
     let format_place = |k: &str| editions::KINDS.iter().position(|x| *x == k);
@@ -1142,8 +1150,11 @@ fn story_of(books: &[SeriesBook]) -> Option<Vec<editions::Stop>> {
     if books.iter().any(|b| b.in_reading_order) {
         return None;
     }
-    let list: Vec<editions::StoryBook> =
-        books.iter().map(|b| editions::StoryBook { kind: b.kind, span: b.span, when: b.when.clone() }).collect();
+    // Another edition (colored, fan-translated…) is the same story again: it isn't part of the order.
+    let list: Vec<editions::StoryBook> = books
+        .iter()
+        .map(|b| editions::StoryBook { kind: if b.also.is_some() { "other edition" } else { b.kind }, span: b.span, when: b.when.clone() })
+        .collect();
     editions::story_order(&list)
 }
 
@@ -1161,7 +1172,7 @@ fn editions_of(conn: &Connection, id: i64, manga: bool) -> Result<Vec<Edition>> 
     }
     let mut out = Vec::new();
     for kind in editions::KINDS {
-        let mine: Vec<&SeriesBook> = books.iter().filter(|b| b.kind == kind).collect();
+        let mine: Vec<&SeriesBook> = books.iter().filter(|b| b.kind == kind && b.also.is_none()).collect();
         if mine.is_empty() {
             continue;
         }
@@ -1181,6 +1192,29 @@ fn editions_of(conn: &Connection, id: i64, manga: bool) -> Result<Vec<Edition>> 
             }
         }
         out.push(Edition { kind: kind.to_string(), name: editions::name(kind).to_string(), sections, missing });
+    }
+    // Other editions of the same books, each under a tab of its own after the series' own formats.
+    // The subfolder that says which edition it is goes without saying there.
+    let mut others: Vec<&'static str> = Vec::new();
+    for b in &books {
+        if let Some(a) = b.also.filter(|a| !others.contains(a)) {
+            others.push(a);
+        }
+    }
+    for name in others {
+        let mut mine: Vec<&SeriesBook> = books.iter().filter(|b| b.also == Some(name)).collect();
+        let place = |k: &str| editions::KINDS.iter().position(|x| *x == k);
+        mine.sort_by_key(|b| place(b.kind));
+        let mut sections: Vec<Section> = Vec::new();
+        for b in mine {
+            let says = editions::other_edition(&b.section, "", "").is_some();
+            let name = if says { String::new() } else { b.section.clone() };
+            match sections.last_mut() {
+                Some(s) if s.name == name => s.comics.push(b.card.clone()),
+                _ => sections.push(Section { name, comics: vec![b.card.clone()] }),
+            }
+        }
+        out.push(Edition { kind: also_kind(name), name: name.to_string(), sections, missing: vec![] });
     }
     if let Some(story) = story {
         let comics = story.iter().map(|s| books[s.book].card.clone()).collect();
@@ -2215,6 +2249,38 @@ mod story_tests {
     }
 
     const RUN: [i64; 6] = [13, 14, 15, 16, 17, 18];
+
+    #[test]
+    fn other_editions_get_a_tab_of_their_own() {
+        let conn = saga("other-edition", "Collects SAGA #13-18.");
+        // #13 and #14 again, colored by fans, in a subfolder; and one marked so in its own name.
+        for (id, sec, file) in [(301, "Colored", "Saga 013.cbz"), (302, "Colored", "Saga 014.cbz"), (303, "", "Saga 015 (Fan Colored).cbz")] {
+            conn.execute(
+                "INSERT INTO comics(id, series_id, section, rel_path, file_name, label, sort_key, num_pages, added_at) VALUES(?1, 1, ?2, ?3, ?4, '#1', ?1, 24, 100)",
+                params![id, sec, format!("Image/Saga/{sec}/{file}"), file],
+            )
+            .unwrap();
+        }
+        let v = series_view(&conn, 1).unwrap();
+        let tabs: Vec<(String, String, Vec<String>, usize)> = v
+            .editions
+            .iter()
+            .map(|e| (e.kind.clone(), e.name.clone(), e.sections.iter().map(|s| s.name.clone()).collect(), e.sections.iter().map(|s| s.comics.len()).sum()))
+            .collect();
+        let colored = tabs.iter().find(|t| t.0 == "also:colored").expect("a Colored tab");
+        // All three under it, without "Colored" said again as a subfolder heading.
+        assert_eq!((colored.1.as_str(), colored.2.clone(), colored.3), ("Colored", vec![String::new()], 3));
+        // The series' own issues stay as they were, and the story order leaves the colored ones out.
+        assert_eq!(tabs.iter().find(|t| t.0 == "issue").unwrap().3, 7);
+        let in_order: Vec<i64> =
+            v.editions.iter().filter(|e| e.kind == "order").flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).map(|c| c.id).collect();
+        assert!(!in_order.iter().any(|id| *id > 300), "{in_order:?}");
+        // A colored book opens its own tab.
+        let c = v.editions.iter().flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).find(|c| c.id == 301).unwrap();
+        assert_eq!(c.edition.as_deref(), Some("also:colored"));
+        assert_eq!(editions::other_edition("Fan Translation", "x.cbz", "Kingdom"), Some("Fan translation"));
+        assert_eq!(editions::other_edition("", "Colorful Days v01.cbz", "Colorful Days"), None);
+    }
 
     #[test]
     fn want_to_read_lasts_until_you_start() {
