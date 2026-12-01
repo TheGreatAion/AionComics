@@ -1033,7 +1033,7 @@
                     <h2 class="label">{book.label}</h2>
                   {/if}
                   <div class="facts fine">
-                    {facts}{#if arc}<span class="arc">{arc}</span>{/if}
+                    {facts}{#if arc}<button class="arc" title="The whole story arc, in reading order" onclick={() => f?.story_arc && nav.go({ name: "people", kind: "arc", value: f.story_arc })}>{arc}</button>{/if}
                   </div>
                   {#if synopsis}
                     <p class="syn" class:open={expanded} bind:this={synEl}>{synopsis}</p>
@@ -1672,8 +1672,19 @@
     flex-wrap: wrap;
     gap: 4px 18px;
   }
+  /* The story arc: opens its page, Comic Vine's reading order across series. */
   .arc {
     color: var(--text-2);
+    font: inherit;
+    text-align: left;
+    text-decoration: underline dotted;
+    text-decoration-color: var(--text-3);
+    text-underline-offset: 4px;
+    transition: color var(--quick);
+  }
+  .arc:hover {
+    color: var(--strong);
+    text-decoration-style: solid;
   }
   .syn {
     max-width: 68ch;
