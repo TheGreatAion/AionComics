@@ -6,7 +6,7 @@
   import Stars from "$lib/components/Stars.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
-  import { STAR_WORDS, api, chapterList, listText, plainText, remote, storyTitle, unitWord, type ComicCard, type ComicMeta, type CvBookExtras, type CvVolume, type Edition, type EditionKind, type MetaField, type SeriesView } from "$lib/api";
+  import { STAR_WORDS, api, chapterList, listText, plainText, remote, storyTitle, unitWord, type ComicCard, type ComicMeta, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type MetaField, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { bareEnter, nearest } from "$lib/keynav";
@@ -216,6 +216,65 @@
     return `${n} new, ${mark(newHere[0])} to ${mark(newHere[n - 1])}`;
   });
   const inView = $derived(edition?.sections.flatMap((s) => s.comics) ?? all);
+
+  /* ---- What isn't here: the issues of the Comic Vine series this one is matched to that are out
+     but not in the library, each greyed in its place among yours, on the tab of the format it
+     counts (single issues, or a manga's volumes). A switch hides them. */
+  let cvMiss = $state<CvSeriesMissing | null>(null);
+  let cvMissFor = $state<number | null>(null);
+  $effect(() => {
+    void lib.version;
+    const [sid, vol] = [id, data?.cvVolumeId];
+    if (untrack(() => cvMissFor) !== sid) cvMiss = null;
+    if (!vol || data?.id !== sid) return;
+    api
+      .cvMissing(sid)
+      .then((m) => {
+        if (sid !== id) return;
+        cvMiss = m;
+        cvMissFor = sid;
+      })
+      .catch(() => {});
+  });
+  let showMissing = $state(
+    (() => {
+      try {
+        return localStorage.getItem("aion.showMissing") !== "0";
+      } catch {
+        return true;
+      }
+    })(),
+  );
+  function toggleMissing() {
+    showMissing = !showMissing;
+    try {
+      localStorage.setItem("aion.showMissing", showMissing ? "1" : "0");
+    } catch {}
+  }
+  const cvHere = $derived(cvMiss && cvMiss.total && edition?.kind === cvMiss.kind ? cvMiss : null);
+  // Comic Vine's list says more than the gaps between the numbers here, so it takes their place.
+  const gaps = $derived(cvHere ? [] : (edition?.missing ?? []));
+  const ghosts = $derived(cvHere && showMissing ? cvHere.missing : []);
+  type Slot = { id: number | string; c?: ComicCard; g?: CvMissingIssue };
+  const numOf = (t: string | null | undefined) => {
+    const m = t?.match(/#\s*(\d+(?:\.\d+)?)/) ?? t?.match(/(\d+(?:\.\d+)?)/);
+    return m ? parseFloat(m[1]) : NaN;
+  };
+  // A section's covers with the missing issues among them, each before the first one numbered past it.
+  function slots(cards: ComicCard[], gs: CvMissingIssue[]): Slot[] {
+    const out: Slot[] = [];
+    const left = gs.filter((g) => !isNaN(numOf(g.number))).sort((a, b) => numOf(a.number) - numOf(b.number));
+    for (const c of cards) {
+      const n = numOf(c.label);
+      while (!isNaN(n) && left.length && numOf(left[0].number) < n) {
+        const g = left.shift()!;
+        out.push({ id: `g${g.issueId}`, g });
+      }
+      out.push({ id: c.id, c });
+    }
+    for (const g of [...left, ...gs.filter((g) => isNaN(numOf(g.number)))]) out.push({ id: `g${g.issueId}`, g });
+    return out;
+  }
   // The "only what's still unread" filter is gone; one left on from before would hide books with
   // no way to show them.
   try {
@@ -223,6 +282,8 @@
   } catch {}
   const showing = $derived((edition?.sections ?? data?.sections ?? []).filter((s) => s.comics.length));
   const onShow = $derived(showing.flatMap((s) => s.comics));
+  // The ghosts go in the series' own run: its unnamed section, else its first.
+  const ghostAt = $derived(Math.max(0, showing.findIndex((s) => !s.name)));
   function choose(kind: Edition["kind"]) {
     const e = data?.editions.find((x) => x.kind === kind);
     if (!e) return;
@@ -689,13 +750,13 @@
   });
 
   // A book's place in a list. By id: a format's lists and the whole series' are separate copies.
-  const at = (books: ComicCard[], c: ComicCard | undefined) => (c ? books.findIndex((b) => b.id === c.id) : -1);
+  const at = (books: { id: number | string }[], c: ComicCard | undefined) => (c ? books.findIndex((b) => b.id === c.id) : -1);
   // Where the details go in a section: after the last cover in the chosen book's row.
-  const rowEnd = (books: ComicCard[]) => {
+  const rowEnd = (books: { id: number | string }[]) => {
     const i = at(books, book);
     return i < 0 ? -1 : Math.min(Math.floor(i / cols) * cols + cols - 1, books.length - 1);
   };
-  const notch = (books: ComicCard[]) => (Math.max(0, at(books, book)) % cols) * (trackW + GAP) + trackW / 2;
+  const notch = (books: { id: number | string }[]) => (Math.max(0, at(books, book)) % cols) * (trackW + GAP) + trackW / 2;
 
   // A fresh visit (not Back) to a long series scrolls the book you're on into view.
   let landed = $state<number | null>(null);
@@ -853,7 +914,7 @@
     {/if}
 
     <!-- One format at a time; what's picked with Ctrl or Shift; what's missing. -->
-    {#if data.editions.length > 1 || choosing || edition?.missing.length || newHere.length}
+    {#if data.editions.length > 1 || choosing || gaps.length || newHere.length}
       <div class="bar">
         {#if data.editions.length > 1}
           <div class="tabs" class:dragging={drag && !drag.landing} class:landing={drag?.landing} role="tablist" aria-label="Formats" bind:this={tabsEl}>
@@ -888,11 +949,11 @@
             {/if}
             <button class="tool" title="Stop picking (Esc)" aria-label="Stop picking" onclick={endPicks}><Icon name="close" size={16} /><span>Done</span></button>
           </span>
-        {:else if edition?.missing.length || newHere.length}
+        {:else if gaps.length || newHere.length}
           <span class="missing fine">
             {#if newHere.length}<span class="new" title="On Comic Vine, after the last one you have">{newLine}</span>{/if}
-            {#if newHere.length && edition?.missing.length}<span class="sep">·</span>{/if}
-            {#if edition?.missing.length}<span title="Not in your library">{edition.missing.map((n) => `#${n}`).join(", ")} missing</span>{/if}
+            {#if newHere.length && gaps.length}<span class="sep">·</span>{/if}
+            {#if gaps.length}<span title="Not in your library">{gaps.map((n) => `#${n}`).join(", ")} missing</span>{/if}
           </span>
         {/if}
       </div>
@@ -901,12 +962,34 @@
     <!-- Every book as a cover. Click one for its details under its row (again to close them),
          double-click to read; Ctrl and Shift pick several. -->
     <nav class="gallery" class:multi={many.length > 0} class:choosing bind:this={gallery} bind:clientWidth={galleryW} aria-label="Books in this series">
+      {#if cvHere}
+        {@const unit = cvHere.kind === "volume" ? "volumes" : "issues"}
+        <div class="cvbar">
+          {#if cvHere.missing.length}
+            <span><b>{cvHere.have.toLocaleString()} of {cvHere.total.toLocaleString()}</b> {unit} · {cvHere.missing.length.toLocaleString()} not in your library, from Comic Vine</span>
+            <button class="sw" role="switch" aria-checked={showMissing} onclick={toggleMissing}>Show missing<i class:on={showMissing}></i></button>
+          {:else}
+            <span>All {cvHere.total.toLocaleString()} {unit} out so far are here, from Comic Vine</span>
+          {/if}
+        </div>
+      {/if}
       {#each showing as s, si (si)}
-        {@const end = drawer ? rowEnd(s.comics) : -1}
+        {@const list = si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c }))}
+        {@const end = drawer ? rowEnd(list) : -1}
         {@const titled = s.comics.some((c) => storyTitle(c))}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
         <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
-          {#each s.comics as c, j (c.id)}
+          {#each list as it, j (it.id)}
+            {#if it.g}
+              {@const g = it.g}
+              {@const mark = cvHere?.kind === "volume" ? `Vol. ${g.number ?? "?"}` : `#${g.number ?? "?"}`}
+              <div class="card ghost" title="{mark}{g.name ? ` · ${g.name}` : ''}: not in your library (from Comic Vine)">
+                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" />{/if}</span><span class="gtag">Missing</span></span>
+                <span class="cap fine">{mark}{#if g.date}<span class="holds">{g.date.slice(0, 4)}</span>{/if}</span>
+                {#if titled}<span class="name">{g.name ?? ""}</span>{/if}
+              </div>
+            {:else if it.c}
+            {@const c = it.c}
             <button
               class="card"
               class:on={c.id === book?.id}
@@ -937,8 +1020,9 @@
               <!-- Where any book in a section has a title, each keeps two lines for one, so covers stay in line. -->
               {#if titled}<span class="name">{storyTitle(c) ?? ""}</span>{/if}
             </button>
+            {/if}
             {#if j === end && book}
-              <section class="drawer" style:--notch="{notch(s.comics)}px" in:slide={{ duration: motionMs(200, 320) }} out:slide={{ duration: motionMs(160, 260) }}>
+              <section class="drawer" style:--notch="{notch(list)}px" in:slide={{ duration: motionMs(200, 320) }} out:slide={{ duration: motionMs(160, 260) }}>
                 <button class="ico close" title="Close (Esc)" aria-label="Close the details" onclick={() => (shut = true)}><Icon name="close" size={16} /></button>
                 <div class="about" class:dim={!f}>
                   <!-- A book with its own title (from Comic Vine or its ComicInfo.xml) is headed by it, its number above. -->
@@ -1399,6 +1483,90 @@
   .holds {
     font-size: 12px;
     color: var(--text-3);
+  }
+  /* An issue that's out but not here: Comic Vine's cover, greyed, in a dashed outline. */
+  .ghost {
+    cursor: default;
+  }
+  .ghost .blank {
+    display: block;
+    aspect-ratio: 2 / 3;
+    background: rgb(var(--fg) / 0.05);
+    outline: 1px dashed rgb(var(--fg) / 0.3);
+    outline-offset: 3px;
+  }
+  .ghost img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    filter: grayscale(1) brightness(0.5);
+    opacity: 0.75;
+  }
+  .card.ghost:hover .art {
+    transform: none;
+  }
+  .gtag {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: rgb(0 0 0 / 0.75);
+    color: #ddd;
+    font-size: 12px;
+  }
+  .ghost .cap {
+    color: var(--text-3);
+  }
+  .ghost .name {
+    color: var(--text-3);
+  }
+  .cvbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin: 0 0 22px;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .cvbar b {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .sw {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    color: var(--text);
+    font-size: 13px;
+  }
+  .sw i {
+    position: relative;
+    width: 30px;
+    height: 17px;
+    border-radius: 999px;
+    background: rgb(var(--fg) / 0.2);
+    transition: background var(--quick);
+  }
+  .sw i::after {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--bg);
+    transition: transform var(--quick);
+  }
+  .sw i.on {
+    background: var(--text);
+  }
+  .sw i.on::after {
+    transform: translateX(13px);
   }
   .rated {
     align-self: center;

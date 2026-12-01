@@ -1938,6 +1938,33 @@ async fn cv_find_others(state: State<'_, Shared>, series_id: i64) -> CmdResult<V
     .map_err(err)
 }
 
+/// A story arc's reading order on Comic Vine, across every series it runs through, with the books
+/// here among its parts.
+#[tauri::command]
+async fn cv_arc(state: State<'_, Shared>, name: String) -> CmdResult<Option<cv::ArcView>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        cv::arc_view(&state.comicvine, &conn, &name)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// The issues of a series matched on Comic Vine that are out but not here.
+#[tauri::command]
+async fn cv_missing(state: State<'_, Shared>, series_id: i64) -> CmdResult<Option<cv::SeriesMissing>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        cv::series_missing(&state.comicvine, &conn, series_id, scan::now())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
 /// Save what was chosen for the other books, each to its own Comic Vine series.
 #[tauri::command]
 async fn cv_apply_others(state: State<'_, Shared>, pairs: Vec<cv::OtherPair>) -> CmdResult<usize> {
@@ -2753,6 +2780,8 @@ pub fn run() {
             cv_book_query,
             cv_other_count,
             cv_find_others,
+            cv_arc,
+            cv_missing,
             cv_apply_others,
             plan_add,
             queue_add,

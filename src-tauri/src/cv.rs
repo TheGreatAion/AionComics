@@ -1007,6 +1007,7 @@ fn details(client: &Client, issue_id: &str) -> Result<Meta> {
     if let Some(arc) = r.get("story_arc_credits").and_then(|a| a.as_array()).and_then(|a| a.first()) {
         if let (Some(arc_id), Some(arc_name)) = (s(arc, "id"), s(arc, "name")) {
             m.insert("story_arc".into(), Value::String(arc_name));
+            m.insert("cv_arc_id".into(), Value::String(arc_id.clone()));
             if let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true) {
                 if let Some(list) = a.get("results").and_then(|x| x.get("issues")).and_then(|x| x.as_array()) {
                     if let Some(pos) = list.iter().position(|i| s(i, "id").as_deref() == Some(issue_id)) {
@@ -1470,6 +1471,223 @@ pub fn apply_others(client: &Client, conn: &Connection, pairs: &[OtherPair], now
     Ok(n)
 }
 
+// ---------- story arcs and missing issues ----------
+//
+// A story arc on Comic Vine lists every issue in it, in reading order, across all the series it
+// runs through. A series lists every issue it has. Against the books here, those say what to read
+// next and what isn't in the library yet.
+
+/// A book here that's one of an arc's parts.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcBook {
+    pub id: i64,
+    pub series_id: i64,
+    pub label: String,
+    pub read: bool,
+    pub current_page: i64,
+    pub num_pages: Option<i64>,
+}
+
+/// One part of a story arc, in reading order.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcPart {
+    pub part: usize,
+    pub issue_id: String,
+    pub series: Option<String>,
+    pub number: Option<String>,
+    pub name: Option<String>,
+    /// When it went on sale (or its cover date).
+    pub date: Option<String>,
+    pub image: Option<String>,
+    /// Your copy, if you have it.
+    pub book: Option<ArcBook>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArcView {
+    pub id: String,
+    pub name: String,
+    pub deck: Option<String>,
+    pub image: Option<String>,
+    pub publisher: Option<String>,
+    pub parts: Vec<ArcPart>,
+}
+
+/// The arc's id on Comic Vine: from a book here that has it, else by its name.
+fn arc_id(client: &Client, conn: &Connection, name: &str) -> Result<Option<String>> {
+    let kept: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(v.data, '$.cv_arc_id') FROM comics c JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv'
+             WHERE c.story_arc=?1 AND json_extract(v.data, '$.cv_arc_id') IS NOT NULL LIMIT 1",
+            [name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if kept.is_some() {
+        return Ok(kept);
+    }
+    // Comic Vine's filter takes no commas in a value.
+    let body = client.get("story_arcs", &[("filter", format!("name:{}", name.replace(',', " "))), ("field_list", "id,name".into()), ("limit", "20".into())], 30, false)?;
+    let list: Vec<(String, String)> = results(&body).filter_map(|a| Some((s(a, "id")?, s(a, "name")?))).collect();
+    Ok(list.iter().find(|(_, n)| norm_name(n) == norm_name(name)).or(list.first()).map(|(id, _)| id.clone()))
+}
+
+/// A story arc's parts in reading order, with the books here among them. None when Comic Vine
+/// doesn't know it.
+pub fn arc_view(client: &Client, conn: &Connection, name: &str) -> Result<Option<ArcView>> {
+    let Some(id) = arc_id(client, conn, name)? else { return Ok(None) };
+    let body = client.get(&format!("story_arc/4045-{id}"), &[("field_list", "id,name,deck,image,issues,publisher".into())], 7, false)?;
+    let arc = body.get("results").cloned().unwrap_or(Value::Null);
+    let ids: Vec<String> = arc.get("issues").and_then(|i| i.as_array()).into_iter().flatten().filter_map(|i| s(i, "id")).collect();
+    // Each part's series, number, date and cover, a hundred at a time.
+    let mut about: HashMap<String, Value> = HashMap::new();
+    for chunk in ids.chunks(100) {
+        let body = client.get(
+            "issues",
+            &[
+                ("filter", format!("id:{}", chunk.join("|"))),
+                ("field_list", "id,issue_number,name,volume,cover_date,store_date,image".into()),
+                ("limit", "100".into()),
+            ],
+            7,
+            false,
+        )?;
+        for i in results(&body) {
+            if let Some(iid) = s(i, "id") {
+                about.insert(iid, i.clone());
+            }
+        }
+    }
+    // The books here: by their Comic Vine issue, or (not matched yet) by the part number their own
+    // details give in this arc.
+    let book = |r: &rusqlite::Row| -> rusqlite::Result<ArcBook> {
+        Ok(ArcBook { id: r.get(0)?, series_id: r.get(1)?, label: r.get(2)?, read: r.get::<_, i64>(3)? != 0, current_page: r.get(4)?, num_pages: r.get(5)? })
+    };
+    let mut by_issue: HashMap<String, ArcBook> = HashMap::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT c.id, c.series_id, c.label, c.read, c.current_page, c.num_pages, json_extract(v.data, '$.cv_id')
+             FROM comics c JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv' WHERE json_extract(v.data, '$.cv_id') IS NOT NULL",
+        )?;
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        for r in st.query_map([], |r| Ok((book(r)?, r.get::<_, String>(6)?)))? {
+            let (b, cv) = r?;
+            if wanted.contains(cv.as_str()) {
+                by_issue.insert(cv, b);
+            }
+        }
+    }
+    let mut by_part: HashMap<usize, ArcBook> = HashMap::new();
+    {
+        let mut st = conn.prepare("SELECT c.id, c.series_id, c.label, c.read, c.current_page, c.num_pages, c.arc_number FROM comics c WHERE c.story_arc=?1")?;
+        for r in st.query_map([name], |r| Ok((book(r)?, r.get::<_, Option<String>>(6)?)))? {
+            let (b, n) = r?;
+            if let Some(n) = n.and_then(|n| n.trim().parse::<usize>().ok()) {
+                by_part.insert(n, b);
+            }
+        }
+    }
+    let parts = ids
+        .iter()
+        .enumerate()
+        .map(|(k, iid)| {
+            let i = about.get(iid);
+            let get = |key: &str| i.and_then(|i| s(i, key));
+            ArcPart {
+                part: k + 1,
+                issue_id: iid.clone(),
+                series: i.and_then(|i| i.get("volume")).and_then(|v| s(v, "name")),
+                number: get("issue_number").map(|n| norm_number(&n)),
+                name: get("name").filter(|t| !crate::comicinfo::placeholder_title(t)),
+                date: get("store_date").or_else(|| get("cover_date")),
+                image: i.and_then(image),
+                book: by_issue.get(iid).cloned().or_else(|| by_part.get(&(k + 1)).cloned()),
+            }
+        })
+        .collect();
+    Ok(Some(ArcView {
+        id,
+        name: s(&arc, "name").unwrap_or_else(|| name.to_string()),
+        deck: s(&arc, "deck"),
+        image: image(&arc),
+        publisher: arc.get("publisher").and_then(|p| s(p, "name")),
+        parts,
+    }))
+}
+
+/// An issue of a series that isn't in the library.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingIssue {
+    pub issue_id: String,
+    pub number: Option<String>,
+    pub name: Option<String>,
+    pub date: Option<String>,
+    pub image: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesMissing {
+    /// The format the Comic Vine series is (issues, or a manga's volumes): the tab it belongs on.
+    pub kind: &'static str,
+    /// Issues out so far, and how many of them are here.
+    pub total: usize,
+    pub have: usize,
+    pub missing: Vec<MissingIssue>,
+}
+
+/// The issues of a matched series that are out but not in the library. A book that's here but not
+/// paired with its issue still counts by its number, so nothing you have is called missing. None for
+/// a series not matched to Comic Vine.
+pub fn series_missing(client: &Client, conn: &Connection, series_id: i64, now: i64) -> Result<Option<SeriesMissing>> {
+    let volume: Option<String> = conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
+    let Some(volume) = volume else { return Ok(None) };
+    let all = issues(client, &volume, 7)?;
+    let books = series_books(conn, series_id, "")?;
+    let paired: Vec<&Book> = books.iter().filter(|b| b.cv_volume_id.as_deref() == Some(volume.as_str()) && b.cv_id.is_some()).collect();
+    // The format they are here, most of them.
+    let mut kinds: HashMap<&str, usize> = HashMap::new();
+    for b in &paired {
+        *kinds.entry(b.kind).or_default() += 1;
+    }
+    let manga = books.first().is_some_and(|b| b.manga);
+    let kind = kinds.into_iter().max_by_key(|(_, n)| *n).map(|(k, _)| k).unwrap_or(if manga { "volume" } else { "issue" });
+    let ids: HashSet<&str> = paired.iter().filter_map(|b| b.cv_id.as_deref()).collect();
+    let numbers: HashSet<String> = books
+        .iter()
+        .filter(|b| b.kind == kind && main_line(&b.section))
+        .filter_map(|b| book_number(b.number.clone(), &b.label))
+        .collect();
+    // Out already: on sale by today, or a cover date at most two months ahead (it runs ahead of sale).
+    let today = date_after(now, 0);
+    let soon = date_after(now, 60);
+    let out: Vec<&Issue> = all
+        .iter()
+        .filter(|i| match (&i.store_date, &i.cover_date) {
+            (Some(d), _) => d.as_str() <= today.as_str(),
+            (None, Some(d)) => d.as_str() <= soon.as_str(),
+            _ => true,
+        })
+        .collect();
+    let here = |i: &Issue| ids.contains(i.id.as_str()) || i.number.as_deref().map(norm_number).is_some_and(|n| numbers.contains(&n));
+    let missing: Vec<MissingIssue> = out
+        .iter()
+        .filter(|i| !here(i))
+        .map(|i| MissingIssue {
+            issue_id: i.id.clone(),
+            number: i.number.as_deref().map(norm_number),
+            name: i.name.clone().filter(|t| !crate::comicinfo::placeholder_title(t)),
+            date: i.store_date.clone().or_else(|| i.cover_date.clone()),
+            image: i.image.clone(),
+        })
+        .collect();
+    Ok(Some(SeriesMissing { kind, total: out.len(), have: out.len() - missing.len(), missing }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1621,6 +1839,92 @@ mod tests {
             json!({ "results": { "id": 777, "name": "Absolute Batman", "publisher": { "name": "DC Comics" } } }),
         );
         (conn, client)
+    }
+
+    #[test]
+    fn missing_issues_are_the_ones_out_and_not_here() {
+        let (conn, client) = library("missing");
+        let put = |path: &str, query: &[(&str, String)], body: Value| {
+            std::fs::write(client.cache_path(path, query), body.to_string()).unwrap();
+        };
+        put(
+            "issues",
+            &[
+                ("filter", "volume:777".into()),
+                ("field_list", "id,name,issue_number,cover_date,store_date,image,description,deck".into()),
+                ("limit", "100".into()),
+                ("offset", "0".into()),
+                ("sort", "cover_date:asc".into()),
+            ],
+            json!({ "number_of_total_results": 5, "results": [
+                { "id": 1001, "issue_number": "1", "cover_date": "2024-12-01" },
+                { "id": 1002, "issue_number": "2", "cover_date": "2024-12-20" },
+                { "id": 1003, "issue_number": "3", "cover_date": "2025-01-20", "name": "#3" },
+                { "id": 1004, "issue_number": "4", "cover_date": "2026-02-15", "name": "The Zoo, Part Four" },
+                { "id": 1005, "issue_number": "5", "store_date": "2099-01-01" },
+            ]}),
+        );
+        // 2026-01-01: #4's cover date is just ahead of it (on sale already), #5 isn't out.
+        let m = series_missing(&client, &conn, 1, 1_767_225_600).unwrap().unwrap();
+        assert_eq!(m.kind, "issue");
+        assert_eq!((m.total, m.have), (4, 2));
+        let missing: Vec<(Option<&str>, Option<&str>)> = m.missing.iter().map(|i| (i.number.as_deref(), i.name.as_deref())).collect();
+        // #1 is here by its issue, #2 by its number; a placeholder name ("#3") says nothing.
+        assert_eq!(missing, vec![(Some("3"), None), (Some("4"), Some("The Zoo, Part Four"))]);
+        // A series not matched to Comic Vine has nothing to say.
+        assert!(series_missing(&client, &conn, 2, 1_767_225_600).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_story_arc_reads_across_series() {
+        let (conn, client) = library("arc");
+        let put = |path: &str, query: &[(&str, String)], body: Value| {
+            std::fs::write(client.cache_path(path, query), body.to_string()).unwrap();
+        };
+        // Book 1 is part 1 by its issue; book 2 isn't matched, but its own details say part 3.
+        conn.execute_batch(
+            "UPDATE comics SET read=1 WHERE id=1;
+             UPDATE comics SET story_arc='The Zoo', arc_number='3' WHERE id=2;",
+        )
+        .unwrap();
+        put(
+            "story_arcs",
+            &[("filter", "name:The Zoo".into()), ("field_list", "id,name".into()), ("limit", "20".into())],
+            json!({ "results": [ { "id": 49, "name": "Zoo Story" }, { "id": 50, "name": "The Zoo" } ] }),
+        );
+        put(
+            "story_arc/4045-50",
+            &[("field_list", "id,name,deck,image,issues,publisher".into())],
+            json!({ "results": { "id": 50, "name": "The Zoo", "deck": "Gotham's animals get loose.", "publisher": { "name": "DC Comics" },
+                "issues": [ { "id": 1001 }, { "id": 3001 }, { "id": 1002 } ] } }),
+        );
+        put(
+            "issues",
+            &[
+                ("filter", "id:1001|3001|1002".into()),
+                ("field_list", "id,issue_number,name,volume,cover_date,store_date,image".into()),
+                ("limit", "100".into()),
+            ],
+            json!({ "results": [
+                { "id": 1002, "issue_number": "2", "volume": { "name": "Absolute Batman" }, "cover_date": "2024-12-20" },
+                { "id": 3001, "issue_number": "7", "volume": { "name": "Batman" }, "store_date": "2024-12-10", "name": "Interlude" },
+                { "id": 1001, "issue_number": "1", "volume": { "name": "Absolute Batman" }, "cover_date": "2024-12-01" },
+            ]}),
+        );
+        let arc = arc_view(&client, &conn, "The Zoo").unwrap().unwrap();
+        assert_eq!((arc.id.as_str(), arc.name.as_str(), arc.publisher.as_deref()), ("50", "The Zoo", Some("DC Comics")));
+        let parts: Vec<(usize, Option<&str>, Option<&str>, Option<i64>)> =
+            arc.parts.iter().map(|p| (p.part, p.series.as_deref(), p.number.as_deref(), p.book.as_ref().map(|b| b.id))).collect();
+        assert_eq!(
+            parts,
+            vec![
+                (1, Some("Absolute Batman"), Some("1"), Some(1)),
+                (2, Some("Batman"), Some("7"), None),
+                (3, Some("Absolute Batman"), Some("2"), Some(2)),
+            ]
+        );
+        assert!(arc.parts[0].book.as_ref().unwrap().read);
+        assert_eq!(arc.parts[1].date.as_deref(), Some("2024-12-10"));
     }
 
     fn queued(conn: &Connection) -> Vec<(i64, String)> {

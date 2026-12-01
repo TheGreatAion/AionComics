@@ -1,0 +1,118 @@
+// Comic Vine's lists against the books here, with its answers faked (no network): a story arc's whole
+// reading order, and a series' missing issues greyed in their place.
+import { connect, wait } from "./cdp.mjs";
+import { WORK as S, mine } from "./env.mjs";
+const ROOT = S + "io-comics";
+const win = (p) => p.replaceAll("/", "\\");
+const c = await connect(S + "shots/arcs/");
+await c.size(1400, 900);
+let fails = 0;
+const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? "  ok  " : "  FAIL", what, extra); };
+const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
+const q = (js) => c.ev(js);
+async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 3 * 60e3).unref();
+await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
+await wait(1500);
+if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
+await inv("set_library_root", { path: win(ROOT) });
+await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
+await q(`location.reload()`); await wait(2000);
+await until(() => q(`!!window.__aionNav`), 10000);
+const away = () => c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
+
+const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
+const saga = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");
+const view = await inv("series", { id: saga.id });
+const sb = view.sections.flatMap((x) => x.comics);
+await inv("set_read", { id: sb[0].id, read: true });
+const book = (b, read) => ({ id: b.id, seriesId: saga.id, label: b.label, read, currentPage: 0, numPages: 3 });
+const ARC = {
+  id: "50",
+  name: '"Saga" The Zoo',
+  deck: "Everyone ends up at the zoo.",
+  image: null,
+  publisher: "Image",
+  parts: [
+    { part: 1, issueId: "1", series: "Saga", number: "1", name: "Chapter One", date: "2012-03-14", image: null, book: book(sb[0], true) },
+    { part: 2, issueId: "2", series: "Lying Cat", number: "1", name: null, date: "2012-04-11", image: null, book: null },
+    { part: 3, issueId: "3", series: "Saga", number: "2", name: null, date: "2012-05-09", image: null, book: book(sb[1], false) },
+    { part: 4, issueId: "4", series: "The Will", number: "3", name: "The End", date: "2013-01-02", image: null, book: null },
+  ],
+};
+const MISSING = {
+  kind: "issue",
+  total: 5,
+  have: 2,
+  missing: [
+    { issueId: "40", number: "4", name: "Chapter Four", date: "2012-06-13", image: null },
+    { issueId: "30", number: "3", name: null, date: "2012-05-30", image: null },
+    { issueId: "00", number: "0", name: "Prologue", date: "2011-12-01", image: null },
+  ],
+};
+// The series view is real except for its Comic Vine match, which the test copy hasn't got.
+await c.intercept(async (cmd, args) => {
+  if (cmd === "cv_arc") return { ok: true, body: args.name === "The Zoo" ? ARC : null };
+  if (cmd === "cv_missing") return { ok: true, body: args.seriesId === saga.id ? MISSING : null };
+  if (cmd === "series" && args.id === saga.id) return { ok: true, body: { ...view, cvVolumeId: "900" } };
+  return null;
+});
+
+// 1. The story arc page.
+await q(`window.__aionNav.nav.go({ name: "people", kind: "arc", value: "The Zoo" }); 1`);
+await until(() => q(`!!document.querySelector(".arc .order .part")`), 10000);
+await wait(800);
+await away();
+await c.check("A1 story arc");
+ok("titled without the event it's filed under", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");
+ok("its facts", /4 parts across 3 series, 2012 to 2013/.test(await q(`document.querySelector(".arc .facts").textContent`)), await q(`document.querySelector(".arc .facts").textContent`));
+ok("all four parts, two missing", (await q(`document.querySelectorAll(".arc .part").length`)) === 4 && (await q(`document.querySelectorAll(".arc .part.missing").length`)) === 2);
+ok("the meter: one read, one here, two not", (await q(`[...document.querySelectorAll(".arc .meter i")].map((i) => i.className.replace(/\\s*svelte-\\S+/g, "").trim() || "-").join(" ")`)) === "have read - have -");
+const nextT = await q(`document.querySelector(".nextup .t")?.textContent`);
+ok("reads on with Saga #2", nextT === "Read next: Saga #2, part 3 of 4", nextT);
+ok("says the part before it isn't here", /The part before it isn't in your library/.test(await q(`document.querySelector(".nextup .d").textContent`)));
+await c.clickText(".arc .bar button", "^Missing");
+await wait(300);
+ok("Missing shows only those", (await q(`[...document.querySelectorAll(".arc .part .cap")].map((x) => x.textContent).join(", ")`)) === "Lying Cat #1, The Will #3");
+await c.clickText(".arc .bar button", "^Reading order");
+await q(`document.querySelectorAll(".arc button.part")[1].click(); 1`);
+await until(() => q(`location.hash.includes("series") || !!document.querySelector(".card.on")`), 5000);
+ok("a part here opens its series at the book", (await q(`document.querySelector(".card.on")?.dataset.book`)) === String(sb[1].id));
+
+// An arc Comic Vine doesn't know: the books here, as before.
+await q(`window.__aionNav.nav.go({ name: "people", kind: "arc", value: "Unknown Arc" }); 1`);
+await wait(1500);
+ok("falls back to the page it had", !(await q(`!!document.querySelector(".arc")`)) && (await q(`document.querySelector("h1")?.textContent`)) === "Unknown Arc");
+
+// 2. The series: missing issues in their place.
+await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
+await until(() => q(`!!document.querySelector(".cvbar") && !!document.querySelector(".card.ghost")`), 10000);
+await wait(600);
+await away();
+await c.check("A2 missing in place");
+const bar = await q(`document.querySelector(".cvbar").textContent.replace(/\\s+/g, " ").trim()`);
+ok("the bar", /2 of 5 issues · 3 not in your library, from Comic Vine/.test(bar), bar);
+const order = await q(`[...document.querySelectorAll("nav.gallery .card .cap")].map((x) => (x.closest(".ghost") ? "g" : "") + x.firstChild.textContent.trim()).join(" ")`);
+ok("each in its place by number", order === "g#0 #1 #2 g#3 g#4", order);
+ok("ghosts aren't books (no picking, no reading)", !(await q(`!!document.querySelector(".card.ghost[data-book], .card.ghost[data-nav]")`)));
+// The details open under the right row with the ghosts in it.
+await q(`document.querySelector('[data-book="${sb[1].id}"]').click(); 1`);
+await until(() => q(`!!document.querySelector(".drawer")`), 5000);
+await wait(500);
+// Right after the last cover in #2's row (ghosts count), and nothing of that row after it.
+const drawerAt = await q(`(() => { const d = document.querySelector(".drawer"); const row = document.querySelector('[data-book="${sb[1].id}"]').getBoundingClientRect().top; const prev = d.previousElementSibling, next = d.nextElementSibling; return [Math.abs(prev.getBoundingClientRect().top - row) < 30 ? 0 : Math.round(prev.getBoundingClientRect().top - row), next ? next.getBoundingClientRect().top > row + 30 : true].join(" "); })()`);
+ok("details after the whole row", drawerAt === "0 true", drawerAt);
+await away();
+await c.check("A3 details with ghosts");
+await c.clickText(".cvbar .sw", "Show missing");
+await wait(400);
+ok("the switch hides them", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
+await q(`location.reload()`); await wait(2000);
+await until(() => q(`!!window.__aionNav`), 10000);
+await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
+await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
+await wait(500);
+ok("and stays hidden", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
+await c.clickText(".cvbar .sw", "Show missing");
+console.log(fails ? `${fails} failed` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 3));
+process.exit(0);
