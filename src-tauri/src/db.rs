@@ -125,6 +125,12 @@ fn migrate(conn: &Connection) -> Result<()> {
            updated_at INTEGER NOT NULL,
            PRIMARY KEY(comic_id, source)
          );
+         CREATE TABLE IF NOT EXISTS series_tabs(
+           series_id INTEGER NOT NULL,
+           tab TEXT NOT NULL,
+           name TEXT NOT NULL,
+           PRIMARY KEY(series_id, tab)
+         );
          CREATE TABLE IF NOT EXISTS cv_series(
            series_id INTEGER PRIMARY KEY,
            volume_id TEXT NOT NULL,
@@ -266,9 +272,12 @@ pub struct ComicCard {
     pub last_read_at: Option<i64>,
     /// The color the cover reads as, "#rrggbb", once it's been worked out.
     pub cover_color: Option<String>,
-    /// On the series page: the book's format (see editions.rs).
+    /// On the series page: the tab it's under (see `editions_of`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edition: Option<String>,
+    /// On the series page: the book's format (see editions.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     /// On the series page: the issues a collection holds, "#13–18", when its description says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collects: Option<String>,
@@ -324,6 +333,7 @@ fn card(r: &Row) -> rusqlite::Result<ComicCard> {
         cover_color: r.get(12)?,
         edition: None,
         collects: None,
+        format: None,
         after: None,
         rating: r.get(13)?,
     })
@@ -668,8 +678,14 @@ pub struct Section {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Edition {
+    /// Which tab: "folder:" and the series' subfolder it is ("folder:" for the books in the series'
+    /// own folder), or "order" for the whole story in order.
     pub kind: String,
     pub name: String,
+    /// The folder's own name, when you've given the tab another.
+    pub folder_name: Option<String>,
+    /// The format most of its books are: "volume", "issue"…
+    pub format: String,
     pub sections: Vec<Section>,
     /// Issue numbers missing from the run, when only a few are.
     pub missing: Vec<i64>,
@@ -1038,15 +1054,17 @@ pub fn set_wanted(conn: &Connection, series: Option<i64>, book: Option<i64>, on:
 /// The tab on a series page with every format's books in the order the story runs.
 const STORY: &str = "order";
 
+/// A series' tab order as kept: a list of tabs (a folder's name can have a comma in it), or the
+/// formats it was before tabs were folders, comma-separated.
 fn split_formats(stored: &str) -> Vec<String> {
-    stored.split(',').map(str::to_string).collect()
+    serde_json::from_str(stored).unwrap_or_else(|_| stored.split(',').map(str::to_string).collect())
 }
 
 /// Put a series' formats in this order, or None to go back to the usual one. Returns how they were, for Undo.
 pub fn set_format_order(conn: &Connection, id: i64, order: Option<&[String]>) -> Result<Option<Vec<String>>> {
     let was: Option<String> = conn.query_row("SELECT formats FROM series WHERE id=?1", [id], |r| r.get(0))?;
-    let known = |k: &&String| k.as_str() == STORY || editions::KINDS.contains(&k.as_str());
-    let now = order.map(|o| o.iter().filter(known).cloned().collect::<Vec<_>>().join(",")).filter(|s| !s.is_empty());
+    let known = |k: &&String| k.as_str() == STORY || k.starts_with("folder:") || editions::KINDS.contains(&k.as_str());
+    let now = order.map(|o| o.iter().filter(known).cloned().collect::<Vec<_>>()).filter(|o| !o.is_empty()).map(|o| serde_json::to_string(&o)).transpose()?;
     conn.execute("UPDATE series SET formats=?2 WHERE id=?1", params![id, now])?;
     Ok(was.map(|f| split_formats(&f)))
 }
@@ -1067,9 +1085,25 @@ struct SeriesBook {
     card: ComicCard,
 }
 
-/// The tab for another edition of a series' books: "also:colored" for "Colored".
-fn also_kind(name: &str) -> String {
-    format!("also:{}", name.to_lowercase().replace(' ', "-"))
+/// A folder's name as a tab's: without release tags ("[ANIR]", "(2009)", "(digital)") or the series'
+/// own name in front, first letter up. "[ANIR] - JoJo's Bizarre Adventure - Part 01 - Phantom Blood"
+/// is "Part 01 - Phantom Blood"; "AKIRA colored" is "Colored". A name that's all tag keeps its words.
+fn tab_name(folder: &str, series: &str) -> String {
+    static TAG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\s*[\[(][^\])]*[\])]\s*").unwrap());
+    let untagged = TAG.replace_all(folder, " ").trim().to_string();
+    let base = if untagged.is_empty() { folder.trim_matches(|c: char| "[]() ".contains(c)).to_string() } else { untagged };
+    let rest = editions::without_series(&base, series).trim_start_matches(|c: char| c.is_whitespace() || "-–—:,.".contains(c)).trim();
+    let name = if rest.is_empty() { base.trim() } else { rest };
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(f) => f.to_uppercase().chain(chars).collect(),
+        None => folder.to_string(),
+    }
+}
+
+/// The tab a book is under: its series' subfolder it's in (its top one), or the series' own folder.
+fn folder_tab(section: &str) -> String {
+    format!("folder:{}", section.split('/').next().unwrap_or("").trim())
 }
 
 /// A series' books, format by format, labeled and in order within each.
@@ -1103,7 +1137,8 @@ fn series_books(conn: &Connection, id: i64, manga: bool) -> Result<Vec<SeriesBoo
             c.collects = editions::collects(&synopsis).or_else(|| editions::chapters(&synopsis));
         }
         let also = editions::other_edition(&sec, &file, &series);
-        c.edition = Some(also.map_or_else(|| kind.to_string(), also_kind));
+        c.edition = Some(folder_tab(&sec));
+        c.format = Some(kind.to_string());
         // A place in a reading order isn't an issue number.
         let span = if place.is_some() { None } else { editions::span(kind, n, &synopsis, &series) };
         books.push(SeriesBook { kind, section: sec, number: n, span, when, in_reading_order: place.is_some(), also, card: c });
@@ -1170,55 +1205,85 @@ fn editions_of(conn: &Connection, id: i64, manga: bool) -> Result<Vec<Edition>> 
             }
         }
     }
-    let mut out = Vec::new();
-    for kind in editions::KINDS {
-        let mine: Vec<&SeriesBook> = books.iter().filter(|b| b.kind == kind && b.also.is_none()).collect();
-        if mine.is_empty() {
-            continue;
-        }
-        let missing = if kind == "issue" { editions::gaps(&mine.iter().filter_map(|b| b.number).collect::<Vec<_>>()) } else { vec![] };
-        // A subfolder named for the format itself ("Issues", "TPB") goes without saying.
-        let shown = |f: &str| {
-            let last = f.rsplit('/').next().unwrap_or("").trim().to_lowercase();
-            let plain = ["", "issues", "chapters", "volumes", "tpb", "tpbs", "trades", "omnibus", "annuals", "specials"];
-            if plain.contains(&last.as_str()) { String::new() } else { f.to_string() }
-        };
-        let mut sections: Vec<Section> = Vec::new();
-        for b in mine {
-            let name = shown(&b.section);
-            match sections.last_mut() {
-                Some(s) if s.name == name => s.comics.push(b.card.clone()),
-                _ => sections.push(Section { name, comics: vec![b.card.clone()] }),
-            }
-        }
-        out.push(Edition { kind: kind.to_string(), name: editions::name(kind).to_string(), sections, missing });
-    }
-    // Other editions of the same books, each under a tab of its own after the series' own formats.
-    // The subfolder that says which edition it is goes without saying there.
-    let mut others: Vec<&'static str> = Vec::new();
+    // A tab for each of the series' subfolders, as you've laid them out, and one for the books in
+    // its own folder; the names you've given tabs instead of the folders'.
+    let names: HashMap<String, String> = conn
+        .prepare("SELECT tab, name FROM series_tabs WHERE series_id=?1")?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let series: String = conn.query_row("SELECT name FROM series WHERE id=?1", [id], |r| r.get(0))?;
+    let place = |k: &str| editions::KINDS.iter().position(|x| *x == k).unwrap_or(usize::MAX);
+    let mut tabs: Vec<String> = Vec::new();
     for b in &books {
-        if let Some(a) = b.also.filter(|a| !others.contains(a)) {
-            others.push(a);
+        let t = folder_tab(&b.section);
+        if !tabs.contains(&t) {
+            tabs.push(t);
         }
     }
-    for name in others {
-        let mut mine: Vec<&SeriesBook> = books.iter().filter(|b| b.also == Some(name)).collect();
-        let place = |k: &str| editions::KINDS.iter().position(|x| *x == k);
-        mine.sort_by_key(|b| place(b.kind));
+    // The format most of a tab's books are.
+    let format_of = |t: &str| -> &'static str {
+        let mut n: Vec<(&'static str, usize)> = Vec::new();
+        for b in books.iter().filter(|b| folder_tab(&b.section) == t) {
+            match n.iter_mut().find(|x| x.0 == b.kind) {
+                Some(x) => x.1 += 1,
+                None => n.push((b.kind, 1)),
+            }
+        }
+        n.iter().max_by_key(|x| (x.1, std::cmp::Reverse(place(x.0)))).map_or("volume", |x| x.0)
+    };
+    // The series' own folder first, then its subfolders by format (volumes before annuals) and name.
+    tabs.sort_by_key(|t| (t != "folder:", place(format_of(t)), t.to_lowercase()));
+    let mut out = Vec::new();
+    for tab in tabs {
+        let mine: Vec<&SeriesBook> = books.iter().filter(|b| folder_tab(&b.section) == tab).collect();
+        let format = format_of(&tab);
+        let mixed = mine.iter().any(|b| b.kind != mine[0].kind);
+        let missing = if format == "issue" {
+            editions::gaps(&mine.iter().filter(|b| b.kind == "issue").filter_map(|b| b.number).collect::<Vec<_>>())
+        } else {
+            vec![]
+        };
+        // Within a tab: a heading for each format when it holds more than one, and for a folder
+        // deeper down ("Annuals/2016").
         let mut sections: Vec<Section> = Vec::new();
         for b in mine {
-            let says = editions::other_edition(&b.section, "", "").is_some();
-            let name = if says { String::new() } else { b.section.clone() };
+            let deeper = b.section.split_once('/').map(|(_, rest)| rest.trim().to_string()).unwrap_or_default();
+            let name = [if mixed { editions::name(b.kind).to_string() } else { String::new() }, deeper]
+                .into_iter()
+                .filter(|x| !x.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
             match sections.last_mut() {
                 Some(s) if s.name == name => s.comics.push(b.card.clone()),
                 _ => sections.push(Section { name, comics: vec![b.card.clone()] }),
             }
         }
-        out.push(Edition { kind: also_kind(name), name: name.to_string(), sections, missing: vec![] });
+        let folder = tab.trim_start_matches("folder:");
+        let own = if folder.is_empty() { editions::name(format).to_string() } else { tab_name(folder, &series) };
+        let (name, folder_name) = match names.get(&tab) {
+            Some(n) => (n.clone(), Some(own)),
+            None => (own, None),
+        };
+        out.push(Edition { kind: tab, name, folder_name, format: format.to_string(), sections, missing });
+    }
+    // The series' own folder named like one of its subfolders ("Volumes" and a "Volumes" folder):
+    // it goes by the series' name instead.
+    let clash = out.iter().any(|e| e.kind != "folder:" && out.iter().any(|r| r.kind == "folder:" && r.folder_name.is_none() && r.name.eq_ignore_ascii_case(&e.name)));
+    if clash {
+        if let Some(r) = out.iter_mut().find(|r| r.kind == "folder:") {
+            r.name = series.trim().to_string();
+        }
     }
     if let Some(story) = story {
         let comics = story.iter().map(|s| books[s.book].card.clone()).collect();
-        out.push(Edition { kind: STORY.to_string(), name: "In order".to_string(), sections: vec![Section { name: String::new(), comics }], missing: vec![] });
+        out.push(Edition {
+            kind: STORY.to_string(),
+            name: "In order".to_string(),
+            folder_name: None,
+            format: STORY.to_string(),
+            sections: vec![Section { name: String::new(), comics }],
+            missing: vec![],
+        });
     }
     Ok(out)
 }
@@ -1414,6 +1479,19 @@ pub fn set_editions(conn: &Connection, ids: &[i64], kind: Option<&str>) -> Resul
     }
     tx.commit()?;
     Ok(before)
+}
+
+/// Give a series' tab a name of its own, or `None` to go back to its folder's name. Only the app's
+/// name for it changes: the folder isn't renamed.
+pub fn rename_tab(conn: &Connection, series_id: i64, tab: &str, name: Option<&str>) -> Result<()> {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => conn.execute(
+            "INSERT OR REPLACE INTO series_tabs(series_id, tab, name) VALUES(?1, ?2, ?3)",
+            params![series_id, tab, n],
+        )?,
+        None => conn.execute("DELETE FROM series_tabs WHERE series_id=?1 AND tab=?2", params![series_id, tab])?,
+    };
+    Ok(())
 }
 
 /// Undo: put formats back the way `set_editions` found them.
@@ -2250,34 +2328,92 @@ mod story_tests {
 
     const RUN: [i64; 6] = [13, 14, 15, 16, 17, 18];
 
+    /// `AION_TEST_DB=<a copy of library.db> cargo test --lib real_tabs -- --ignored --nocapture`: the
+    /// tabs every series with subfolders gets.
     #[test]
-    fn other_editions_get_a_tab_of_their_own() {
-        let conn = saga("other-edition", "Collects SAGA #13-18.");
-        // #13 and #14 again, colored by fans, in a subfolder; and one marked so in its own name.
-        for (id, sec, file) in [(301, "Colored", "Saga 013.cbz"), (302, "Colored", "Saga 014.cbz"), (303, "", "Saga 015 (Fan Colored).cbz")] {
+    #[ignore]
+    fn real_tabs() {
+        let Ok(path) = std::env::var("AION_TEST_DB") else { return };
+        let conn = open(std::path::Path::new(&path)).unwrap();
+        let ids: Vec<(i64, String)> = conn
+            .prepare("SELECT DISTINCT s.id, s.name FROM series s JOIN comics c ON c.series_id=s.id WHERE c.section!='' ORDER BY s.name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        println!("{} series have subfolders", ids.len());
+        for (id, name) in ids {
+            let v = series_view(&conn, id).unwrap();
+            let tabs: Vec<String> = v
+                .editions
+                .iter()
+                .map(|e| {
+                    let n: usize = e.sections.iter().map(|s| s.comics.len()).sum();
+                    let heads: Vec<&str> = e.sections.iter().map(|s| s.name.as_str()).filter(|x| !x.is_empty()).collect();
+                    if heads.is_empty() { format!("{} {n}", e.name) } else { format!("{} {n} [{}]", e.name, heads.join(", ")) }
+                })
+                .collect();
+            println!("{name}: {}", tabs.join(" | "));
+        }
+    }
+
+    #[test]
+    fn a_series_has_a_tab_for_each_of_its_folders() {
+        let conn = saga("folder-tabs", "Collects SAGA #13-18.");
+        // #13 and #14 again, colored by fans, in a subfolder; one marked so in its own name, beside
+        // the others; and a deeper folder.
+        for (id, sec, file) in
+            [(301, "Colored", "Saga 013.cbz"), (302, "Colored", "Saga 014.cbz"), (303, "", "Saga 015 (Fan Colored).cbz"), (304, "Extras/Sketches", "Saga Sketchbook.cbz")]
+        {
             conn.execute(
-                "INSERT INTO comics(id, series_id, section, rel_path, file_name, label, sort_key, num_pages, added_at) VALUES(?1, 1, ?2, ?3, ?4, '#1', ?1, 24, 100)",
-                params![id, sec, format!("Image/Saga/{sec}/{file}"), file],
+                "INSERT INTO comics(id, series_id, section, rel_path, file_name, label, sort_key, num_pages, added_at) VALUES(?1, 1, ?2, ?3, ?4, ?5, ?1, 24, 100)",
+                params![id, sec, format!("Image/Saga/{sec}/{file}"), file, if id == 304 { "Saga Sketchbook" } else { "#1" }],
             )
             .unwrap();
         }
+        let tabs = |conn: &Connection| -> Vec<(String, String, Vec<String>, usize)> {
+            series_view(conn, 1)
+                .unwrap()
+                .editions
+                .iter()
+                .map(|e| (e.kind.clone(), e.name.clone(), e.sections.iter().map(|s| s.name.clone()).collect(), e.sections.iter().map(|s| s.comics.len()).sum()))
+                .collect()
+        };
+        let t = tabs(&conn);
+        let kinds: Vec<&str> = t.iter().map(|x| x.0.as_str()).collect();
+        // The series' own folder first (named for what's in it), then its subfolders, then the story.
+        assert_eq!(kinds, ["folder:", "folder:Colored", "folder:Extras", "order"], "{t:?}");
+        let own = &t[0];
+        assert_eq!(own.1, "Issues");
+        // It holds issues, a trade and an annual: a heading for each; the colored #15 stays among them.
+        assert_eq!(own.2, ["Volumes", "Issues", "Annuals"]);
+        assert_eq!(own.3, 10);
+        assert_eq!((t[1].1.as_str(), t[1].2.clone(), t[1].3), ("Colored", vec![String::new()], 2));
+        assert_eq!((t[2].1.as_str(), t[2].2.clone()), ("Extras", vec!["Sketches".to_string()]));
+        // The story leaves the other edition out.
         let v = series_view(&conn, 1).unwrap();
-        let tabs: Vec<(String, String, Vec<String>, usize)> = v
-            .editions
-            .iter()
-            .map(|e| (e.kind.clone(), e.name.clone(), e.sections.iter().map(|s| s.name.clone()).collect(), e.sections.iter().map(|s| s.comics.len()).sum()))
-            .collect();
-        let colored = tabs.iter().find(|t| t.0 == "also:colored").expect("a Colored tab");
-        // All three under it, without "Colored" said again as a subfolder heading.
-        assert_eq!((colored.1.as_str(), colored.2.clone(), colored.3), ("Colored", vec![String::new()], 3));
-        // The series' own issues stay as they were, and the story order leaves the colored ones out.
-        assert_eq!(tabs.iter().find(|t| t.0 == "issue").unwrap().3, 7);
         let in_order: Vec<i64> =
-            v.editions.iter().filter(|e| e.kind == "order").flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).map(|c| c.id).collect();
-        assert!(!in_order.iter().any(|id| *id > 300), "{in_order:?}");
-        // A colored book opens its own tab.
+            v.editions.iter().filter(|e| e.kind == STORY).flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).map(|c| c.id).collect();
+        assert!(!in_order.iter().any(|id| [301, 302, 303].contains(id)), "{in_order:?}");
+        // A book knows its tab and its format apart.
         let c = v.editions.iter().flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).find(|c| c.id == 301).unwrap();
-        assert_eq!(c.edition.as_deref(), Some("also:colored"));
+        assert_eq!((c.edition.as_deref(), c.format.as_deref()), (Some("folder:Colored"), Some("issue")));
+        // A name of your own for a tab, and back to the folder's.
+        rename_tab(&conn, 1, "folder:Colored", Some("Full color")).unwrap();
+        let v = series_view(&conn, 1).unwrap();
+        let tab = v.editions.iter().find(|e| e.kind == "folder:Colored").unwrap();
+        assert_eq!((tab.name.as_str(), tab.folder_name.as_deref()), ("Full color", Some("Colored")));
+        rename_tab(&conn, 1, "folder:Colored", None).unwrap();
+        assert_eq!(tabs(&conn)[1].1, "Colored");
+        assert_eq!(tab_name("[ANIR] - JoJo's Bizarre Adventure - Part 01 - Phantom Blood", "Jojo's Bizarre Adventure"), "Part 01 - Phantom Blood");
+        assert_eq!(tab_name("Spider-Man Noir v1 (001-004)(2009)(digital)(Minutemen-Faessla)", "Spider-Man Noir"), "V1");
+        assert_eq!(tab_name("(Maximum Colour Edition)", "Judge Dredd - The Complete Case Files"), "Maximum Colour Edition");
+        assert_eq!(tab_name("AKIRA colored", "AKIRA"), "Colored");
+        assert_eq!(tab_name("Batman Noir – The Dark Knight Returns", "Batman - The Dark Knight Returns"), "Batman Noir – The Dark Knight Returns");
+        // A subfolder called what the series' own folder would be: the own folder takes the series' name.
+        conn.execute("UPDATE comics SET section='Issues' WHERE id=19", []).unwrap();
+        assert_eq!(tabs(&conn)[0].1, "Saga");
         assert_eq!(editions::other_edition("Fan Translation", "x.cbz", "Kingdom"), Some("Fan translation"));
         assert_eq!(editions::other_edition("", "Colorful Days v01.cbz", "Colorful Days"), None);
     }
@@ -2383,8 +2519,8 @@ mod story_tests {
         assert_eq!(labels, ["#13", "#14", "Annual #1", "#15", "#16", "#17", "#18", "#19"]);
         // It's a view of the books, not more books.
         assert_eq!(v.sections.iter().map(|s| s.comics.len()).sum::<usize>(), 9);
-        let annuals = v.editions.iter().find(|e| e.kind == "annual").unwrap();
-        assert_eq!(annuals.sections[0].comics[0].after.as_deref(), Some("#14"));
+        let annual = v.editions.iter().filter(|e| e.kind != STORY).flat_map(|e| e.sections.iter()).flat_map(|s| s.comics.iter()).find(|c| c.id == 201).unwrap();
+        assert_eq!(annual.after.as_deref(), Some("#14"));
         // And the reader offers them in that order.
         assert_eq!(neighbors(&conn, 14).unwrap(), (Some(13), Some(201)));
         assert_eq!(neighbors(&conn, 201).unwrap(), (Some(14), Some(15)));
@@ -2394,6 +2530,7 @@ mod story_tests {
     #[test]
     fn a_series_keeps_the_format_order_you_gave_it() {
         let conn = saga("formats", "Collects SAGA #13-18.");
+        conn.execute_batch("UPDATE comics SET section='Trades' WHERE id=103; UPDATE comics SET section='Annuals' WHERE id=201;").unwrap();
         let kinds = |c: &Connection| series_view(c, 1).unwrap().editions.into_iter().map(|e| e.kind).collect::<Vec<_>>();
         let usual = kinds(&conn);
         assert!(usual.len() >= 3, "{usual:?}");

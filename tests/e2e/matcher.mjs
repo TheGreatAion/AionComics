@@ -121,7 +121,7 @@ copyFileSync(`${sagaDir}/Saga 002.cbz`, `${sagaDir}/Saga vol. 01 - Book One (201
 await inv("rescan");
 await until(async () => (await inv("get_settings")).lastScan?.comics === 10, 30000);
 const sagaBooks = (await inv("series", { id: series.id })).sections.flatMap((x) => x.comics);
-const annual = sagaBooks.find((b) => b.edition === "annual");
+const annual = sagaBooks.find((b) => b.format === "annual");
 const annualVol = { ...volume, id: "7001", name: "Saga Annual", startYear: "2016", count: 2, firstIssue: "1 · First", lastIssue: "2 · Second" };
 const tradeVol = { ...volume, id: "7002", name: "Saga: Book One", startYear: "2012", count: 1, firstIssue: "1 · Book One", lastIssue: "1 · Book One" };
 const annualIssues = [{ id: "a1", number: "1", name: "First", coverDate: "2016-06-01", storeDate: null, image: null, description: null }, { id: "a2", number: "2", name: "Second", coverDate: "2018-06-01", storeDate: null, image: null, description: null }];
@@ -181,7 +181,7 @@ ok("each saved to its own Comic Vine series", sent === JSON.stringify([["7001", 
 await c.clickText(`${D} footer .btn`, "^Done$");
 await wait(600);
 // One book at a time: an annual's search starts with its own series' name, a trade's with its title.
-const trade = sagaBooks.find((b) => b.edition !== "annual" && !books.some((x) => x.id === b.id));
+const trade = sagaBooks.find((b) => b.format !== "annual" && !books.some((x) => x.id === b.id));
 for (const [b, want] of [[annual, /^Saga Annual$/], [trade, /^Saga Book One$/]]) {
   await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: false, name: "Saga", comicId: ${b.id}, label: ${JSON.stringify(b.label)}, count: 1 }; 1`);
   const got = await until(async () => { const v = await q(`document.querySelector('${D} .search input')?.value ?? ""`); return v && v !== "Saga" ? v : null; }, 8000);
