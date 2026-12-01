@@ -1913,6 +1913,12 @@ async fn cv_apply_book(state: State<'_, Shared>, comic_id: i64, volume_id: Strin
     .map_err(err)
 }
 
+/// What to search Comic Vine for to find one book (its annual's or special's own name, say).
+#[tauri::command(async)]
+fn cv_book_query(state: State<Shared>, comic_id: i64) -> CmdResult<String> {
+    cv::book_query(&state.conn.lock().unwrap(), comic_id).map_err(err)
+}
+
 /// How many of a series' books its own Comic Vine match leaves out (annuals, specials, trades).
 #[tauri::command(async)]
 fn cv_other_count(state: State<Shared>, series_id: i64) -> CmdResult<usize> {
@@ -2744,6 +2750,7 @@ pub fn run() {
             cv_apply,
             cv_apply_book,
             cv_apply_books,
+            cv_book_query,
             cv_other_count,
             cv_find_others,
             cv_apply_others,
