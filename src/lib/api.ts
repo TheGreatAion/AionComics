@@ -415,6 +415,24 @@ export interface CvBookExtras {
 }
 
 /** A book a series' own Comic Vine match leaves out (an annual, a special, a trade), with what was found for it. */
+/** A book here that's one part of a story arc. */
+export type CvArcBook = { id: number; seriesId: number; label: string; read: boolean; currentPage: number; numPages: number | null };
+/** One part of a story arc on Comic Vine, in reading order. */
+export type CvArcPart = {
+  part: number;
+  issueId: string;
+  series: string | null;
+  number: string | null;
+  name: string | null;
+  date: string | null;
+  image: string | null;
+  book: CvArcBook | null;
+};
+export type CvArc = { id: string; name: string; deck: string | null; image: string | null; publisher: string | null; parts: CvArcPart[] };
+/** An issue of a series that's out but not in the library. */
+export type CvMissingIssue = { issueId: string; number: string | null; name: string | null; date: string | null; image: string | null };
+/** A series' issues on Comic Vine against the books here; `kind` is the format tab they belong on. */
+export type CvSeriesMissing = { kind: string; total: number; have: number; missing: CvMissingIssue[] };
 export type CvOtherBook = {
   comicId: number;
   label: string;
@@ -786,6 +804,10 @@ export const api = {
   cvOtherCount: (seriesId: number) => call<number>("cv_other_count", { seriesId }),
   /** Look for those books on Comic Vine: a proposal for each. */
   cvFindOthers: (seriesId: number) => call<CvOtherBook[]>("cv_find_others", { seriesId }),
+  /** A story arc's reading order on Comic Vine, with the books here among it (null if unknown). */
+  cvArc: (name: string) => call<CvArc | null>("cv_arc", { name }),
+  /** A matched series' issues that are out but not here (null if not matched). */
+  cvMissing: (seriesId: number) => call<CvSeriesMissing | null>("cv_missing", { seriesId }),
   cvApplyOthers: (pairs: { comicId: number; volumeId: string; issueId: string | null }[]) => call<number>("cv_apply_others", { pairs }),
   setUserPanels: (id: number, page: number, panels: Panel[] | null) =>
     call<void>("set_user_panels", { id, page, panels }),

@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { api, paragraphs, storyTitle, type CvAbout, type PeopleKind, type PeopleView } from "$lib/api";
+  import { untrack } from "svelte";
+  import { api, paragraphs, storyTitle, type CvAbout, type CvArc, type PeopleKind, type PeopleView } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
+  import ArcOrder from "$lib/components/ArcOrder.svelte";
 
   // Everything in the library by one creator, with one character or team in it, or in one story arc,
   // one row of books per series, the series they're most in first.
@@ -43,6 +45,36 @@
       })
       .catch(() => {});
   });
+  // A story arc: its whole reading order from Comic Vine, across every series, when it knows the
+  // arc. Until then (or without a key) the books here, by series.
+  let arc = $state<CvArc | null>(null);
+  let arcFor = $state("");
+  let arcWait = $state(false);
+  $effect(() => {
+    void lib.version;
+    const [k, v] = [kind, value];
+    if (k !== "arc") {
+      arc = null;
+      return;
+    }
+    if (untrack(() => arcFor) !== v) arc = null;
+    // Said only when it takes a moment (the first time, from Comic Vine).
+    const slow = setTimeout(() => {
+      if (k === kind && v === value) arcWait = true;
+    }, 400);
+    api
+      .cvArc(v)
+      .then((a) => {
+        if (k !== kind || v !== value) return;
+        arc = a && a.parts.length ? a : null;
+        arcFor = v;
+      })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(slow);
+        if (k === kind && v === value) arcWait = false;
+      });
+  });
   const story = $derived(paragraphs(cv?.description ?? null, 12));
   const year = (d: string | null) => d?.slice(0, 4) ?? null;
   const month = (d: string | null) => (d ? new Date(d.slice(0, 10) + "T12:00").toLocaleDateString([], { month: "long", year: "numeric" }) : "");
@@ -64,7 +96,11 @@
   });
 </script>
 
-{#if data}
+{#if kind === "arc" && arc}
+  <div class="page">
+    <ArcOrder {arc} />
+  </div>
+{:else if data}
   <div class="page">
     <header class:rich={!!cv?.image}>
       {#if cv?.image}
@@ -102,6 +138,10 @@
         {/if}
       </div>
     </header>
+
+    {#if kind === "arc" && arcWait}
+      <p class="wait fine">Getting the reading order from Comic Vine…</p>
+    {/if}
 
     {#if !data.books}
       <p class="none">No books in your library list {data.name} yet.</p>
@@ -165,6 +205,10 @@
   .who {
     min-width: 0;
     max-width: 880px;
+  }
+  .wait {
+    margin: 18px var(--pad) 0;
+    color: var(--text-3);
   }
   .deck {
     max-width: 68ch;
