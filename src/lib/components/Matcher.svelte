@@ -63,8 +63,16 @@
       chosen = same.reduce((a, v) => (Math.abs(v.count! - count) < Math.abs(a.count! - count) ? v : a), same[0] ?? chosen);
     }
   }
-  // Search straight away with the starting name.
-  if (!onlyOthers) search(untrack(() => query));
+  // Search straight away with the starting name: for one book, its own (an annual's "Titans Annual").
+  if (!onlyOthers) {
+    const book = untrack(() => comicId);
+    if (single && book != null) {
+      api
+        .cvBookQuery(book)
+        .then((q) => ((query = q), search(q)))
+        .catch(() => search(untrack(() => query)));
+    } else search(untrack(() => query));
+  }
 
   async function next() {
     if (!chosen) return;

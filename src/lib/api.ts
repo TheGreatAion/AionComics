@@ -780,6 +780,8 @@ export const api = {
     call<number>("cv_apply_book", { comicId, volumeId, issueId }),
   /** Some books of a series, picked on its page: the rest of the series is left as it is. */
   cvApplyBooks: (volumeId: string, pairs: { comicId: number; issueId: string | null }[]) => call<number>("cv_apply_books", { volumeId, pairs }),
+  /** What to search Comic Vine for to find one book (an annual's or special's own name, say). */
+  cvBookQuery: (comicId: number) => call<string>("cv_book_query", { comicId }),
   /** How many of a series' books its own match leaves out (annuals, specials, trades). */
   cvOtherCount: (seriesId: number) => call<number>("cv_other_count", { seriesId }),
   /** Look for those books on Comic Vine: a proposal for each. */
