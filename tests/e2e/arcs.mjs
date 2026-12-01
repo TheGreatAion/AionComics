@@ -23,9 +23,9 @@ const away = () => c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5
 
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
 const saga = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");
-const view = await inv("series", { id: saga.id });
-const sb = view.sections.flatMap((x) => x.comics);
+const sb = (await inv("series", { id: saga.id })).sections.flatMap((x) => x.comics);
 await inv("set_read", { id: sb[0].id, read: true });
+const view = await inv("series", { id: saga.id });
 const book = (b, read) => ({ id: b.id, seriesId: saga.id, label: b.label, read, currentPage: 0, numPages: 3 });
 const ARC = {
   id: "50",
@@ -52,7 +52,8 @@ const MISSING = {
 };
 // The series view is real except for its Comic Vine match, which the test copy hasn't got.
 await c.intercept(async (cmd, args) => {
-  if (cmd === "cv_arc") return { ok: true, body: args.name === "The Zoo" ? ARC : null };
+  if (cmd === "cv_arc") return { ok: true, body: args.name === "The Zoo" || args.name === '"Saga" The Zoo' ? ARC : null };
+  if (cmd === "series_arcs") return { ok: true, body: args.seriesId === saga.id ? [[sb[0].id, '"Saga" The Zoo'], [sb[1].id, '"Saga" The Zoo']] : [] };
   if (cmd === "cv_missing") return { ok: true, body: args.seriesId === saga.id ? MISSING : null };
   if (cmd === "series" && args.id === saga.id) return { ok: true, body: { ...view, cvVolumeId: "900" } };
   return null;
@@ -96,7 +97,8 @@ const order = await q(`[...document.querySelectorAll("nav.gallery .card .cap")].
 ok("each in its place by number", order === "g#0 #1 #2 g#3 g#4", order);
 ok("ghosts aren't books (no picking, no reading)", !(await q(`!!document.querySelector(".card.ghost[data-book], .card.ghost[data-nav]")`)));
 // The details open under the right row with the ghosts in it.
-await q(`document.querySelector('[data-book="${sb[1].id}"]').click(); 1`);
+// (The page opens on #2, the next to read, with its details already open.)
+await q(`(() => { const k = document.querySelector('[data-book="${sb[1].id}"]'); if (!k.classList.contains("open")) k.click(); return 1; })()`);
 await until(() => q(`!!document.querySelector(".drawer")`), 5000);
 await wait(500);
 // Right after the last cover in #2's row (ghosts count), and nothing of that row after it.
@@ -104,6 +106,15 @@ const drawerAt = await q(`(() => { const d = document.querySelector(".drawer"); 
 ok("details after the whole row", drawerAt === "0 true", drawerAt);
 await away();
 await c.check("A3 details with ghosts");
+// The series' story arcs: a card under its name, a heading where it starts among the covers.
+const card = await q(`document.querySelector(".arcs .arc-card")?.innerText.replace(/\\s+/g, " ").trim()`);
+ok("a card for the arc", card === "The Zoo #1 to #2 Reading · 1 of 2", card);
+ok("says how many are in one", /2 of 2 issues are in one/.test(await q(`document.querySelector(".arcs-h").textContent`)));
+const head = await q(`document.querySelector("nav.gallery .arc-head")?.innerText.replace(/\\s+/g, " ").trim()`);
+ok("a heading where it starts", head === "The Zoo #1 to #2 · 1 of 2 read Reading order ›", head);
+ok("the heading comes after the ghost before it", await q(`(() => { const h = document.querySelector(".arc-head"); return h.previousElementSibling?.classList.contains("ghost") && h.nextElementSibling?.dataset.book === "${sb[0].id}"; })()`));
+await away();
+await c.check("A4 arcs row and heading");
 await c.clickText(".cvbar .sw", "Show missing");
 await wait(400);
 ok("the switch hides them", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
@@ -113,6 +124,11 @@ await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
 await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
 await wait(500);
 ok("and stays hidden", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
+await q(`document.querySelector(".arcs .arc-card").click(); 1`);
+await until(() => q(`!!document.querySelector(".arc .order .part")`), 10000);
+ok("the card opens the arc's reading order", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");
+await q(`history.back(); 1`);
+await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
 await c.clickText(".cvbar .sw", "Show missing");
 console.log(fails ? `${fails} failed` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 3));
 process.exit(0);

@@ -255,7 +255,7 @@
   // Comic Vine's list says more than the gaps between the numbers here, so it takes their place.
   const gaps = $derived(cvHere ? [] : (edition?.missing ?? []));
   const ghosts = $derived(cvHere && showMissing ? cvHere.missing : []);
-  type Slot = { id: number | string; c?: ComicCard; g?: CvMissingIssue };
+  type Slot = { id: number | string; c?: ComicCard; g?: CvMissingIssue; h?: ArcRun };
   const numOf = (t: string | null | undefined) => {
     const m = t?.match(/#\s*(\d+(?:\.\d+)?)/) ?? t?.match(/(\d+(?:\.\d+)?)/);
     return m ? parseFloat(m[1]) : NaN;
@@ -284,6 +284,104 @@
   const onShow = $derived(showing.flatMap((s) => s.comics));
   // The ghosts go in the series' own run: its unnamed section, else its first.
   const ghostAt = $derived(Math.max(0, showing.findIndex((s) => !s.name)));
+
+  /* ---- Story arcs: which one each book is in (from Comic Vine or its own file), shown as a row of
+     cards under the series' name and as headings that split its covers. */
+  let arcRows = $state<Map<number, string>>(new Map());
+  $effect(() => {
+    void lib.version;
+    const sid = id;
+    api
+      .seriesArcs(sid)
+      .then((rows) => {
+        if (sid === id) arcRows = new Map(rows);
+      })
+      .catch(() => {});
+  });
+  // Comic Vine files some arcs under the series they start in ('"One Piece" Alabasta Arc').
+  const arcName = (a: string) => a.replace(/^"[^"]*"\s*/, "") || a;
+  // A book with no arc between two books of the same arc is in it too: Comic Vine leaves some
+  // volumes out of an arc they're in the middle of.
+  const arcOf = $derived.by(() => {
+    const m = new Map<number, string>();
+    if (!arcRows.size) return m;
+    for (const sec of data?.sections ?? []) {
+      const cs = sec.comics;
+      const own = cs.map((c) => arcRows.get(c.id));
+      const after: (string | undefined)[] = [];
+      let next: string | undefined;
+      for (let i = cs.length - 1; i >= 0; i--) {
+        after[i] = next;
+        if (own[i]) next = own[i];
+      }
+      let before: string | undefined;
+      cs.forEach((c, i) => {
+        const a = own[i] ?? (before && before === after[i] ? before : undefined);
+        if (a) m.set(c.id, a);
+        if (own[i]) before = own[i];
+      });
+    }
+    return m;
+  });
+  type ArcRun = { arc: string | null; books: ComicCard[] };
+  // The series' arcs, in the order they start, with the books here in each.
+  const seriesArcs = $derived.by(() => {
+    const by = new Map<string, ComicCard[]>();
+    for (const c of all) {
+      const a = arcOf.get(c.id);
+      if (!a) continue;
+      const list = by.get(a);
+      if (list) list.push(c);
+      else by.set(a, [c]);
+    }
+    return [...by].map(([arc, books]): ArcRun => ({ arc, books }));
+  });
+  const ARC_CARDS = 8;
+  let allArcs = $state(false);
+  $effect(() => {
+    void id;
+    allArcs = false;
+  });
+  // "Vol. 13 to 24", "#1 to #6".
+  function span(books: ComicCard[]) {
+    const a = books[0].label;
+    const b = books[books.length - 1].label;
+    if (books.length === 1) return a;
+    const m = a.match(/^(.*?)(\d[\d.]*)$/);
+    const n = b.match(/^(.*?)(\d[\d.]*)$/);
+    return m && n && m[1] === n[1] && m[1] !== "#" ? `${a} to ${n[2]}` : `${a} to ${b}`;
+  }
+  const readOf = (books: ComicCard[]) => books.filter((b) => b.read).length;
+  const openArc = (arc: string) => nav.go({ name: "people", kind: "arc", value: arc });
+  // A section's covers with a heading where each arc starts. An arc of one book here doesn't split
+  // them, and neither does a section with no arc in it.
+  function withHeads(items: Slot[]): Slot[] {
+    if (!arcOf.size) return items;
+    const runs: ArcRun[] = [];
+    for (const it of items) {
+      if (!it.c) continue;
+      const a = arcOf.get(it.c.id) ?? null;
+      const last = runs[runs.length - 1];
+      if (last && last.arc === a) last.books.push(it.c);
+      else runs.push({ arc: a, books: [it.c] });
+    }
+    for (const r of runs) if (r.arc && r.books.length < 2) r.arc = null;
+    const merged: ArcRun[] = [];
+    for (const r of runs) {
+      const last = merged[merged.length - 1];
+      if (last && !last.arc && !r.arc) last.books.push(...r.books);
+      else merged.push(r);
+    }
+    if (!merged.some((r) => r.arc)) return items;
+    const firstOf = new Map(merged.map((r) => [r.books[0].id, r]));
+    const out: Slot[] = [];
+    for (const it of items) {
+      const h = it.c && firstOf.get(it.c.id);
+      if (h) out.push({ id: `h${it.c!.id}`, h });
+      out.push(it);
+    }
+    return out;
+  }
   function choose(kind: Edition["kind"]) {
     const e = data?.editions.find((x) => x.kind === kind);
     if (!e) return;
@@ -456,7 +554,7 @@
   const arc = $derived.by(() => {
     if (!f?.story_arc) return "";
     const part = f.arc_number && f.arc_count ? `, part ${f.arc_number} of ${f.arc_count}` : "";
-    return `${f.story_arc}${part}`;
+    return `${arcName(f.story_arc)}${part}`;
   });
   const facts = $derived.by(() => {
     if (!book) return "";
@@ -752,11 +850,33 @@
   // A book's place in a list. By id: a format's lists and the whole series' are separate copies.
   const at = (books: { id: number | string }[], c: ComicCard | undefined) => (c ? books.findIndex((b) => b.id === c.id) : -1);
   // Where the details go in a section: after the last cover in the chosen book's row.
-  const rowEnd = (books: { id: number | string }[]) => {
-    const i = at(books, book);
-    return i < 0 ? -1 : Math.min(Math.floor(i / cols) * cols + cols - 1, books.length - 1);
+  // Where each item sits: an arc's heading takes a row of its own, covers fill rows of `cols`.
+  function places(items: Slot[]) {
+    let row = 0;
+    let col = 0;
+    return items.map((it) => {
+      if (it.h) {
+        if (col) row++;
+        col = 0;
+        return { row: row++, col: 0 };
+      }
+      const p = { row, col };
+      if (++col === cols) {
+        col = 0;
+        row++;
+      }
+      return p;
+    });
+  }
+  const rowEnd = (items: Slot[]) => {
+    const i = at(items, book);
+    if (i < 0) return -1;
+    const ps = places(items);
+    let e = i;
+    while (e + 1 < items.length && ps[e + 1].row === ps[i].row) e++;
+    return e;
   };
-  const notch = (books: { id: number | string }[]) => (Math.max(0, at(books, book)) % cols) * (trackW + GAP) + trackW / 2;
+  const notch = (items: Slot[]) => (places(items)[Math.max(0, at(items, book))]?.col ?? 0) * (trackW + GAP) + trackW / 2;
 
   // A fresh visit (not Back) to a long series scrolls the book you're on into view.
   let landed = $state<number | null>(null);
@@ -899,6 +1019,34 @@
       </div>
     </header>
 
+    <!-- The story arcs the books here are in, each opening its reading order. -->
+    {#if seriesArcs.length}
+      {@const inArc = all.filter((c) => arcOf.has(c.id)).length}
+      <section class="arcs" aria-label="Story arcs">
+        <div class="arcs-h">
+          <h2>Story arcs · {seriesArcs.length}</h2>
+          <span class="fine">{inArc.toLocaleString()} of {all.length.toLocaleString()} {unitWord(data.isManga, all.length)} are in one. Each opens its reading order.</span>
+        </div>
+        <div class="arc-cards">
+          {#each allArcs ? seriesArcs : seriesArcs.slice(0, ARC_CARDS) as a (a.arc)}
+            {@const arc = a.arc!}
+            {@const r = readOf(a.books)}
+            {@const n = a.books.length}
+            <button class="arc-card" class:now={r > 0 && r < n} title="{arcName(arc)}: its reading order" onclick={() => openArc(arc)}>
+              <span class="ac-cover"><Cover id={a.books[0].id} ratio={a.books[0].coverRatio} width={56} /></span>
+              <span class="ac-name">{arcName(arc)}</span>
+              <span class="ac-span">{span(a.books)}</span>
+              <span class="ac-bar"><i style:width="{(r / n) * 100}%"></i></span>
+              <span class="ac-state">{r === n ? "Read" : r ? `Reading · ${r} of ${n}` : `${n} ${unitWord(data.isManga, n)}`}</span>
+            </button>
+          {/each}
+          {#if seriesArcs.length > ARC_CARDS && !allArcs}
+            <button class="link more-arcs" onclick={() => (allArcs = true)}>All {seriesArcs.length}</button>
+          {/if}
+        </div>
+      </section>
+    {/if}
+
 
     {#if data.backfill}
       {@const b = data.backfill}
@@ -974,13 +1122,29 @@
         </div>
       {/if}
       {#each showing as s, si (si)}
-        {@const list = si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c }))}
+        {@const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })))}
         {@const end = drawer ? rowEnd(list) : -1}
         {@const titled = s.comics.some((c) => storyTitle(c))}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
         <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
           {#each list as it, j (it.id)}
-            {#if it.g}
+            {#if it.h}
+              {@const h = it.h}
+              {@const r = readOf(h.books)}
+              {@const n = h.books.length}
+              <div class="arc-head" class:plain={!h.arc}>
+                {#if h.arc}
+                  {@const arc = h.arc}
+                  <button class="ah-name" title="{arcName(arc)}: its reading order" onclick={() => openArc(arc)}>{arcName(arc)}</button>
+                  <span class="ah-sub">{span(h.books)} · {r === n ? "read" : r ? `${r} of ${n} read` : `${n} ${unitWord(data.isManga, n)}`}</span>
+                  {#if r && r < n}<span class="ah-bar"><i style:width="{(r / n) * 100}%"></i></span>{/if}
+                  <button class="ah-go link" onclick={() => openArc(arc)}>Reading order ›</button>
+                {:else}
+                  <span class="ah-name">{span(h.books)}</span>
+                  <span class="ah-sub">No story arc listed</span>
+                {/if}
+              </div>
+            {:else if it.g}
               {@const g = it.g}
               {@const mark = cvHere?.kind === "volume" ? `Vol. ${g.number ?? "?"}` : `#${g.number ?? "?"}`}
               <div class="card ghost" title="{mark}{g.name ? ` · ${g.name}` : ''}: not in your library (from Comic Vine)">
@@ -1483,6 +1647,127 @@
   .holds {
     font-size: 12px;
     color: var(--text-3);
+  }
+  /* The series' story arcs: a card each under its name. */
+  .arcs {
+    margin: 30px var(--pad) 8px;
+  }
+  .arcs-h {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 16px;
+    margin-bottom: 16px;
+    color: var(--text-3);
+  }
+  .arcs-h h2 {
+    font: 400 26px/1 var(--display);
+    letter-spacing: 0.04em;
+    color: var(--text);
+  }
+  .arc-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+  }
+  .arc-card {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
+    column-gap: 14px;
+    row-gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgb(var(--fg) / 0.03);
+    text-align: left;
+    transition:
+      border-color var(--quick),
+      background var(--quick);
+  }
+  .arc-card:hover {
+    border-color: var(--text-3);
+    background: rgb(var(--fg) / 0.06);
+  }
+  .arc-card.now {
+    border-color: var(--text-2);
+  }
+  .ac-cover {
+    grid-row: 1 / -1;
+  }
+  .ac-name {
+    font-size: 14px;
+    line-height: 1.25;
+    color: var(--text);
+  }
+  .ac-span,
+  .ac-state {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .arc-card.now .ac-state {
+    color: var(--text-2);
+  }
+  .ac-bar,
+  .ah-bar {
+    align-self: end;
+    height: 3px;
+    border-radius: 2px;
+    background: rgb(var(--fg) / 0.12);
+    overflow: hidden;
+  }
+  .ac-bar i,
+  .ah-bar i {
+    display: block;
+    height: 100%;
+    background: var(--text);
+  }
+  .more-arcs {
+    align-self: center;
+    justify-self: start;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  /* Where an arc starts among the covers: its name across the row. */
+  .arc-head {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px 18px;
+    margin: 18px 0 -30px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .arc-head:first-child {
+    margin-top: 0;
+  }
+  .ah-name {
+    font: 400 40px/0.9 var(--display);
+    letter-spacing: 0.02em;
+    color: var(--text);
+    text-align: left;
+  }
+  button.ah-name:hover {
+    color: var(--strong);
+  }
+  .arc-head.plain .ah-name {
+    font-size: 22px;
+    color: var(--text-3);
+  }
+  .ah-sub {
+    padding-bottom: 3px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  .ah-bar {
+    width: 120px;
+    margin-bottom: 7px;
+  }
+  .ah-go {
+    margin-left: auto;
+    padding-bottom: 3px;
+    font-size: 13px;
   }
   /* An issue that's out but not here: Comic Vine's cover, greyed, in a dashed outline. */
   .ghost {
