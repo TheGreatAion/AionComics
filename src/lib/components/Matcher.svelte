@@ -188,7 +188,7 @@
 
   // ---- the other books: annuals, specials and trades, each in a Comic Vine series of its own ----
   type OtherRow = CvOtherBook & { use: boolean; open: boolean; q: string; found: CvVolume[] | null; list: CvIssue[] | null };
-  const KIND: Record<string, string> = { annual: "Annual", special: "Special", volume: "Trade", collection: "Collection", deluxe: "Deluxe", omnibus: "Omnibus" };
+  const KIND: Record<string, string> = { annual: "Annual", special: "Special", volume: "Trade", collection: "Collection", deluxe: "Deluxe", omnibus: "Omnibus", issue: "Issue" };
   let otherRows = $state<OtherRow[]>([]);
   let otherCount = $state(0);
   let othersSaved = $state<number | null>(null);
@@ -338,7 +338,7 @@
       </div>
     {:else if step === "others"}
       <!-- The books matching the series can't reach, each with the Comic Vine series and issue found for it. -->
-      <p class="intro fine">Annuals, specials and many trades are series of their own on Comic Vine, so matching {name} can't reach them. Here's what was found for each.</p>
+      <p class="intro fine">Annuals, specials, many trades and sometimes the single issues are series of their own on Comic Vine, so matching {name} can't reach them. Here's what was found for each.</p>
       {#if busy && !otherRows.length}
         <div class="wait" title={busy}><span class="spin"><Icon name="rescan" size={22} stroke={1.2} /></span></div>
         <p class="empty">Looking them up on Comic Vine, about a second each…</p>
@@ -455,7 +455,7 @@
         {#if othersSaved !== null}
           {@const got = otherReady}
           <h3 class="what">{othersSaved} other {othersSaved === 1 ? "book" : "books"} matched</h3>
-          <div class="meta">Annuals, specials and trades, each to its own series on Comic Vine</div>
+          <div class="meta">Each to its own series on Comic Vine</div>
           <div class="strip done-strip">
             {#each got.slice(0, 9) as o (o.comicId)}<Cover id={o.comicId} width={62} />{/each}
             {#if got.length > 9}<span class="more">+{got.length - 9}</span>{/if}
@@ -496,7 +496,7 @@
           <p class="next"><Icon name="fetch" size={14} />Credits, characters and story arcs fill in by themselves over the next few minutes.</p>
         {/if}
         {#if othersSaved === null && !single && !some && otherCount}
-          <button class="btn ghost others-btn" onclick={findOthers}>Find the other {otherCount} {otherCount === 1 ? "book" : "books"}: annuals, specials and trades</button>
+          <button class="btn ghost others-btn" onclick={findOthers}>Find the other {otherCount} {otherCount === 1 ? "book" : "books"}, in Comic Vine series of their own</button>
         {/if}
       </div>
     {/if}
