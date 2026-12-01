@@ -1338,6 +1338,17 @@ fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdRe
     Ok(id)
 }
 
+/// Each book's story arc in a series (the books that have one), for showing the series by arc.
+#[tauri::command(async)]
+fn series_arcs(state: State<Shared>, series_id: i64) -> CmdResult<Vec<(i64, String)>> {
+    let conn = state.conn.lock().unwrap();
+    let mut st = conn
+        .prepare("SELECT id, trim(story_arc) FROM comics WHERE series_id=?1 AND story_arc IS NOT NULL AND trim(story_arc)<>''")
+        .map_err(err)?;
+    let rows = st.query_map([series_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+}
+
 /// The Recycle Bin on the comics folder's drive: how much it holds and has in it, for the Files page.
 #[tauri::command(async)]
 fn recycle_bin(state: State<Shared>) -> CmdResult<files::Bin> {
@@ -2781,6 +2792,7 @@ pub fn run() {
             cv_other_count,
             cv_find_others,
             cv_arc,
+            series_arcs,
             cv_missing,
             cv_apply_others,
             plan_add,
