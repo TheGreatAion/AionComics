@@ -415,30 +415,6 @@ export interface CvBookExtras {
 }
 
 /** A book a series' own Comic Vine match leaves out (an annual, a special, a trade), with what was found for it. */
-/** What MangaBaka says about a manga series. */
-export type MbAbout = {
-  id: number;
-  title: string;
-  url: string | null;
-  description: string | null;
-  authors: string[];
-  artists: string[];
-  start: string | null;
-  end: string | null;
-  status: string | null;
-  finalVolume: string | null;
-  genres: string[];
-  publishers: string[];
-  relations: [number, string][];
-  cover: string | null;
-};
-export type MbCandidate = { id: number; title: string; year: number | null; volumes: string | null; authors: string[]; cover: string | null };
-export type MbSeriesAbout =
-  | { state: "found"; about: MbAbout; picked: boolean }
-  | { state: "unsure"; candidates: MbCandidate[] }
-  | { state: "none" }
-  | { state: "off" };
-export type MbRelated = { id: number; title: string; relation: string; year: number | null; kind: string | null; cover: string | null; seriesId: number | null };
 /** A book here that's one part of a story arc. */
 export type CvArcBook = { id: number; seriesId: number; label: string; read: boolean; currentPage: number; numPages: number | null };
 /** One part of a story arc on Comic Vine, in reading order. */
@@ -587,8 +563,6 @@ export interface Options {
   readFileDetails: boolean;
   /** Send your reading to YACReader's library too. */
   yacreaderSync: boolean;
-  /** Manga series details from MangaBaka. */
-  mangaDetails: boolean;
   cacheDays: number;
   backupsKeep: number;
 }
@@ -830,13 +804,6 @@ export const api = {
   cvOtherCount: (seriesId: number) => call<number>("cv_other_count", { seriesId }),
   /** Look for those books on Comic Vine: a proposal for each. */
   cvFindOthers: (seriesId: number) => call<CvOtherBook[]>("cv_find_others", { seriesId }),
-  /** What MangaBaka says about a manga series (asked the first time, then kept). */
-  mbAbout: (seriesId: number) => call<MbSeriesAbout>("mb_about", { seriesId }),
-  /** Which MangaBaka series it is, picked by you; null for none of them. */
-  mbPick: (seriesId: number, mbId: number | null) => call<MbSeriesAbout>("mb_pick", { seriesId, mbId }),
-  mbSearch: (query: string) => call<MbCandidate[]>("mb_search", { query }),
-  mbRelated: (seriesId: number) => call<MbRelated[]>("mb_related", { seriesId }),
-  mbOpen: (id: number) => call<void>("mb_open", { id }),
   /** Each book's story arc in a series, for the books that have one: [book id, arc]. */
   /** Name the arc these books are in, by hand, as parts 1 to n in this order; null takes it back off. */
   nameArc: (ids: number[], arc: string | null) => call<void>("name_arc", { ids, arc }),

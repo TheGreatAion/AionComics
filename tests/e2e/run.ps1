@@ -14,7 +14,7 @@ param(
   [string]$Work = $(if ($env:AION_E2E_DIR) { $env:AION_E2E_DIR } else { Join-Path $env:TEMP "aion-e2e" })
 )
 $ErrorActionPreference = "Stop"
-$all = @("adding", "archives", "two-windows", "home-library", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "manga")
+$all = @("adding", "archives", "two-windows", "home-library", "drop", "comicvine", "matcher", "versions", "picking", "arcs")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -54,8 +54,6 @@ function Archives {
 # One run of a test script against a fresh test copy on the home folder given.
 function Run([string]$dataHome, [string]$script, [string[]]$params = @()) {
   $env:AION_TEST_HOME = $dataHome
-  # Nothing in a test run asks MangaBaka (the manga test fakes its answers).
-  $env:AION_MANGABAKA = "off"
   $env:AION_MULTI_INSTANCE = "1"
   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9333"
   $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dataHome "webview"
@@ -99,7 +97,6 @@ foreach ($t in $Test) {
     "versions" { Fixture "library"; $o = Run $h "versions.mjs" }
     "picking" { Fixture "library"; $o = Run $h "picking.mjs" }
     "arcs" { Fixture "library"; $o = Run $h "arcs.mjs" }
-    "manga" { Fixture "library"; $o = Run $h "manga.mjs" }
     default { $results[$t] = "unknown test"; continue }
   }
   $failed = ([regex]::Matches($o, "(?m)^\s*FAIL\b")).Count

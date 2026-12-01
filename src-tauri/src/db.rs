@@ -125,13 +125,6 @@ fn migrate(conn: &Connection) -> Result<()> {
            updated_at INTEGER NOT NULL,
            PRIMARY KEY(comic_id, source)
          );
-         CREATE TABLE IF NOT EXISTS mb_series(
-           series_id INTEGER PRIMARY KEY,
-           mb_id INTEGER,
-           data TEXT,
-           how TEXT NOT NULL,
-           updated_at INTEGER NOT NULL
-         );
          CREATE TABLE IF NOT EXISTS cv_series(
            series_id INTEGER PRIMARY KEY,
            volume_id TEXT NOT NULL,
