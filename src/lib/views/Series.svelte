@@ -205,7 +205,7 @@
   // What's out on Comic Vine past the last one here, on the tab of the kind it counts (single
   // issues, or a manga's volumes): "#19 is out", "#19 and #20 are out", "6 new, #19 to #24".
   const newHere = $derived(
-    data && data.newIssues.length && (data.editions.length <= 1 || edition?.kind === (data.isManga ? "volume" : "issue")) ? data.newIssues : [],
+    data && data.newIssues.length && (data.editions.length <= 1 || edition?.format === (data.isManga ? "volume" : "issue")) ? data.newIssues : [],
   );
   const newLine = $derived.by(() => {
     const mark = (n: string) => (data?.isManga ? `Vol. ${n}` : `#${n}`);
@@ -251,7 +251,7 @@
       localStorage.setItem("aion.showMissing", showMissing ? "1" : "0");
     } catch {}
   }
-  const cvHere = $derived(cvMiss && cvMiss.total && edition?.kind === cvMiss.kind ? cvMiss : null);
+  const cvHere = $derived(cvMiss && cvMiss.total && edition?.format === cvMiss.kind ? cvMiss : null);
   // Comic Vine's list says more than the gaps between the numbers here, so it takes their place.
   const gaps = $derived(cvHere ? [] : (edition?.missing ?? []));
   const ghosts = $derived(cvHere && showMissing ? cvHere.missing : []);
@@ -381,6 +381,24 @@
       out.push(it);
     }
     return out;
+  }
+  /* ---- A tab's name: its folder's, or one you give it (the folder isn't renamed). */
+  let renaming = $state<string | null>(null);
+  let tabName = $state("");
+  function tabMenu(ev: MouseEvent, e: Edition) {
+    if (!e.kind.startsWith("folder:")) return;
+    ev.preventDefault();
+    showMenu(ev, [
+      { label: "Rename…", action: () => ((tabName = e.name), (renaming = e.kind)) },
+      ...(e.folderName ? [{ label: `Use the folder's name, ${e.folderName}`, action: () => renameTab(e.kind, null) }] : []),
+    ]);
+  }
+  async function renameTab(kind: string, name: string | null) {
+    renaming = null;
+    if (!data) return;
+    const was = data.editions.find((x) => x.kind === kind);
+    if (name != null && (!name.trim() || name.trim() === was?.name)) return;
+    await act(() => api.renameTab(data!.id, kind, name));
   }
   function choose(kind: Edition["kind"]) {
     const e = data?.editions.find((x) => x.kind === kind);
@@ -680,7 +698,7 @@
   // The format list, for one book or several: "Format › Volume, Issue, … Sort automatically".
   function formatMenu(books: ComicCard[], who: string): MenuItem {
     const ids = books.map((b) => b.id);
-    const now = books.every((b) => b.edition === books[0].edition) ? books[0].edition : undefined;
+    const now = books.every((b) => b.format === books[0].format) ? books[0].format : undefined;
     const set = (kind: EditionKind | null) => {
       endPicks();
       undoableWith(kind ? `${who} set to ${KIND_NAME[kind]}` : `${who} sorted automatically`, () => api.setEditions(ids, kind), api.restoreEditions);
@@ -806,6 +824,17 @@
     }
   }
   const KINDS: EditionKind[] = ["volume", "issue", "chapter", "collection", "deluxe", "omnibus", "annual", "special"];
+  const PLURAL: Record<string, string> = {
+    order: "In order",
+    volume: "Volumes",
+    issue: "Issues",
+    chapter: "Chapters",
+    collection: "Collections",
+    deluxe: "Deluxe editions",
+    omnibus: "Omnibus",
+    annual: "Annuals",
+    special: "Specials",
+  };
   const KIND_NAME: Record<string, string> = {
     order: "In order",
     volume: "Volume",
@@ -876,6 +905,29 @@
     window.addEventListener("wheel", onwheel, { passive: false });
     return () => window.removeEventListener("wheel", onwheel);
   });
+  // The wheel scrolls a row of tabs too long to fit sideways, while the pointer is over it.
+  $effect(() => {
+    const el = tabsEl;
+    if (!el) return;
+    const sideways = (e: WheelEvent) => {
+      if (e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaY;
+    };
+    // Faded at the edge while more tabs are off to the right.
+    const edge = () => (tabsMore = el.scrollLeft + el.clientWidth < el.scrollWidth - 2);
+    const seen = new ResizeObserver(edge);
+    seen.observe(el);
+    edge();
+    el.addEventListener("wheel", sideways, { passive: false });
+    el.addEventListener("scroll", edge);
+    return () => {
+      seen.disconnect();
+      el.removeEventListener("wheel", sideways);
+      el.removeEventListener("scroll", edge);
+    };
+  });
+  let tabsMore = $state(false);
 
   // A book's place in a list. By id: a format's lists and the whole series' are separate copies.
   const at = (books: { id: number | string }[], c: ComicCard | undefined) => (c ? books.findIndex((b) => b.id === c.id) : -1);
@@ -958,7 +1010,7 @@
          caption box on its corner, a cover printed behind the letters. -->
     <div class="top" class:inked={look.backdrop && backdrop}>
       <div class="caption count">
-        {mainCount.toLocaleString()} {!edition || edition.kind.startsWith("also:") ? unitWord(data.isManga, mainCount) : mainCount === 1 ? KIND_NAME[edition.kind] : edition.name} · {mainRead === mainCount && mainCount ? "all read" : `${mainRead.toLocaleString()} read`}
+        {mainCount.toLocaleString()} {!edition ? unitWord(data.isManga, mainCount) : mainCount === 1 ? KIND_NAME[edition.format] : PLURAL[edition.format]} · {mainRead === mainCount && mainCount ? "all read" : `${mainRead.toLocaleString()} read`}
       </div>
       {#if look.backdrop && backdrop}
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />
@@ -1095,7 +1147,7 @@
     {#if data.editions.length > 1 || choosing || gaps.length || newHere.length}
       <div class="bar">
         {#if data.editions.length > 1}
-          <div class="tabs" class:dragging={drag && !drag.landing} class:landing={drag?.landing} role="tablist" aria-label="Formats" bind:this={tabsEl}>
+          <div class="tabs" class:more={tabsMore} class:dragging={drag && !drag.landing} class:landing={drag?.landing} role="tablist" aria-label="Formats" bind:this={tabsEl}>
             {#each data.editions as e (e.kind)}
               <button
                 class="tab"
@@ -1103,12 +1155,32 @@
                 class:held={drag?.kind === e.kind}
                 role="tab"
                 aria-selected={e.kind === edition?.kind}
-                title="Drag to reorder. This series opens on the first one."
+                title={e.kind.startsWith("folder:") ? `Drag to reorder; right-click to rename. This series opens on the first one.${e.folderName ? ` The folder: ${e.folderName}` : ""}` : "Drag to reorder. This series opens on the first one."}
                 style:transform={drag ? `translateX(${drag.at[e.kind]}px)` : undefined}
-                onpointerdown={(ev) => grab(ev, e.kind)}
-                onclick={() => !justDragged && choose(e.kind)}
+                onpointerdown={(ev) => renaming !== e.kind && grab(ev, e.kind)}
+                onclick={() => !justDragged && renaming !== e.kind && choose(e.kind)}
+                oncontextmenu={(ev) => tabMenu(ev, e)}
+                ondblclick={() => e.kind.startsWith("folder:") && ((tabName = e.name), (renaming = e.kind))}
               >
-                {e.name}<span class="n fine">{count(e)}</span>
+                {#if renaming === e.kind}
+                  <!-- svelte-ignore a11y_autofocus -->
+                  <input
+                    class="tab-name"
+                    bind:value={tabName}
+                    aria-label="The tab's name"
+                    size={Math.max(4, tabName.length)}
+                    autofocus
+                    onclick={(ev) => ev.stopPropagation()}
+                    onkeydown={(ev) => {
+                      ev.stopPropagation();
+                      if (ev.key === "Enter") renameTab(e.kind, tabName);
+                      if (ev.key === "Escape") renaming = null;
+                    }}
+                    onblur={() => renaming === e.kind && renameTab(e.kind, tabName)}
+                  />
+                {:else}
+                  <span class="tn">{e.name}</span>
+                {/if}<span class="n fine">{count(e)}</span>
               </button>
             {/each}
           </div>
@@ -1462,15 +1534,22 @@
     gap: 16px;
     min-height: 34px;
   }
+  /* Many tabs (a folder each) scroll sideways rather than squeezing; a long name ends in "…". */
   .tabs {
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .tab {
+    flex: none;
     display: inline-flex;
     align-items: baseline;
     gap: 8px;
+    max-width: 240px;
+    white-space: nowrap;
     padding: 6px 14px;
     border-radius: 4px;
     color: var(--text-2);
@@ -1507,6 +1586,23 @@
   .tab .n {
     font-size: 12px;
     color: var(--text-3);
+  }
+  .tab-name {
+    padding: 0;
+    border: none;
+    border-bottom: 1px solid var(--text-2);
+    background: none;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+  }
+  .tabs.more {
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+  }
+  .tn {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tab.on .n {
     color: var(--text-2);
