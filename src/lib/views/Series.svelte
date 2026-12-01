@@ -6,7 +6,7 @@
   import Stars from "$lib/components/Stars.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
-  import { STAR_WORDS, api, chapterList, listText, plainText, remote, storyTitle, unitWord, type ComicCard, type ComicMeta, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type MetaField, type SeriesView } from "$lib/api";
+  import { STAR_WORDS, api, chapterList, listText, plainText, remote, storyTitle, unitWord, type ComicCard, type ComicMeta, type CvBookExtras, type MbCandidate, type MbRelated, type MbSeriesAbout, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type MetaField, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { bareEnter, nearest } from "$lib/keynav";
@@ -579,6 +579,112 @@
     if (synEl && !expanded) clamped = synEl.scrollHeight > synEl.clientHeight + 2;
   });
 
+  /* ---- Manga: what MangaBaka says about the series as a whole (a summary, who made it, when it
+     ran, how many volumes, related series), looked up by its name the first time its page opens.
+     A name that isn't an exact match waits for you to pick the series. */
+  const mangaId = $derived(data?.isManga ? data.id : null);
+  let mb = $state<MbSeriesAbout | null>(null);
+  let mbFor = $state<number | null>(null);
+  let mbRelated = $state<MbRelated[]>([]);
+  let mbMore = $state(false);
+  function showMb(sid: number, a: MbSeriesAbout) {
+    mb = a;
+    mbFor = sid;
+    mbRelated = [];
+    if (a.state === "found")
+      api
+        .mbRelated(sid)
+        .then((r) => {
+          if (sid === id) mbRelated = r;
+        })
+        .catch(() => {});
+  }
+  $effect(() => {
+    const sid = mangaId;
+    if (untrack(() => mbFor) !== sid) {
+      mb = null;
+      mbRelated = [];
+      mbMore = false;
+    }
+    if (sid == null) return;
+    api
+      .mbAbout(sid)
+      .then((a) => sid === id && showMb(sid, a))
+      .catch(() => {});
+  });
+  const mbAbout = $derived(mb?.state === "found" && mbFor === id ? mb.about : null);
+  // "You have": the single volumes here, not omnibuses or other formats.
+  const volumesHere = $derived(
+    (data?.editions.find((e) => e.kind === "volume") ?? data?.editions[0])?.sections.reduce((n, x) => n + x.comics.length, 0) ?? all.length,
+  );
+  const mbFacts = $derived.by(() => {
+    const a = mbAbout;
+    if (!a) return [] as [string, string][];
+    const f: [string, string][] = [];
+    if (a.authors.length && a.authors.join() === a.artists.join()) f.push(["Story and art", a.authors.join(", ")]);
+    else {
+      if (a.authors.length) f.push(["Story", a.authors.join(", ")]);
+      if (a.artists.length) f.push(["Art", a.artists.join(", ")]);
+    }
+    const from = a.start?.slice(0, 4);
+    const to = a.end?.slice(0, 4);
+    if (from) f.push(["First published", to && to !== from ? `${from} to ${to}` : from]);
+    const vols = a.finalVolume ? `${a.finalVolume} ${a.finalVolume === "1" ? "volume" : "volumes"}` : "";
+    const status: Record<string, string> = { completed: "Finished", releasing: "Still coming out", hiatus: "On a break", cancelled: "Stopped" };
+    if (a.status) f.push(["Status", [status[a.status] ?? a.status[0].toUpperCase() + a.status.slice(1), vols && (a.status === "releasing" ? `${vols} so far` : vols)].filter(Boolean).join(", ")]);
+    if (a.publishers.length) f.push(["In English", a.publishers.join(", ")]);
+    // A folder of another edition ("Master Edition", "Omnibus", "3-in-1") has its own count of books.
+    const edition = /\b(edition|omnibus|box set|\d-in-1)\b/i.test(data?.name ?? "");
+    f.push(["You have", a.finalVolume && !edition ? `${volumesHere} of ${a.finalVolume} ${a.finalVolume === "1" ? "volume" : "volumes"}` : `${volumesHere} ${volumesHere === 1 ? "volume" : "volumes"}`]);
+    return f;
+  });
+  const genreName = (g: string) => (g === "sci_fi" || g === "sci-fi" ? "Sci-fi" : g[0].toUpperCase() + g.slice(1).replace(/_/g, " "));
+  const RELATION: Record<string, string> = { sequel: "Sequel", prequel: "Prequel", spin_off: "Spin-off", side_story: "Side story", main_story: "Main story" };
+  const relationName = (r: string) => RELATION[r] ?? "Related";
+  const kindName = (k: string | null) => (k && k !== "manga" ? k[0].toUpperCase() + k.slice(1).replace(/_/g, "-") : "");
+
+  // Picking the series it is: from the closest few, or by searching another name.
+  let mbPicking = $state<{ candidates: MbCandidate[] } | null>(null);
+  let mbChosen = $state<number | null>(null);
+  let mbQuery = $state("");
+  let mbBusy = $state(false);
+  let mbError = $state("");
+  function askMb(candidates: MbCandidate[]) {
+    mbQuery = data?.name.trim() ?? "";
+    mbChosen = candidates[0]?.id ?? null;
+    mbError = "";
+    mbPicking = { candidates };
+  }
+  async function searchMb() {
+    if (!mbQuery.trim()) return;
+    mbBusy = true;
+    mbError = "";
+    try {
+      const found = await api.mbSearch(mbQuery);
+      mbPicking = { candidates: found };
+      mbChosen = found[0]?.id ?? null;
+      if (!found.length) mbError = "MangaBaka has nothing by that name.";
+    } catch (e) {
+      mbError = String(e);
+    } finally {
+      mbBusy = false;
+    }
+  }
+  async function pickMb(mbId: number | null) {
+    if (!data || mbBusy) return;
+    const sid = data.id;
+    mbBusy = true;
+    mbError = "";
+    try {
+      showMb(sid, await api.mbPick(sid, mbId));
+      mbPicking = null;
+    } catch (e) {
+      mbError = String(e);
+    } finally {
+      mbBusy = false;
+    }
+  }
+
   /* ---- Naming a story arc by hand, for books Comic Vine has none for (or the wrong one). */
   let naming = $state<{ books: ComicCard[]; who: string } | null>(null);
   let arcText = $state("");
@@ -632,6 +738,7 @@
       { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", action: findOnCv },
       // Annuals, specials and trades: Comic Vine series of their own, which matching the series can't reach.
       { label: "Find annuals, specials and trades…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, others: true }) },
+      ...(data.isManga ? [{ label: "Match on MangaBaka…", action: () => (askMb(mb?.state === "unsure" ? mb.candidates : []), mb?.state !== "unsure" && searchMb()) }] : []),
       { label: "Show in Explorer", action: () => first && api.reveal(first.id) },
       "separator",
       { label: "Move to another library…", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },
@@ -1049,6 +1156,59 @@
       </div>
     </header>
 
+    <!-- Manga: the series as a whole, from MangaBaka. -->
+    {#if mbAbout}
+      {@const a = mbAbout}
+      <section class="mb-about" aria-label="About {data.name.trim()}">
+        <h2>About</h2>
+        <div class="mb-text">
+          {#if a.description}
+            <p class="mb-sum" class:open={mbMore}>{a.description}</p>
+            {#if a.description.length > 320}<button class="link mb-more" onclick={() => (mbMore = !mbMore)}>{mbMore ? "Less" : "More"}</button>{/if}
+          {/if}
+        </div>
+        <dl class="mb-facts">
+          {#each mbFacts as [k, v] (k)}<dt>{k}</dt><dd>{v}</dd>{/each}
+        </dl>
+        {#if a.genres.length}
+          <div class="mb-genres">{#each a.genres as g (g)}<span>{genreName(g)}</span>{/each}</div>
+        {/if}
+      </section>
+      {#if mbRelated.length}
+        <section class="mb-related" aria-label="Related series">
+          <div class="mb-h"><h2>Related series</h2><span class="fine">{mbRelated.filter((r) => r.seriesId).length} in your library</span></div>
+          <div class="mb-row">
+            {#each mbRelated as r (r.id)}
+              {@const sub = r.seriesId ? "In your library" : [r.year, kindName(r.kind), "not in your library"].filter(Boolean).join(" · ")}
+              {#if r.seriesId}
+                {@const to = r.seriesId}
+                <button class="mb-it" title="Open {r.title}" onclick={() => nav.go({ name: "series", id: to })}>
+                  <span class="mb-art">{#if r.cover}<img src={r.cover} alt="" loading="lazy" />{/if}<span class="mb-kind">{relationName(r.relation)}</span></span>
+                  <span class="mb-n">{r.title}</span><span class="mb-s">{sub}</span>
+                </button>
+              {:else}
+                <div class="mb-it not" title="{r.title}: not in your library">
+                  <span class="mb-art">{#if r.cover}<img src={r.cover} alt="" loading="lazy" />{/if}<span class="mb-kind">{relationName(r.relation)}</span></span>
+                  <span class="mb-n">{r.title}</span><span class="mb-s">{sub}</span>
+                </div>
+              {/if}
+            {/each}
+          </div>
+        </section>
+      {/if}
+      <p class="mb-credit fine">
+        Series details from <button class="link" title="Open its page on MangaBaka" onclick={() => api.mbOpen(a.id)}>MangaBaka</button>
+        · <button class="link" onclick={() => (askMb([]), searchMb())}>Not this series?</button>
+      </p>
+    {:else if mb?.state === "unsure" && mbFor === id}
+      {@const u = mb}
+      <p class="mb-ask fine">
+        MangaBaka has a few series with names like this one.
+        <button class="link" onclick={() => askMb(u.candidates)}>Pick the right one</button>
+        · <button class="link" onclick={() => pickMb(null)}>It isn't there</button>
+      </p>
+    {/if}
+
     <!-- The story arcs the books here are in, each opening its reading order. -->
     {#if seriesArcs.length}
       {@const inArc = all.filter((c) => arcOf.has(c.id)).length}
@@ -1321,6 +1481,41 @@
   </div>
 {/if}
 
+
+{#if mbPicking && data}
+  <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (mbPicking = null)} onkeydown={(e) => e.key === "Escape" && (mbPicking = null)}>
+    <div class="mbsheet" role="dialog" aria-modal="true" aria-label="Match on MangaBaka">
+      <div class="caption">MangaBaka</div>
+      <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={() => (mbPicking = null)}><Icon name="close" size={16} /></button>
+      <div class="as-head">
+        <h2>Which series is {data.name.trim()}?</h2>
+        <p class="fine">Pick the one it is. Only details about the series come from MangaBaka; your books and their Comic Vine details stay as they are.</p>
+      </div>
+      <form class="mb-search" onsubmit={(e) => (e.preventDefault(), searchMb())}>
+        <input class="as-input" bind:value={mbQuery} placeholder="Another name to look for" aria-label="Name to look for on MangaBaka" />
+        <button class="ico" title="Look for it" aria-label="Look for it" disabled={mbBusy}><span class:spin={mbBusy}><Icon name={mbBusy ? "rescan" : "search"} size={17} /></span></button>
+      </form>
+      {#if mbPicking.candidates.length}
+        <div class="mb-list">
+          {#each mbPicking.candidates as c, i (c.id)}
+            <button class="mb-c" class:on={mbChosen === c.id} onclick={() => (mbChosen = c.id)} ondblclick={() => pickMb(c.id)}>
+              <span class="mb-art">{#if c.cover}<img src={c.cover} alt="" loading="lazy" />{/if}</span>
+              <span class="mb-n">{c.title}</span>
+              <span class="mb-s">{[c.year, c.volumes ? `${c.volumes} ${c.volumes === "1" ? "volume" : "volumes"}` : null, c.authors.join(", ")].filter(Boolean).join(" · ")}</span>
+              {#if i === 0}<span class="mb-best">Closest</span>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+      {#if mbError}<p class="as-err mb-err"><Icon name="alert" size={14} />{mbError}</p>{/if}
+      <div class="as-foot">
+        <span class="grow"></span>
+        <button class="link" disabled={mbBusy} onclick={() => pickMb(null)}>None of these</button>
+        <button class="pill" disabled={mbBusy || mbChosen == null} onclick={() => pickMb(mbChosen)}>Use {mbPicking.candidates.find((c) => c.id === mbChosen)?.title ?? "it"}</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if naming}
   {@const n = naming.books.length}
@@ -1710,6 +1905,216 @@
     font-size: 12px;
     color: var(--text-3);
   }
+  /* Manga: the series as a whole, from MangaBaka. */
+  .mb-about {
+    margin: 30px var(--pad) 10px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 18px 48px;
+  }
+  .mb-about h2,
+  .mb-h h2 {
+    font: 400 26px/1 var(--display);
+    letter-spacing: 0.04em;
+    color: var(--text);
+  }
+  .mb-about h2 {
+    grid-column: 1 / -1;
+  }
+  .mb-sum {
+    max-width: 70ch;
+    color: var(--text);
+    font-size: 15px;
+    line-height: 1.6;
+    white-space: pre-line;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .mb-sum.open {
+    display: block;
+  }
+  .mb-more {
+    margin-top: 6px;
+    font-size: 13px;
+  }
+  .mb-facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 9px 18px;
+    margin: 0;
+    align-content: start;
+    font-size: 13px;
+  }
+  .mb-facts dt {
+    color: var(--text-3);
+  }
+  .mb-facts dd {
+    margin: 0;
+    color: var(--text);
+  }
+  .mb-genres {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .mb-genres span {
+    padding: 4px 11px;
+    border: 1px solid rgb(var(--fg) / 0.3);
+    border-radius: 999px;
+    color: var(--text);
+    font-size: 12px;
+  }
+  .mb-related {
+    margin: 26px var(--pad) 8px;
+  }
+  .mb-h {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    margin-bottom: 14px;
+    color: var(--text-3);
+  }
+  .mb-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 20px 18px;
+  }
+  .mb-it,
+  .mb-c {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    text-align: left;
+  }
+  .mb-art {
+    position: relative;
+    display: block;
+    aspect-ratio: 2 / 3;
+    background: var(--track);
+    overflow: hidden;
+  }
+  .mb-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  button.mb-it:hover .mb-art {
+    transform: translateY(-3px);
+  }
+  .mb-it .mb-art {
+    transition: transform 0.3s var(--ease);
+  }
+  .mb-it.not img {
+    filter: grayscale(1) brightness(0.55);
+    opacity: 0.75;
+  }
+  .mb-it.not .mb-art {
+    overflow: visible;
+    outline: 1px dashed rgb(var(--fg) / 0.25);
+    outline-offset: 3px;
+  }
+  .mb-kind {
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    padding: 2px 7px;
+    border-radius: 3px;
+    background: rgb(0 0 0 / 0.75);
+    color: #ddd;
+    font-size: 12px;
+  }
+  .mb-n {
+    margin-top: 8px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .mb-it.not .mb-n {
+    color: var(--text-2);
+  }
+  .mb-s {
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .mb-credit,
+  .mb-ask {
+    margin: 18px var(--pad) 0;
+    color: var(--text-3);
+  }
+  .mb-credit .link,
+  .mb-ask .link {
+    font-size: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .mbsheet {
+    position: relative;
+    width: min(840px, calc(100vw - 48px));
+    max-height: calc(100vh - 60px);
+    overflow: auto;
+    border: 4px solid var(--ink);
+    background: var(--raised);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+    animation: drop-in var(--normal) var(--ease);
+  }
+  .mbsheet > .caption {
+    position: absolute;
+    top: -4px;
+    left: -4px;
+  }
+  .mbsheet .x {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+  .mbsheet h2 {
+    font-size: 44px;
+  }
+  .mb-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 34px 0;
+  }
+  .mb-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    padding: 18px 34px 22px;
+  }
+  .mb-c {
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .mb-c.on {
+    border-color: var(--text);
+    box-shadow: 0 0 0 1px var(--text);
+  }
+  .mb-best {
+    align-self: flex-start;
+    margin-top: 6px;
+    padding: 1px 7px;
+    border-radius: 3px;
+    background: var(--text);
+    color: var(--bg);
+    font-size: 12px;
+  }
+  .mb-err {
+    padding: 0 34px 12px;
+  }
+
   /* Naming a story arc by hand. */
   .scrim {
     position: fixed;
