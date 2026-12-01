@@ -139,7 +139,7 @@ answer = (cmd, args) => {
       : { comicId: b.id, label: b.label, kind: "volume", fileName: "Saga vol. 01 - Book One (2012).cbz", query: "Saga Book One", volume: null, issue: null, confidence: "none" }) };
   }
   if (cmd === "cv_apply_others") { appliedOthers = args.pairs; return { ok: true, body: args.pairs.length }; }
-  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_extras", "cv_other_count"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
+  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_extras", "cv_other_count", "cv_book_query"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 };
 const otherCount = await inv("cv_other_count", { seriesId: series.id });
@@ -178,6 +178,17 @@ await wait(800);
 await c.check("M4d other books matched");
 const sent = JSON.stringify((appliedOthers ?? []).map((p) => [p.volumeId, p.issueId]).sort());
 ok("each saved to its own Comic Vine series", sent === JSON.stringify([["7001", "a2"], ["7002", "t1"]]), sent);
+await c.clickText(`${D} footer .btn`, "^Done$");
+await wait(600);
+// One book at a time: an annual's search starts with its own series' name, a trade's with its title.
+const trade = sagaBooks.find((b) => b.edition !== "annual" && !books.some((x) => x.id === b.id));
+for (const [b, want] of [[annual, /^Saga Annual$/], [trade, /^Saga Book One$/]]) {
+  await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: false, name: "Saga", comicId: ${b.id}, label: ${JSON.stringify(b.label)}, count: 1 }; 1`);
+  const got = await until(async () => { const v = await q(`document.querySelector('${D} .search input')?.value ?? ""`); return v && v !== "Saga" ? v : null; }, 8000);
+  ok(`the search for ${b.label} starts with its own name`, want.test(got ?? ""), String(got));
+  await q(`document.querySelector('${D} .close')?.click(); 1`);
+  await wait(500);
+}
 console.log("   refused:", JSON.stringify(refused), "· errors:", c.errors.length);
 console.log(fails ? `${fails} FAILED` : "all passed");
 c.ws.close();

@@ -1283,6 +1283,24 @@ fn issue_for(issues: &[Issue], b: &Book) -> (Option<Issue>, &'static str) {
     }
 }
 
+/// What to search Comic Vine for to find one book: for an annual, a special or a trade that's a
+/// series of its own on Comic Vine, that series' name ("Titans Annual", "Y - The Last Man Cycles");
+/// for anything else, the series' own name.
+pub fn book_query(conn: &Connection, comic_id: i64) -> Result<String> {
+    let series_id: i64 = conn.query_row("SELECT series_id FROM comics WHERE id=?1", [comic_id], |r| r.get(0))?;
+    let name = default_query(conn, series_id)?;
+    let Some(b) = series_books(conn, series_id, "")?.into_iter().find(|b| b.id == comic_id) else { return Ok(name) };
+    Ok(match b.kind {
+        "annual" => own_series(&b.file, &name).unwrap_or_else(|| format!("{name} Annual")),
+        "special" => match special_name(&b.file) {
+            q if bare_name(&q) == bare_name(&name) => plain_title(&b.file),
+            q => q,
+        },
+        k if is_trade(k) && !b.manga => own_series(&b.file, &name).or_else(|| trade_subtitle(&b.file).map(|sub| format!("{name} {sub}"))).unwrap_or(name),
+        _ => name,
+    })
+}
+
 /// Look for the other books on Comic Vine: a proposal for each. About a request a second, so a
 /// series with many trades takes a little while.
 pub fn find_others(client: &Client, conn: &Connection, series_id: i64) -> Result<Vec<OtherBook>> {
