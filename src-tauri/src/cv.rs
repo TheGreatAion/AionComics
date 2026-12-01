@@ -326,6 +326,20 @@ fn main_line(section: &str) -> bool {
     section.is_empty() || matches!(crate::editions::named_folder(section), Some("issue" | "chapter" | "volume"))
 }
 
+/// Words for another edition of the same books: colored, fan-translated, remastered, a fan's own
+/// collection. The story is the original's, so such a book shares the original's details (and its
+/// issue on Comic Vine) instead of needing one of its own.
+static VARIANT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\b(?:colou?r(?:ed|ized|ised)?|full[- ]colou?r|fan[- ]?(?:colou?r\w*|translat\w*|edit\w*|collection|made|scan\w*|tl)?|scanlat\w*|re-?translat\w*|remaster\w*|uncensored)\b").unwrap()
+});
+
+/// Whether a book is another edition of the same books (see `VARIANT`): its subfolder says so, or
+/// its file name does past the series' own name ("Chainsaw Man v01 (Colored)").
+fn variant(section: &str, file: &str, series: &str) -> bool {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    VARIANT.is_match(section) || VARIANT.is_match(crate::editions::without_series(stem, series))
+}
+
 /// The same, as SQL on `comics`, with and without the `c.` before it.
 const MAIN_SQL: &str = "(c.section='' OR lower(c.section) IN ('issues', 'chapters', 'volumes', 'tpb', 'tpbs', 'trades'))";
 const MAIN_SQL_BARE: &str = "(section='' OR lower(section) IN ('issues', 'chapters', 'volumes', 'tpb', 'tpbs', 'trades'))";
@@ -560,7 +574,8 @@ pub fn plan(client: &Client, conn: &Connection, series_id: i64, volume_id: &str,
             .filter(|id| b.cv_volume_id.as_deref() == Some(volume_id) && listed.contains(id) && holds(b) == Some("sure"))
             .map(str::to_string)
     };
-    let mut taken: HashSet<String> = books.iter().filter_map(kept).collect();
+    // Another edition of a book shares its issue, so it doesn't take it from the original.
+    let mut taken: HashSet<String> = books.iter().filter(|b| !b.variant).filter_map(kept).collect();
     let proposals = books
         .iter()
         .map(|b| {
@@ -593,7 +608,11 @@ struct Book {
     cv_volume_id: Option<String>,
     /// You left it unpaired in the matcher.
     settled: bool,
+    /// You left it unpaired in the other-books step.
+    declined: bool,
     file: String,
+    /// Another edition of the same books (colored, fan-translated…): see `variant`.
+    variant: bool,
 }
 
 /// A series' books in order (sections last), optionally narrowed by a condition on `c`.
@@ -601,7 +620,8 @@ fn series_books(conn: &Connection, series_id: i64, and: &str) -> Result<Vec<Book
     let mut st = conn.prepare(&format!(
         "SELECT c.id, c.label, c.section, c.number, c.year, c.file_name, COALESCE(c.num_pages, 0), o.kind, COALESCE(COALESCE(s.reading, col.reading)='manga', col.is_manga),
            json_extract(v.data, '$.cv_id'), json_extract(v.data, '$.cv_volume_id'),
-           EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND a.settled=1)
+           EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND a.settled>=1), s.name,
+           EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND a.settled=2)
          FROM comics c JOIN series s ON s.id=c.series_id JOIN collections col ON col.id=s.collection_id
          LEFT JOIN edition_override o ON o.comic_id=c.id
          LEFT JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv'
@@ -616,9 +636,11 @@ fn series_books(conn: &Connection, series_id: i64, and: &str) -> Result<Vec<Book
                 .as_deref()
                 .and_then(|k| crate::editions::KINDS.iter().copied().find(|x| *x == k))
                 .unwrap_or_else(|| crate::editions::kind(manga, &section, &file, pages));
+            let series: String = r.get(12)?;
             Ok(Book {
                 id: r.get(0)?,
                 label: r.get(1)?,
+                variant: variant(&section, &file, &series),
                 section,
                 number: r.get(3)?,
                 year: r.get(4)?,
@@ -627,6 +649,7 @@ fn series_books(conn: &Connection, series_id: i64, and: &str) -> Result<Vec<Book
                 cv_id: r.get(9)?,
                 cv_volume_id: r.get(10)?,
                 settled: r.get(11)?,
+                declined: r.get(13)?,
                 file,
             })
         })?
@@ -667,14 +690,15 @@ static COLLECTED_NAME: std::sync::LazyLock<regex::Regex> =
 /// one book. Books in other subfolders ("Annuals", "Compendium") stay unmatched: their numbers mean
 /// something else (see `main_line`).
 fn pair(b: &Book, issues: &[Issue], taken: &mut HashSet<String>) -> (Option<String>, &'static str) {
-    if !main_line(&b.section) {
+    if !main_line(&b.section) && !b.variant {
         return (None, "none");
     }
     let Some(n) = book_number(b.number.clone(), &b.label) else { return (None, "none") };
     let year = b.year.as_deref().and_then(|y| y.get(..4)).and_then(|y| y.parse::<i64>().ok());
+    // Another edition (colored, fan-translated…) is the same issue as the original: it may share it.
     let same: Vec<&Issue> = issues
         .iter()
-        .filter(|i| i.number.as_deref().map(norm_number).as_deref() == Some(n.as_str()) && !taken.contains(&i.id))
+        .filter(|i| i.number.as_deref().map(norm_number).as_deref() == Some(n.as_str()) && (b.variant || !taken.contains(&i.id)))
         .collect();
     let issue_year = |i: &Issue| i.cover_date.as_deref().and_then(|d| d.get(..4)).and_then(|y| y.parse::<i64>().ok());
     // Several issues with this number (reprints, a relaunch in the same series): take the nearest year.
@@ -683,21 +707,30 @@ fn pair(b: &Book, issues: &[Issue], taken: &mut HashSet<String>) -> (Option<Stri
         _ => 0,
     });
     let Some(i) = best else { return (None, "none") };
+    // Another edition came out later than the original: its year says nothing.
     let close = match (issue_year(i), year) {
-        (Some(a), Some(b)) => (a - b).abs() <= 1,
+        (Some(a), Some(y)) => b.variant || (a - y).abs() <= 1,
         _ => true,
     };
-    taken.insert(i.id.clone());
+    if !b.variant {
+        taken.insert(i.id.clone());
+    }
     (Some(i.id.clone()), if close && same.len() == 1 { "sure" } else { "check" })
 }
 
 /// After the matcher: books you left unpaired stay that way, and automatic pairing leaves them alone.
 pub fn remember_choices(conn: &Connection, pairs: &[Pair], now: i64) -> Result<()> {
+    remember(conn, pairs, now, 1)
+}
+
+/// The same after the other-books step (annuals, trades, issues in series of their own): marked
+/// apart, so leaving a book unpaired with the series' own match doesn't stop it being looked for there.
+fn remember(conn: &Connection, pairs: &[Pair], now: i64, mark: i64) -> Result<()> {
     for p in pairs {
         if p.issue_id.is_none() {
             conn.execute(
-                "INSERT OR REPLACE INTO cv_auto(comic_id, tried_at, settled) VALUES(?1, ?2, 1)",
-                params![p.comic_id, now],
+                "INSERT OR REPLACE INTO cv_auto(comic_id, tried_at, settled) VALUES(?1, ?2, ?3)",
+                params![p.comic_id, now, mark],
             )?;
         } else {
             conn.execute("DELETE FROM cv_auto WHERE comic_id=?1", [p.comic_id])?;
@@ -735,31 +768,30 @@ pub fn auto_match(client: &Client, conn: &Connection, now: i64) -> Result<usize>
     let mut st = conn.prepare("SELECT series_id, volume_id FROM cv_series")?;
     let matched = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (series_id, volume_id) in matched {
-        let fresh = series_books(
+        // The series' own run, and other editions of it (colored, fan-translated…) wherever they are.
+        let fresh: Vec<Book> = series_books(
             conn,
             series_id,
             &format!(
-                "AND {MAIN_SQL} AND NOT {HAS_CV}
+                "AND NOT {HAS_CV}
                  AND NOT EXISTS (SELECT 1 FROM cv_queue q WHERE q.comic_id=c.id)
-                 AND NOT EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND (a.settled=1 OR a.tried_at>{}))",
+                 AND NOT EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND (a.settled>=1 OR a.tried_at>{}))",
                 now - RETRY_SECS
             ),
-        )?;
+        )?
+        .into_iter()
+        .filter(|b| main_line(&b.section) || b.variant)
+        .collect();
         if fresh.is_empty() {
             continue;
         }
         // A day-old listing at most: the books are new, so their issues may be too.
         let issues = issues(client, &volume_id, 1)?;
-        let holds = holds(&series_books(conn, series_id, "")?, &issues);
-        // Issues other books in the series already have aren't on offer.
-        let mut taken: HashSet<String> = {
-            let mut st = conn.prepare(&format!(
-                "SELECT json_extract(v.data, '$.cv_id') FROM comics c JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv'
-                 WHERE c.series_id=?1 AND {HAS_CV}"
-            ))?;
-            let ids = st.query_map([series_id], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<_>>()?;
-            ids
-        };
+        let all = series_books(conn, series_id, "")?;
+        let holds = holds(&all, &issues);
+        // Issues other books in the series already have aren't on offer (but another edition's
+        // book shares its original's, so it doesn't take one).
+        let mut taken: HashSet<String> = all.iter().filter(|b| !b.variant).filter_map(|b| b.cv_id.clone()).collect();
         let pairs: Vec<Pair> = fresh
             .iter()
             .filter(|b| holds(b) == Some("sure"))
@@ -1044,10 +1076,108 @@ pub fn status(client: &Client, conn: &Connection) -> Result<Status> {
     })
 }
 
+/// Fields only an issue's details bring (not the series' issue list): a book paired with an issue
+/// but with none of them, and no record of its details coming, never got them.
+const DETAIL_FIELDS: [&str; 10] = ["writer", "penciller", "inker", "colorist", "letterer", "cover_artist", "characters", "teams", "locations", "story_arc"];
+
+/// Books paired with an issue whose details never came go back in the queue; and a book that
+/// failed three times gets another three tries a day later. Returns how many were queued.
+pub fn requeue_missing(conn: &Connection, now: i64) -> Result<usize> {
+    let none = DETAIL_FIELDS.iter().map(|f| format!("json_extract(v.data, '$.{f}') IS NULL")).collect::<Vec<_>>().join(" AND ");
+    let n = conn.execute(
+        &format!(
+            "INSERT OR IGNORE INTO cv_queue(comic_id, issue_id, added_at)
+             SELECT v.comic_id, json_extract(v.data, '$.cv_id'), ?1 FROM meta_layer v
+             WHERE v.source='cv' AND json_extract(v.data, '$.cv_id') IS NOT NULL
+               AND json_extract(v.data, '$.details_at') IS NULL AND {none}"
+        ),
+        [now],
+    )?;
+    let again = conn.execute("UPDATE cv_queue SET tries=0, added_at=?1 WHERE tries>=3 AND added_at<?2", params![now, now - 86_400])?;
+    Ok(n + again)
+}
+
+/// Within a series, a story arc's parts follow the books' own order. Comic Vine's list of an arc's
+/// issues is sometimes out of order (a later volume before an earlier one), so the part numbers the
+/// books in one folder got from it are handed out again in the books' order.
+pub fn fix_arc_order(conn: &Connection, comic_id: i64, now: i64) -> Result<()> {
+    let row: Option<(i64, String, Option<String>)> = conn
+        .query_row(
+            "SELECT c.series_id, c.section, json_extract(v.data, '$.story_arc') FROM comics c
+             JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv' WHERE c.id=?1",
+            [comic_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((series_id, section, Some(arc))) = row else { return Ok(()) };
+    let mut st = conn.prepare(
+        "SELECT c.id, json_extract(v.data, '$.arc_number') FROM comics c JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv'
+         WHERE c.series_id=?1 AND c.section=?2 AND json_extract(v.data, '$.story_arc')=?3 ORDER BY c.sort_key",
+    )?;
+    let books: Vec<(i64, Option<i64>)> = st
+        .query_map(params![series_id, section, arc], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?
+        .map(|r| r.map(|(id, n)| (id, n.and_then(|n| n.trim().parse().ok()))))
+        .collect::<rusqlite::Result<_>>()?;
+    let numbers: Option<Vec<i64>> = books.iter().map(|(_, n)| *n).collect();
+    let Some(numbers) = numbers else { return Ok(()) };
+    let mut sorted = numbers.clone();
+    sorted.sort_unstable();
+    if sorted == numbers {
+        return Ok(());
+    }
+    for ((id, _), n) in books.iter().zip(sorted) {
+        let mut m = Meta::new();
+        m.insert("arc_number".into(), Value::String(n.to_string()));
+        db::merge_cv(conn, *id, &m, now)?;
+    }
+    Ok(())
+}
+
+/// Every arc's parts in book order (see `fix_arc_order`), for details saved before that was done.
+pub fn fix_all_arc_orders(conn: &Connection, now: i64) -> Result<()> {
+    let mut st = conn.prepare(
+        "SELECT MIN(c.id) FROM comics c JOIN meta_layer v ON v.comic_id=c.id AND v.source='cv'
+         WHERE json_extract(v.data, '$.story_arc') IS NOT NULL GROUP BY c.series_id, c.section, json_extract(v.data, '$.story_arc')",
+    )?;
+    let ids: Vec<i64> = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        fix_arc_order(conn, id, now)?;
+    }
+    Ok(())
+}
+
 /// Work through the queue forever: one book at a time, as fast as Comic Vine allows.
 /// `changed` is told which book just got its details.
+/// Marks from before other editions could be paired: such a book left "unpaired" then had nothing
+/// to be paired with, so the mark says nothing about what you wanted. Done once.
+pub fn forget_old_variant_marks(conn: &Connection) -> Result<usize> {
+    if db::get_setting(conn, "cv_variant_marks")?.is_some() {
+        return Ok(0);
+    }
+    let mut st = conn.prepare(&format!(
+        "SELECT c.id, c.section, c.file_name, s.name FROM cv_auto a JOIN comics c ON c.id=a.comic_id JOIN series s ON s.id=c.series_id
+         WHERE a.settled=1 AND NOT {HAS_CV}"
+    ))?;
+    let marked: Vec<(i64, String, String, String)> =
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for (id, section, file, series) in marked {
+        if variant(&section, &file, &series) {
+            n += conn.execute("DELETE FROM cv_auto WHERE comic_id=?1", [id])?;
+        }
+    }
+    db::set_setting(conn, "cv_variant_marks", "1")?;
+    Ok(n)
+}
+
 pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
     let Ok(conn) = db::open(db_path) else { return };
+    if let Err(e) = forget_old_variant_marks(&conn) {
+        eprintln!("comic vine old marks: {e}");
+    }
+    if let Err(e) = fix_all_arc_orders(&conn, crate::scan::now()) {
+        eprintln!("comic vine arc order: {e}");
+    }
     loop {
         let next: Option<(i64, String, i64)> = if client.has_key() {
             conn.query_row(
@@ -1061,8 +1191,14 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
             None
         };
         let Some((comic_id, issue_id, tries)) = next else {
-            // Nothing queued: look for books that can be matched without asking.
+            // Nothing queued: books whose details never came are asked for again, then books that
+            // can be matched without asking.
             if client.has_key() {
+                match requeue_missing(&conn, crate::scan::now()) {
+                    Ok(n) if n > 0 => continue,
+                    Ok(_) => {}
+                    Err(e) => eprintln!("comic vine requeue: {e}"),
+                }
                 match auto_match(client, &conn, crate::scan::now()) {
                     Ok(n) if n > 0 => {
                         changed(0, n as i64);
@@ -1090,7 +1226,8 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
         };
         let now = crate::scan::now();
         match details(client, &issue_id) {
-            Ok(m) => {
+            Ok(mut m) => {
+                m.insert("details_at".into(), Value::String(now.to_string()));
                 // Matched again to another issue (or unmatched) while this was on its way: drop it.
                 let still: Option<String> =
                     conn.query_row("SELECT issue_id FROM cv_queue WHERE comic_id=?1", [comic_id], |r| r.get(0)).optional().unwrap_or(None);
@@ -1098,6 +1235,7 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
                     continue;
                 }
                 let _ = db::merge_cv(&conn, comic_id, &m, now);
+                let _ = fix_arc_order(&conn, comic_id, now);
                 let _ = conn.execute("DELETE FROM cv_queue WHERE comic_id=?1", [comic_id]);
                 let left: i64 = conn.query_row("SELECT COUNT(*) FROM cv_queue WHERE tries < 3", [], |r| r.get(0)).unwrap_or(0);
                 changed(comic_id, left);
@@ -1154,11 +1292,17 @@ fn is_trade(kind: &str) -> bool {
 
 /// The series' books its own Comic Vine match can't hold and that have no details from Comic Vine
 /// yet: annuals and specials, and a comic's trades (a manga's volumes are its main run).
+///
+/// And a comic's single issues, when the series is matched to something that doesn't hold them (its
+/// collected editions, say) so that none of them has an issue: they're a Comic Vine series of their own.
 fn other_books(conn: &Connection, series_id: i64) -> Result<Vec<Book>> {
-    Ok(series_books(conn, series_id, "")?
+    let books = series_books(conn, series_id, "")?;
+    let matched: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM cv_series WHERE series_id=?1)", [series_id], |r| r.get(0))?;
+    let issues_elsewhere = matched && !books.iter().any(|b| b.kind == "issue" && b.cv_id.is_some());
+    Ok(books
         .into_iter()
-        .filter(|b| b.cv_id.is_none() && !b.settled)
-        .filter(|b| matches!(b.kind, "annual" | "special") || (!b.manga && is_trade(b.kind)))
+        .filter(|b| b.cv_id.is_none() && !b.declined && !b.variant)
+        .filter(|b| matches!(b.kind, "annual" | "special") || (!b.manga && is_trade(b.kind)) || (!b.manga && b.kind == "issue" && issues_elsewhere))
         .collect())
 }
 
@@ -1445,6 +1589,31 @@ pub fn find_others(client: &Client, conn: &Connection, series_id: i64) -> Result
             out.push(propose(b, q, v, picked));
         }
     }
+    // Single issues whose series is matched to something else: the issue series of the same name,
+    // the one started nearest before the first of them, each issue by its number.
+    let singles: Vec<&Book> = books.iter().filter(|b| b.kind == "issue").collect();
+    if !singles.is_empty() {
+        let own: Option<String> = conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
+        let list = found(client, conn, series_id, &name)?;
+        let runs: Vec<Volume> = list.iter().filter(|v| !looks_collected(v) && Some(&v.id) != own.as_ref() && v.count >= 1).cloned().collect();
+        let first = singles.iter().filter_map(|b| book_year(b)).min();
+        let v = pick_by_year(&runs, &name, first, publisher.as_deref()).filter(|v| bare_name(&v.name) == bare_name(&name));
+        let issues = match v {
+            Some(v) => listing(&v.id)?,
+            None => Vec::new(),
+        };
+        for b in singles {
+            let picked = match v {
+                Some(_) => {
+                    let (i, c) = issue_for(&issues, b);
+                    // "The only issue there is" isn't a reason to give it to a numbered issue.
+                    if c == "sure" { (i, "sure") } else { (None, "none") }
+                }
+                None => (None, "none"),
+            };
+            out.push(propose(b, name.clone(), picked.0.as_ref().and(v), picked));
+        }
+    }
     // In the series page's order.
     let order: HashMap<i64, usize> = books.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
     out.sort_by_key(|o| order.get(&o.comic_id).copied().unwrap_or(usize::MAX));
@@ -1465,7 +1634,7 @@ pub fn apply_others(client: &Client, conn: &Connection, pairs: &[OtherPair], now
     let mut n = 0;
     for (volume_id, list) in &by_volume {
         let series_id: i64 = conn.query_row("SELECT series_id FROM comics WHERE id=?1", [list[0].comic_id], |r| r.get(0))?;
-        remember_choices(conn, list, now)?;
+        remember(conn, list, now, 2)?;
         n += apply(client, conn, series_id, volume_id, list, false, false, now)?;
     }
     Ok(n)
@@ -1571,6 +1740,27 @@ pub fn arc_view(client: &Client, conn: &Connection, name: &str) -> Result<Option
         for i in results(&body) {
             if let Some(iid) = s(i, "id") {
                 about.insert(iid, i.clone());
+            }
+        }
+    }
+    // Comic Vine's list sometimes has a series' own issues out of order: within each series, its
+    // issues take that series' places in the list in number order (as `fix_arc_order` does for the
+    // books here).
+    let mut ids = ids;
+    let volume_of = |id: &String| about.get(id).and_then(|i| i.get("volume")).and_then(|v| s(v, "id"));
+    let number_of = |id: &String| about.get(id).and_then(|i| s(i, "issue_number")).and_then(|n| n.parse::<f64>().ok());
+    let mut places: HashMap<String, Vec<usize>> = HashMap::new();
+    for (k, id) in ids.iter().enumerate() {
+        if let Some(v) = volume_of(id) {
+            places.entry(v).or_default().push(k);
+        }
+    }
+    for slots in places.values() {
+        let mut own: Vec<String> = slots.iter().map(|&k| ids[k].clone()).collect();
+        if own.iter().all(|id| number_of(id).is_some()) {
+            own.sort_by(|a, b| number_of(a).partial_cmp(&number_of(b)).unwrap_or(std::cmp::Ordering::Equal));
+            for (&k, id) in slots.iter().zip(own) {
+                ids[k] = id;
             }
         }
     }
@@ -1749,6 +1939,91 @@ mod tests {
                 }
                 Err(e) => println!("   error: {e}"),
             }
+        }
+    }
+
+    /// `AION_TEST_DB=<a COPY of library.db> cargo test --lib real_rules -- --ignored --nocapture`:
+    /// the general rules on a real library. It writes to that copy only (arc order, the queue);
+    /// Comic Vine is only read.
+    #[test]
+    #[ignore]
+    fn real_rules() {
+        let Ok(path) = std::env::var("AION_TEST_DB") else { return };
+        let conn = Connection::open(&path).unwrap();
+        let key: String = conn.query_row("SELECT value FROM settings WHERE key='cv_api_key'", [], |r| r.get(0)).unwrap();
+        let client = Client::new(&std::env::temp_dir().join("aion-real-rules"), Some(key));
+        let series = |name: &str| conn.query_row("SELECT id FROM series WHERE name=?1", [name], |r| r.get::<_, i64>(0)).unwrap();
+        // Labels: how many books' saved label differs from their format, and some of them.
+        let mut st = conn
+            .prepare(
+                "SELECT c.label, COALESCE(COALESCE(s.reading, col.reading)='manga', col.is_manga), c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind, s.name
+                 FROM comics c JOIN series s ON s.id=c.series_id JOIN collections col ON col.id=s.collection_id LEFT JOIN edition_override o ON o.comic_id=c.id",
+            )
+            .unwrap();
+        let rows: Vec<(String, bool, String, String, i64, Option<String>, String)> =
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))).unwrap().map(Result::unwrap).collect();
+        let changed: Vec<String> = rows
+            .iter()
+            .filter_map(|(l, m, sec, f, p, o, s)| {
+                let new = crate::db::styled_label(l, *m, sec, f, *p, o.as_deref());
+                (new != *l).then(|| format!("{s}: {l} -> {new}"))
+            })
+            .collect();
+        let mut by_series: HashMap<String, usize> = HashMap::new();
+        for c in &changed {
+            *by_series.entry(c.split(':').next().unwrap().to_string()).or_default() += 1;
+        }
+        println!("== labels: {} of {} books relabeled; by series: {by_series:?}", changed.len(), rows.len());
+        let mut shown: HashMap<String, usize> = HashMap::new();
+        for c in &changed {
+            let n = shown.entry(c.split(':').next().unwrap().to_string()).or_default();
+            *n += 1;
+            if *n <= 2 {
+                println!("   {c}");
+            }
+        }
+        // Arc order: Bleach's Arrancar parts before and after.
+        let bleach = series("Bleach");
+        let parts = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare("SELECT label, COALESCE(arc_number, '') FROM comics WHERE series_id=?1 AND story_arc LIKE '%Arrancar%' ORDER BY sort_key")
+                .unwrap()
+                .query_map([bleach], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let before = parts(&conn);
+        fix_all_arc_orders(&conn, crate::scan::now()).unwrap();
+        let after = parts(&conn);
+        println!("== Bleach Arrancar, volume: part before -> after");
+        for ((l, a), (_, b)) in before.iter().zip(&after).filter(|((_, a), (_, b))| a != b) {
+            println!("   {l}: {a} -> {b}");
+        }
+        // Details that never came.
+        println!("== asked for again: {} books", requeue_missing(&conn, crate::scan::now()).unwrap());
+        // Single issues elsewhere, and other editions sharing their originals' issues.
+        println!("== old marks on other editions forgotten: {}", forget_old_variant_marks(&conn).unwrap());
+        for name in ["The Sacrificers", "Death Note"] {
+            let id = series(name);
+            let others: Vec<String> = other_books(&conn, id).unwrap().iter().map(|b| format!("{} {}", b.label, b.kind)).collect();
+            println!("== {name}: other books {others:?}");
+            let volume: String = conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [id], |r| r.get(0)).unwrap();
+            let plan = plan(&client, &conn, id, &volume, false).unwrap();
+            let books = series_books(&conn, id, "").unwrap();
+            for p in plan.proposals.iter().filter(|p| books.iter().any(|b| b.id == p.comic_id && b.variant)) {
+                println!("   other edition {} [{}] -> {:?} {}", p.label, p.section, p.issue_id, p.confidence);
+            }
+        }
+        let sac = series("The Sacrificers");
+        match find_others(&client, &conn, sac) {
+            Ok(found) => {
+                for o in found {
+                    let v = o.volume.as_ref().map(|v| format!("{} ({}) [{}]", v.name, v.start_year.clone().unwrap_or_default(), v.id)).unwrap_or("-".into());
+                    let i = o.issue.as_ref().map(|i| format!("#{}", i.number.clone().unwrap_or_default())).unwrap_or_default();
+                    println!("   {:<6} {:<40} -> {v} {i} [{}]", o.kind, o.file_name.chars().take(40).collect::<String>(), o.confidence);
+                }
+            }
+            Err(e) => println!("   error: {e}"),
         }
     }
 
@@ -1955,6 +2230,112 @@ mod tests {
         assert_eq!(arc.parts[1].date.as_deref(), Some("2024-12-10"));
     }
 
+    #[test]
+    fn another_edition_shares_the_originals_issue() {
+        assert!(variant("Colored", "Death Note v01.cbz", "Death Note"));
+        assert!(variant("", "Chainsaw Man v03 (Colored) (Digital).cbz", "Chainsaw Man"));
+        assert!(variant("Fan Translation", "Kingdom v14.cbz", "Kingdom"));
+        assert!(!variant("", "Colorful Days v01.cbz", "Colorful Days"));
+        assert!(!variant("", "Fantastic Four 001 (2018).cbz", "Fantastic Four"));
+        assert!(!variant("Annuals", "Absolute Batman Annual 001.cbz", "Absolute Batman"));
+        let (conn, client) = library("variant");
+        // #2 again, colored by fans, in a subfolder of its own.
+        conn.execute(
+            "INSERT INTO comics(id, series_id, section, rel_path, file_name, label, year, num_pages)
+             VALUES(6, 1, 'Colored', 'DC/Absolute Batman/Colored/2.cbz', 'Absolute Batman 002 (2026).cbz', '#2', '2026', 30)",
+            [],
+        )
+        .unwrap();
+        let plan = plan(&client, &conn, 1, "777", false).unwrap();
+        let got = |id: i64| plan.proposals.iter().find(|p| p.comic_id == id).map(|p| (p.issue_id.clone(), p.confidence)).unwrap();
+        // The original keeps its issue, and the colored one gets the same, though it's years later.
+        assert_eq!(got(2), (Some("1002".to_string()), "sure"));
+        assert_eq!(got(6), (Some("1002".to_string()), "sure"));
+        // Left "unpaired" before other editions could be paired: that mark meant nothing, and goes
+        // (once). A mark on the original's own run stays.
+        conn.execute("INSERT INTO cv_auto(comic_id, tried_at, settled) VALUES(6, 0, 1), (3, 0, 1)", []).unwrap();
+        assert_eq!(forget_old_variant_marks(&conn).unwrap(), 1);
+        let left: Vec<i64> = conn.prepare("SELECT comic_id FROM cv_auto").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(left, vec![3]);
+        conn.execute("INSERT INTO cv_auto(comic_id, tried_at, settled) VALUES(6, 0, 1)", []).unwrap();
+        assert_eq!(forget_old_variant_marks(&conn).unwrap(), 0);
+        conn.execute("DELETE FROM cv_auto", []).unwrap();
+        // Matched by itself too, without taking the issue from the original.
+        conn.execute("DELETE FROM meta_layer WHERE comic_id=1", []).unwrap();
+        auto_match(&client, &conn, 1_000_000).unwrap();
+        let q = queued(&conn);
+        assert!(q.contains(&(2, "1002".into())) && q.contains(&(6, "1002".into())), "{q:?}");
+    }
+
+    #[test]
+    fn single_issues_matched_elsewhere_are_other_books() {
+        let (conn, _client) = library("issues-elsewhere");
+        // The series is matched (to its trades, say) and none of its issues has an issue there.
+        conn.execute("DELETE FROM meta_layer WHERE comic_id=1", []).unwrap();
+        // Left unpaired with the series' own match: still looked for elsewhere. Left unpaired in the
+        // other-books step: not offered again.
+        conn.execute("INSERT INTO cv_auto(comic_id, tried_at, settled) VALUES(2, 0, 1), (3, 0, 2)", []).unwrap();
+        let ids: Vec<i64> = other_books(&conn, 1).unwrap().iter().map(|b| b.id).collect();
+        assert_eq!(ids, vec![1, 2, 4]);
+        conn.execute("DELETE FROM cv_auto", []).unwrap();
+        let ids: Vec<i64> = other_books(&conn, 1).unwrap().iter().map(|b| b.id).collect();
+        assert_eq!(ids, vec![1, 2, 3, 4]);
+        // Once one issue is paired with the series' own match, the rest belong to it, not elsewhere.
+        conn.execute("INSERT INTO meta_layer(comic_id, source, data, updated_at) VALUES(1, 'cv', '{\"cv_id\":\"1001\"}', 0)", []).unwrap();
+        let ids: Vec<i64> = other_books(&conn, 1).unwrap().iter().map(|b| b.id).collect();
+        assert_eq!(ids, vec![4]);
+    }
+
+    #[test]
+    fn arc_parts_follow_the_books_order() {
+        let (conn, _client) = library("arc-order");
+        // Comic Vine's list put volume 47 before 44: the parts it gave are 25, 26, 28, 24, 27.
+        conn.execute("UPDATE comics SET sort_key=id", []).unwrap();
+        for (id, part) in [(1, 25), (2, 26), (3, 28)] {
+            conn.execute(
+                "INSERT OR REPLACE INTO meta_layer(comic_id, source, data, updated_at) VALUES(?1, 'cv', ?2, 0)",
+                params![id, json!({ "cv_id": format!("x{id}"), "story_arc": "Arrancar", "arc_number": part.to_string() }).to_string()],
+            )
+            .unwrap();
+        }
+        db::apply_meta(&conn, None).unwrap();
+        fix_all_arc_orders(&conn, 5).unwrap();
+        let parts: Vec<String> = conn
+            .prepare("SELECT arc_number FROM comics WHERE id IN (1, 2, 3) ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(parts, vec!["25", "26", "28"]);
+        conn.execute("UPDATE meta_layer SET data=json_set(data, '$.arc_number', '24') WHERE comic_id=3", []).unwrap();
+        conn.execute("UPDATE meta_layer SET data=json_set(data, '$.arc_number', '28') WHERE comic_id=1", []).unwrap();
+        db::apply_meta(&conn, None).unwrap();
+        fix_all_arc_orders(&conn, 6).unwrap();
+        let parts: Vec<String> = conn
+            .prepare("SELECT arc_number FROM comics WHERE id IN (1, 2, 3) ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(parts, vec!["24", "26", "28"]);
+    }
+
+    #[test]
+    fn details_that_never_came_are_asked_for_again() {
+        let (conn, _client) = library("requeue");
+        // Book 1 has its issue but no details; book 2 got its details (none to give, even).
+        conn.execute("INSERT INTO meta_layer(comic_id, source, data, updated_at) VALUES(2, 'cv', '{\"cv_id\":\"1002\",\"details_at\":\"5\"}', 0)", []).unwrap();
+        assert_eq!(requeue_missing(&conn, 1_000).unwrap(), 1);
+        assert_eq!(queued(&conn), vec![(1, "1001".into())]);
+        assert_eq!(requeue_missing(&conn, 1_001).unwrap(), 0);
+        // Failed three times: tried again a day later.
+        conn.execute("UPDATE cv_queue SET tries=3", []).unwrap();
+        assert_eq!(requeue_missing(&conn, 1_002).unwrap(), 0);
+        assert_eq!(requeue_missing(&conn, 1_000 + 86_401).unwrap(), 1);
+    }
+
     fn queued(conn: &Connection) -> Vec<(i64, String)> {
         let mut st = conn.prepare("SELECT comic_id, issue_id FROM cv_queue ORDER BY comic_id").unwrap();
         st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
@@ -2120,7 +2501,9 @@ mod tests {
             cv_id: None,
             cv_volume_id: None,
             settled: false,
+            declined: false,
             file: String::new(),
+            variant: false,
         };
         let issue = |name: Option<&str>| Issue { id: "1".into(), number: Some("1".into()), name: name.map(Into::into), cover_date: None, store_date: None, image: None, description: None };
         let singles = [issue(None), issue(Some("The Paper"))];
@@ -2195,7 +2578,9 @@ mod tests {
             cv_id: cv.map(Into::into),
             cv_volume_id: None,
             settled: false,
+            declined: false,
             file: String::new(),
+            variant: false,
         };
         let issue = |id: &str, n: &str, date: &str| Issue {
             id: id.into(),

@@ -281,13 +281,36 @@ pub struct ComicCard {
 
 const CARD_COLS: &str = "c.id, c.label, c.title, c.year, s.id, s.name, c.current_page, c.num_pages, c.read,
   COALESCE(COALESCE(s.reading, col.reading)='manga', col.is_manga), c.cover_ratio, c.last_read_at, c.cover_color,
-  (SELECT r.stars FROM ratings r WHERE r.comic_id=c.id)";
+  (SELECT r.stars FROM ratings r WHERE r.comic_id=c.id), c.section, c.file_name,
+  (SELECT o.kind FROM edition_override o WHERE o.comic_id=c.id)";
+/// How many columns `CARD_COLS` has: a query's own columns come after them.
+const CARD_N: usize = 17;
 const CARD_JOIN: &str = "JOIN series s ON s.id=c.series_id JOIN collections col ON col.id=s.collection_id";
 
+/// A number-only label ("Vol. 187", "#4", "Ch. 12"), and its number.
+static PLAIN_LABEL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:Vol\.|#|Ch\.)\s?(\d+(?:\.\d+)?)$").unwrap());
+
+/// A book's label in the style of its format, as the series page shows it: a manga file named only
+/// by a number gets "Vol. 187" when it's scanned, but a 15-page book is a chapter, "Ch. 187".
+/// Labels with words in them (yours, or a title) stay as they are.
+pub(crate) fn styled_label(label: &str, manga: bool, section: &str, file: &str, pages: i64, own: Option<&str>) -> String {
+    let Some(n) = PLAIN_LABEL.captures(label).and_then(|c| c[1].parse::<f64>().ok()) else { return label.to_string() };
+    let kind = own.and_then(|k| editions::KINDS.iter().copied().find(|x| *x == k)).unwrap_or_else(|| editions::kind(manga, section, file, pages));
+    match kind {
+        "issue" | "chapter" | "volume" => editions::label(kind, Some(n), label),
+        _ => label.to_string(),
+    }
+}
+
 fn card(r: &Row) -> rusqlite::Result<ComicCard> {
+    let label: String = r.get(1)?;
+    let (section, file, own): (String, String, Option<String>) = (r.get(14)?, r.get(15)?, r.get(16)?);
+    let pages: Option<i64> = r.get(7)?;
+    let manga: bool = r.get(9)?;
     Ok(ComicCard {
         id: r.get(0)?,
-        label: r.get(1)?,
+        label: styled_label(&label, manga, &section, &file, pages.unwrap_or(0), own.as_deref()),
         title: r.get(2)?,
         year: r.get(3)?,
         series_id: r.get(4)?,
@@ -853,9 +876,9 @@ pub fn people_view(conn: &Connection, kind: &str, name: &str) -> Result<PeopleVi
     let mut rows = st.query([name.trim()])?;
     while let Some(r) = rows.next()? {
         let c = card(r)?;
-        let collection: String = r.get(14)?;
+        let collection: String = r.get(CARD_N)?;
         for (i, role) in roles.iter_mut().enumerate() {
-            if r.get::<_, bool>(15 + i)? {
+            if r.get::<_, bool>(CARD_N + 1 + i)? {
                 role.1 += 1;
             }
         }
@@ -1909,11 +1932,15 @@ pub fn edit_meta(conn: &Connection, id: i64, changes: &Meta, now: i64) -> Result
     Ok(())
 }
 
+/// Kept in a book's Comic Vine layer though no column shows them: its story arc's Comic Vine id
+/// (for the arc's page) and when its details last came (so a book they never came for is asked again).
+const CV_KEPT: [&str; 2] = ["cv_arc_id", "details_at"];
+
 /// Merge Comic Vine fields into a book's Comic Vine layer and apply it.
 pub fn merge_cv(conn: &Connection, id: i64, fields: &Meta, now: i64) -> Result<()> {
     let mut cv = read_layer(conn, id, "cv")?;
     for (k, v) in fields {
-        if META_FIELDS.contains(&k.as_str()) && !v.is_null() {
+        if (META_FIELDS.contains(&k.as_str()) || CV_KEPT.contains(&k.as_str())) && !v.is_null() {
             cv.insert(k.clone(), v.clone());
         }
     }
@@ -1926,6 +1953,18 @@ pub fn merge_cv(conn: &Connection, id: i64, fields: &Meta, now: i64) -> Result<(
 mod meta_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn labels_follow_the_books_format() {
+        // A manga file named only by a number: a 15-page book is a chapter, a 190-page one a volume.
+        assert_eq!(styled_label("Vol. 187", true, "", "Chainsaw Man 187 (2024) (Digital).cbz", 15, None), "Ch. 187");
+        assert_eq!(styled_label("Vol. 12", true, "", "Kingdom 012 (2024).cbz", 190, None), "Vol. 12");
+        assert_eq!(styled_label("Vol. 3", true, "", "Bleach v03.cbz", 190, None), "Vol. 3");
+        // A comic's issue stays an issue; words, and a format you set, are kept.
+        assert_eq!(styled_label("#4", false, "", "Saga 004 (2012).cbz", 30, None), "#4");
+        assert_eq!(styled_label("Doctor Strange - The Oath", false, "", "Doctor Strange - The Oath.cbr", 140, None), "Doctor Strange - The Oath");
+        assert_eq!(styled_label("Vol. 187", true, "", "Chainsaw Man 187.cbz", 15, Some("volume")), "Vol. 187");
+    }
 
     fn book() -> (Connection, i64) {
         let path = std::env::temp_dir().join(format!("aion-meta-test-{}.db", std::process::id()));
