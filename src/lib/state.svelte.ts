@@ -15,6 +15,8 @@ export type Route =
   | { name: "stats" }
   /** Series and books you mean to read. */
   | { name: "wanted" }
+  /** Your comic files: the drive, what's being added, deleted or moved, missing books, the file log. */
+  | { name: "files" }
   | { name: "settings" };
 
 type Entry = { route: Route; scroll: number };
