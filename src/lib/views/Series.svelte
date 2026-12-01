@@ -579,6 +579,34 @@
     if (synEl && !expanded) clamped = synEl.scrollHeight > synEl.clientHeight + 2;
   });
 
+  /* ---- Naming a story arc by hand, for books Comic Vine has none for (or the wrong one). */
+  let naming = $state<{ books: ComicCard[]; who: string } | null>(null);
+  let arcText = $state("");
+  let arcBusy = $state(false);
+  let arcError = $state("");
+  function askArc(books: ComicCard[], who: string) {
+    // In the series' order, whatever order they were picked in: that's the order of the parts.
+    const order = new Map(all.map((c, i) => [c.id, i]));
+    const sorted = [...books].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    const now = sorted.map((b) => arcRows.get(b.id) ?? "");
+    arcText = now.every((a) => a === now[0]) ? now[0] : "";
+    arcError = "";
+    naming = { books: sorted, who };
+  }
+  async function saveArc(arc: string | null) {
+    if (!naming || arcBusy) return;
+    arcBusy = true;
+    try {
+      await act(() => api.nameArc(naming!.books.map((b) => b.id), arc));
+      endPicks();
+      naming = null;
+    } catch (e) {
+      arcError = String(e);
+    } finally {
+      arcBusy = false;
+    }
+  }
+
   async function act(fn: () => Promise<void>) {
     await fn();
     lib.version++;
@@ -638,6 +666,7 @@
       ...(c.read ? [] : ["separator" as const, data?.wantedBooks.includes(c.id) ? wantItem({ book: c.id }, true, name) : { label: "Want to read this book", action: () => want({ book: c.id }, true, name) }]),
       "separator",
       { label: "Edit details…", action: () => (sheets.editing = c.id) },
+      { label: "Story arc…", action: () => askArc([c], name) },
       { label: "Find on Comic Vine…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
       { label: "Show in Explorer", action: () => api.reveal(c.id) },
       { label: "Move to…", action: () => askMove([c], name) },
@@ -705,6 +734,7 @@
       "separator",
       // Details for just these books; the rest of the series stays as it is.
       { label: "Find on Comic Vine…", action: () => findSome(books) },
+      { label: "Story arc…", action: () => askArc(books, who) },
       { label: "Move to…", action: () => askMove(books, who) },
       { label: "Remove…", action: () => askRemove(books, who) },
       "separator",
@@ -1091,6 +1121,7 @@
               <span class="tools">
                 <button class="tool" title="Mark the picked books as read" aria-label="Mark as read" onclick={markPickedRead}><Icon name="check" size={16} /><span>Read</span></button>
                 <button class="tool" title="Get details from Comic Vine for the picked books" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /><span>Details</span></button>
+                <button class="tool" title="Name the story arc they're in" aria-label="Story arc" onclick={() => askArc(pickedBooks(), pickedWho())}><Icon name="arc" size={16} /><span>Arc</span></button>
                 <button class="tool" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /><span>Move</span></button>
                 <button class="tool" title="To the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /><span>Delete</span></button>
               </span>
@@ -1290,6 +1321,37 @@
   </div>
 {/if}
 
+
+{#if naming}
+  {@const n = naming.books.length}
+  <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (naming = null)} onkeydown={(e) => e.key === "Escape" && (naming = null)}>
+    <div class="arcsheet" role="dialog" aria-modal="true" aria-label="Story arc">
+      <div class="caption">Story arc</div>
+      <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={() => (naming = null)}><Icon name="close" size={16} /></button>
+      <div class="as-head">
+        <h2>{n === 1 ? naming.books[0].label : `${n} books`}</h2>
+        <p class="fine">{n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`}</p>
+      </div>
+      <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input class="as-input" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
+        {#if seriesArcs.length}
+          <div class="as-known">
+            <span class="fine">In this series</span>
+            {#each seriesArcs as a (a.arc)}<button type="button" class="as-chip" class:on={arcText === a.arc} onclick={() => (arcText = a.arc!)}>{arcName(a.arc!)}</button>{/each}
+          </div>
+        {/if}
+        {#if arcError}<p class="as-err"><Icon name="alert" size={14} />{arcError}</p>{/if}
+      </form>
+      <div class="as-foot">
+        <span class="fine">{n === 1 ? "Your name for it shows instead of Comic Vine's." : `They become parts 1 to ${n}, in this order. Your name shows instead of Comic Vine's.`}</span>
+        <span class="grow"></span>
+        <button class="link" title="Take off the arc you named, so Comic Vine's (or none) shows again" disabled={arcBusy} onclick={() => saveArc(null)}>Use Comic Vine's</button>
+        <button class="pill" disabled={arcBusy || !arcText.trim()} onclick={() => saveArc(arcText)}><Icon name="arc" size={15} />Name it</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if viewing !== null && extras?.covers.length && book && data}
   <CoverViewer covers={extras.covers} at={viewing} title="{data.name.trim()} {book.label}" onclose={() => (viewing = null)} />
@@ -1648,6 +1710,125 @@
     font-size: 12px;
     color: var(--text-3);
   }
+  /* Naming a story arc by hand. */
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 160;
+    display: grid;
+    place-items: center;
+    background: rgba(6, 6, 6, 0.72);
+    backdrop-filter: blur(18px);
+    animation: fade var(--normal) var(--ease);
+  }
+  .arcsheet {
+    position: relative;
+    width: min(640px, calc(100vw - 48px));
+    border: 4px solid var(--ink);
+    background: var(--raised);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+    animation: drop-in var(--normal) var(--ease);
+  }
+  .arcsheet > .caption {
+    position: absolute;
+    top: -4px;
+    left: -4px;
+  }
+  .arcsheet .x {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+  .as-head {
+    padding: 54px 34px 6px;
+  }
+  .as-head h2 {
+    font: 400 52px / 0.9 var(--display);
+    letter-spacing: 0.02em;
+    overflow-wrap: anywhere;
+  }
+  .as-head .fine {
+    margin-top: 10px;
+    color: var(--text-3);
+  }
+  .as-body {
+    padding: 14px 34px 22px;
+  }
+  .as-input {
+    width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: rgb(var(--fg) / 0.04);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+  }
+  .as-input:focus {
+    outline: none;
+    border-color: var(--text-2);
+  }
+  .as-known {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .as-known .fine {
+    margin-right: 4px;
+    color: var(--text-3);
+  }
+  .as-chip {
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .as-chip:hover,
+  .as-chip.on {
+    color: var(--text);
+    border-color: var(--text-2);
+  }
+  .as-err {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    font-size: 13px;
+  }
+  .as-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 16px;
+    padding: 14px 34px 18px;
+    border-top: 1px solid var(--line);
+  }
+  .as-foot .fine {
+    flex-basis: 100%;
+    color: var(--text-3);
+  }
+  .as-foot .grow {
+    flex: 1;
+  }
+  .as-foot .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 40px;
+    padding: 0 20px;
+    border-radius: 999px;
+    background: var(--text);
+    color: var(--bg);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .as-foot .pill:disabled {
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
   /* The series' story arcs: a card each under its name. */
   .arcs {
     margin: 30px var(--pad) 8px;

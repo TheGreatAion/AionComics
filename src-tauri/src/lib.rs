@@ -1338,6 +1338,37 @@ fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdRe
     Ok(id)
 }
 
+/// Name the story arc picked books are in, by hand: part 1 to n in the order given. `None` takes the
+/// hand-named arc back off them, so what Comic Vine or the file says shows again.
+#[tauri::command]
+fn name_arc(state: State<Shared>, ids: Vec<i64>, arc: Option<String>) -> CmdResult<()> {
+    let conn = state.conn.lock().unwrap();
+    let now = scan::now();
+    let arc = arc.map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+    let n = ids.len();
+    conn.execute_batch("BEGIN").map_err(err)?;
+    let done = (|| -> anyhow::Result<()> {
+        for (i, &id) in ids.iter().enumerate() {
+            let mut m = db::Meta::new();
+            let put = |m: &mut db::Meta, k: &str, v: Option<String>| {
+                m.insert(k.into(), v.map(serde_json::Value::String).unwrap_or(serde_json::Value::Null));
+            };
+            put(&mut m, "story_arc", arc.clone());
+            put(&mut m, "arc_number", arc.as_ref().map(|_| (i + 1).to_string()));
+            put(&mut m, "arc_count", arc.as_ref().map(|_| n.to_string()));
+            db::edit_meta(&conn, id, &m, now)?;
+        }
+        Ok(())
+    })();
+    match done {
+        Ok(()) => conn.execute_batch("COMMIT").map_err(err),
+        Err(e) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Err(err(e))
+        }
+    }
+}
+
 /// Each book's story arc in a series (the books that have one), for showing the series by arc.
 #[tauri::command(async)]
 fn series_arcs(state: State<Shared>, series_id: i64) -> CmdResult<Vec<(i64, String)>> {
@@ -2793,6 +2824,7 @@ pub fn run() {
             cv_find_others,
             cv_arc,
             series_arcs,
+            name_arc,
             cv_missing,
             cv_apply_others,
             plan_add,
