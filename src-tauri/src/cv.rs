@@ -326,18 +326,11 @@ fn main_line(section: &str) -> bool {
     section.is_empty() || matches!(crate::editions::named_folder(section), Some("issue" | "chapter" | "volume"))
 }
 
-/// Words for another edition of the same books: colored, fan-translated, remastered, a fan's own
-/// collection. The story is the original's, so such a book shares the original's details (and its
-/// issue on Comic Vine) instead of needing one of its own.
-static VARIANT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\b(?:colou?r(?:ed|ized|ised)?|full[- ]colou?r|fan[- ]?(?:colou?r\w*|translat\w*|edit\w*|collection|made|scan\w*|tl)?|scanlat\w*|re-?translat\w*|remaster\w*|uncensored)\b").unwrap()
-});
-
-/// Whether a book is another edition of the same books (see `VARIANT`): its subfolder says so, or
-/// its file name does past the series' own name ("Chainsaw Man v01 (Colored)").
+/// Whether a book is another edition of the same books (colored, fan-translated…: see
+/// `editions::other_edition`). Its story is the original's, so it shares the original's details
+/// (and its issue on Comic Vine) instead of needing one of its own.
 fn variant(section: &str, file: &str, series: &str) -> bool {
-    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
-    VARIANT.is_match(section) || VARIANT.is_match(crate::editions::without_series(stem, series))
+    crate::editions::other_edition(section, file, series).is_some()
 }
 
 /// The same, as SQL on `comics`, with and without the `c.` before it.
