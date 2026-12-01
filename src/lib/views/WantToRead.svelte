@@ -122,10 +122,10 @@
     const b = it.book!;
     const name = `${b.seriesName.trim()} ${b.label}`;
     showMenu(e, [
-      { label: "Read", action: () => openReader(b.id) },
-      { label: "Take off Want to read", action: () => want({ book: b.id }, false, name) },
+      { label: "Read", icon: "play", action: () => openReader(b.id) },
+      { label: "Take off Want to read", icon: "bookmark", action: () => want({ book: b.id }, false, name) },
       "separator",
-      { label: `Go to ${b.seriesName.trim()}`, action: () => nav.go({ name: "series", id: b.seriesId }) },
+      { label: `Go to ${b.seriesName.trim()}`, icon: "arrowRight", action: () => nav.go({ name: "series", id: b.seriesId }) },
     ]);
   }
 </script>

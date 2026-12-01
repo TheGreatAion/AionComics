@@ -1,4 +1,5 @@
 import { api, remote, type CollectionSummary, type ReadState } from "./api";
+import type { IconName } from "./components/Icon.svelte";
 
 export type Route =
   | { name: "home" }
@@ -142,6 +143,11 @@ export type MenuItem =
       /** Toggle state: true shows a tick, false reserves the space. */
       checked?: boolean;
       disabled?: boolean;
+      /** Drawn beside it. */
+      icon?: IconName;
+      /** One of the menu's most-used actions: in the row of icons along its top, under `short`. */
+      quick?: boolean;
+      short?: string;
     }
   | "separator";
 
