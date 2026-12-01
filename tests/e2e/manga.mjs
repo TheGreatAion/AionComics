@@ -75,6 +75,13 @@ await wait(500);
 const facts = await q(`[...document.querySelectorAll(".mb-facts dt")].map((t) => t.textContent + ": " + t.nextElementSibling.textContent).join(" | ")`);
 ok("facts", facts === "Story and art: Yasuhisa Hara | First published: 2006 | Status: Still coming out, 70 volumes so far | In English: VIZ Media | You have: 3 of 70 volumes", facts);
 ok("genres", (await q(`[...document.querySelectorAll(".mb-genres span")].map((x) => x.textContent).join(",")`)) === "Action,Historical,Seinen");
+// Related series: folded into one line until opened.
+ok("related folded, naming the one you have", !(await q(`!!document.querySelector(".mb-related .mb-it")`)) && /Related series · 2 · Vagabond is in your library/.test((await q(`document.querySelector(".mb-fold").textContent`)).replace(/\s+/g, " ")), (await q(`document.querySelector(".mb-fold")?.textContent`))?.replace(/\s+/g, " "));
+await away();
+await c.check("M2a related folded");
+await q(`document.querySelector(".mb-fold").click(); 1`);
+await until(() => q(`!!document.querySelector(".mb-related .mb-it")`), 3000);
+await wait(400);
 ok("related: yours first", (await q(`[...document.querySelectorAll(".mb-related .mb-it")].map((x) => x.querySelector(".mb-n").textContent + "/" + x.querySelector(".mb-s").textContent).join(" | ")`)) === "Vagabond/In your library | Kingdom: The Spin-off/2019 · One-shot · not in your library");
 ok("credit shown", /Series details from MangaBaka/.test(await q(`document.querySelector(".mb-credit").textContent`)));
 await q(`(() => { const e = document.querySelector(".mb-about"); scrollTo(0, e.getBoundingClientRect().top + scrollY - 120); return 1; })()`);
