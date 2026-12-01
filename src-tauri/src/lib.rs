@@ -1338,6 +1338,13 @@ fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64>) -> CmdRe
     Ok(id)
 }
 
+/// The Recycle Bin on the comics folder's drive: how much it holds and has in it, for the Files page.
+#[tauri::command(async)]
+fn recycle_bin(state: State<Shared>) -> CmdResult<files::Bin> {
+    let root = state.root().ok_or("No comics folder set")?;
+    Ok(files::bin(&root))
+}
+
 /// Whether the comics folder's drive answers, which drive it is, and its Recycle Bin.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2722,6 +2729,7 @@ pub fn run() {
             missing_forget,
             missing_restore,
             drive_status,
+            recycle_bin,
             start_fresh,
             set_series_reading,
             set_format_order,

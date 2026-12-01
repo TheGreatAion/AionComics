@@ -25,6 +25,7 @@
   import Health from "$lib/views/Health.svelte";
   import Settings from "$lib/views/Settings.svelte";
   import WantToRead from "$lib/views/WantToRead.svelte";
+  import Files from "$lib/views/Files.svelte";
   import Welcome from "$lib/views/Welcome.svelte";
   import UpdateSheet from "$lib/components/UpdateSheet.svelte";
   import ActivityPanel from "$lib/components/ActivityPanel.svelte";
@@ -221,6 +222,8 @@
         <Settings />
       {:else if route.name === "wanted"}
         <WantToRead />
+      {:else if route.name === "files"}
+        <Files />
       {/if}
     </main>
   {/key}
