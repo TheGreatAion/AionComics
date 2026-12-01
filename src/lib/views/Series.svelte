@@ -389,8 +389,8 @@
     if (!e.kind.startsWith("folder:")) return;
     ev.preventDefault();
     showMenu(ev, [
-      { label: "Rename…", action: () => ((tabName = e.name), (renaming = e.kind)) },
-      ...(e.folderName ? [{ label: `Use the folder's name, ${e.folderName}`, action: () => renameTab(e.kind, null) }] : []),
+      { label: "Rename…", icon: "edit", action: () => ((tabName = e.name), (renaming = e.kind)) },
+      ...(e.folderName ? [{ label: `Use the folder's name, ${e.folderName}`, icon: "undo" as const, action: () => renameTab(e.kind, null) }] : []),
     ]);
   }
   async function renameTab(kind: string, name: string | null) {
@@ -641,20 +641,23 @@
     const name = data.name.trim();
     const allBooks = data.sections.reduce((n, sec) => n + sec.comics.length, 0);
     showMenu(e, [
-      ...(all.some((b) => !b.read) || data.wanted ? [wantItem({ series: sid }, data.wanted, name), "separator" as const] : []),
-      { label: "Mark series as read", action: () => undoable(`${name} marked as read`, () => api.setSeriesRead(sid, true)) },
-      { label: "Mark series as unread", action: () => undoable(`${name} marked as unread`, () => api.setSeriesRead(sid, false)) },
+      ...(all.some((b) => !b.read) || data.wanted ? [{ ...wantItem({ series: sid }, data.wanted, name), quick: true, short: data.wanted ? "Take off" : "Want" }, "separator" as const] : []),
+      { label: "Mark series as read", icon: "check", quick: true, short: "Mark read", action: () => undoable(`${name} marked as read`, () => api.setSeriesRead(sid, true)) },
+      { label: "Mark series as unread", icon: "unread", action: () => undoable(`${name} marked as unread`, () => api.setSeriesRead(sid, false)) },
       "separator",
-      { label: "Read as", items: readAsItems(data.reading, (r) => api.setSeriesReading(sid, r)) },
+      { label: "Read as", icon: "readRtl", items: readAsItems(data.reading, (r) => api.setSeriesReading(sid, r)) },
       "separator",
-      { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", action: findOnCv },
+      { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: findOnCv },
       // Annuals, specials and trades: Comic Vine series of their own, which matching the series can't reach.
-      { label: "Find books in other Comic Vine series…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, others: true }) },
-      { label: "Show in Explorer", action: () => first && api.reveal(first.id) },
+      { label: "Find books in other Comic Vine series…", icon: "search", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, others: true }) },
+      { label: "Show in Explorer", icon: "folder", action: () => first && api.reveal(first.id) },
       "separator",
-      { label: "Move to another library…", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },
+      { label: "Move to another library…", icon: "move", quick: true, short: "Move", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },
       {
         label: "Remove…",
+        icon: "bin",
+        quick: true,
+        short: "Remove",
         action: () =>
           (removing.target = {
             series: sid,
@@ -674,21 +677,21 @@
     endPicks();
     const name = `${c.seriesName.trim()} ${c.label}`;
     showMenu(e, [
-      { label: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", action: () => openReader(c.id) },
+      { label: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", icon: "play", quick: true, short: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", action: () => openReader(c.id) },
       "separator",
       c.read
-        ? { label: "Mark as unread", action: () => undoable(`${name} marked as unread`, () => api.setRead(c.id, false)) }
-        : { label: "Mark as read", action: () => undoable(`${name} marked as read`, () => api.setRead(c.id, true)) },
-      { label: "Mark earlier ones as read", action: () => undoable(`Books before ${c.label} marked as read`, () => api.markReadBefore(c.id)) },
-      ...(!c.read && c.currentPage > 0 ? [{ label: "Remove from Continue reading", action: () => undoable(`${name} taken off`, () => api.hideFromReading(c.id)) }] : []),
-      ...(c.read ? [] : ["separator" as const, data?.wantedBooks.includes(c.id) ? wantItem({ book: c.id }, true, name) : { label: "Want to read this book", action: () => want({ book: c.id }, true, name) }]),
+        ? { label: "Mark as unread", icon: "unread", quick: true, short: "Unread", action: () => undoable(`${name} marked as unread`, () => api.setRead(c.id, false)) }
+        : { label: "Mark as read", icon: "check", quick: true, short: "Mark read", action: () => undoable(`${name} marked as read`, () => api.setRead(c.id, true)) },
+      { label: "Mark earlier ones as read", icon: "order", action: () => undoable(`Books before ${c.label} marked as read`, () => api.markReadBefore(c.id)) },
+      ...(!c.read && c.currentPage > 0 ? [{ label: "Remove from Continue reading", icon: "close" as const, action: () => undoable(`${name} taken off`, () => api.hideFromReading(c.id)) }] : []),
+      ...(c.read ? [] : ["separator" as const, data?.wantedBooks.includes(c.id) ? wantItem({ book: c.id }, true, name) : { label: "Want to read this book", icon: "bookmarkOutline" as const, action: () => want({ book: c.id }, true, name) }]),
       "separator",
-      { label: "Edit details…", action: () => (sheets.editing = c.id) },
-      { label: "Story arc…", action: () => askArc([c], name) },
-      { label: "Find on Comic Vine…", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
-      { label: "Show in Explorer", action: () => api.reveal(c.id) },
-      { label: "Move to…", action: () => askMove([c], name) },
-      { label: "Remove…", action: () => askRemove([c], name) },
+      { label: "Edit details…", icon: "edit", quick: true, short: "Edit", action: () => (sheets.editing = c.id) },
+      { label: "Story arc…", icon: "arc", action: () => askArc([c], name) },
+      { label: "Find on Comic Vine…", icon: "fetch", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
+      { label: "Show in Explorer", icon: "folder", action: () => api.reveal(c.id) },
+      { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove([c], name) },
+      { label: "Remove…", icon: "bin", quick: true, short: "Remove", action: () => askRemove([c], name) },
       "separator",
       // Its format, when its name gave the wrong idea. Kept in AionComics; the file isn't touched.
       formatMenu([c], name),
@@ -705,6 +708,7 @@
     };
     return {
       label: "Format",
+      icon: "strip",
       hint: now ? KIND_NAME[now] : books.length > 1 ? "Mixed" : undefined,
       items: [...KINDS.map((k) => ({ label: KIND_NAME[k], checked: now === k, action: () => set(k) })), "separator", { label: "Sort automatically", action: () => set(null) }],
     };
@@ -744,17 +748,15 @@
     const read = books.filter((b) => b.read);
     const going = books.filter((b) => !b.read && b.currentPage > 0);
     showMenu(e, [
-      { label: `${who} picked`, disabled: true },
-      "separator",
-      ...(unread.length ? [{ label: "Mark as read", action: () => undoable(`${who} marked as read`, each(unread, (id) => api.setRead(id, true))) }] : []),
-      ...(read.length ? [{ label: "Mark as unread", action: () => undoable(`${who} marked as unread`, each(read, (id) => api.setRead(id, false))) }] : []),
-      ...(going.length ? [{ label: "Remove from Continue reading", action: () => undoable(`${going.length} books taken off`, each(going, api.hideFromReading)) }] : []),
+      ...(unread.length ? [{ label: "Mark as read", icon: "check" as const, quick: true, short: "Mark read", action: () => undoable(`${who} marked as read`, each(unread, (id) => api.setRead(id, true))) }] : []),
+      ...(read.length ? [{ label: "Mark as unread", icon: "unread" as const, quick: !unread.length, short: "Unread", action: () => undoable(`${who} marked as unread`, each(read, (id) => api.setRead(id, false))) }] : []),
+      ...(going.length ? [{ label: "Remove from Continue reading", icon: "close" as const, action: () => undoable(`${going.length} books taken off`, each(going, api.hideFromReading)) }] : []),
       "separator",
       // Details for just these books; the rest of the series stays as it is.
-      { label: "Find on Comic Vine…", action: () => findSome(books) },
-      { label: "Story arc…", action: () => askArc(books, who) },
-      { label: "Move to…", action: () => askMove(books, who) },
-      { label: "Remove…", action: () => askRemove(books, who) },
+      { label: "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: () => findSome(books) },
+      { label: "Story arc…", icon: "arc", quick: true, short: "Arc", action: () => askArc(books, who) },
+      { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove(books, who) },
+      { label: "Remove…", icon: "bin", quick: true, short: "Remove", action: () => askRemove(books, who) },
       "separator",
       formatMenu(books, who),
     ]);

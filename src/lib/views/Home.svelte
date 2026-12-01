@@ -105,10 +105,10 @@
   }
   const bookMenu = (e: MouseEvent, c: ComicCard) =>
     showMenu(e, [
-      { label: "Resume", action: () => openReader(c.id, pages.get(c.id) ?? null) },
-      { label: `All ${unitWord(c.isManga, 2)}`, action: () => nav.go({ name: "series", id: c.seriesId }) },
+      { label: "Resume", icon: "play", action: () => openReader(c.id, pages.get(c.id) ?? null) },
+      { label: `All ${unitWord(c.isManga, 2)}`, icon: "arrowRight", action: () => nav.go({ name: "series", id: c.seriesId }) },
       "separator",
-      { label: "Remove from Continue reading", action: () => remove(c) },
+      { label: "Remove from Continue reading", icon: "close", action: () => remove(c) },
     ]);
 
   // How deep a book sits in the pile (0 = on top).
