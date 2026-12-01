@@ -20,8 +20,6 @@ export const files = $state({
   move: null as null | { books?: number[]; series?: number; title: string; library?: number; seriesId?: number },
   /** Stopped jobs already asked about this session. */
   asked: [] as number[],
-  /** Settings opens at the file log (from "All file changes"). */
-  toLog: false,
   /** Settings opened from the panel to add a Comic Vine key: straight to Details. */
   toDetails: false,
   /** Now, in seconds, a little behind: what's recent in the chip is worked out from it. */

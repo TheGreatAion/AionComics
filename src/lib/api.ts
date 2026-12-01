@@ -707,6 +707,8 @@ export const api = {
   missingForget: (ids: number[]) => call<void>("missing_forget", { ids }),
   missingRestore: (ids: number[]) => call<number>("missing_restore", { ids }),
   driveStatus: () => call<DriveStatus>("drive_status"),
+  /** The Recycle Bin on the comics folder's drive. */
+  recycleBin: () => call<RecycleBin>("recycle_bin"),
   hiddenList: () => call<{ label: string; at: number }[]>("hidden_list"),
   putBack: (label: string, at: number) => call<void>("put_back", { label, at }),
   /** A new, empty library: a folder at the top of the comics folder. Returns its id. */
