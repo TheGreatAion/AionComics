@@ -11,6 +11,7 @@ mod frames;
 mod health;
 mod intake;
 mod jobs;
+mod mangabaka;
 mod missing;
 mod panels;
 mod rarindex;
@@ -46,6 +47,7 @@ pub struct AppState {
     /// Files and folders opened from outside the library this session. Book id `-(i + 1)` is entry `i`.
     external: Mutex<Vec<PathBuf>>,
     comicvine: cv::Client,
+    mangabaka: mangabaka::Client,
     /// Changes seen in the comics folder, rescanned once they settle.
     changes: Arc<intake::Changes>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
@@ -146,6 +148,13 @@ struct Options {
     backups_keep: usize,
     /// Send your reading to YACReader's library too (see yacsync.rs).
     yacreader_sync: bool,
+    /// Manga series details from MangaBaka (see mangabaka.rs).
+    #[serde(default = "yes")]
+    manga_details: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Options {
@@ -157,6 +166,7 @@ impl Options {
             cache_days: get("cache_days").and_then(|v| v.parse().ok()).unwrap_or(30),
             backups_keep: backup::keep(conn),
             yacreader_sync: yacsync::enabled(conn),
+            manga_details: mangabaka::enabled(conn),
         }
     }
 
@@ -164,6 +174,7 @@ impl Options {
         let flag = |b: bool| if b { "1" } else { "0" };
         db::set_setting(conn, "watch_folder", flag(self.watch_folder))?;
         db::set_setting(conn, "read_file_details", flag(self.read_file_details))?;
+        db::set_setting(conn, "mangabaka", if self.manga_details { "on" } else { "off" })?;
         db::set_setting(conn, "cache_days", &self.cache_days.max(1).to_string())?;
         db::set_setting(conn, "backups_keep", &self.backups_keep.max(1).to_string())?;
         db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))
@@ -1367,6 +1378,59 @@ fn name_arc(state: State<Shared>, ids: Vec<i64>, arc: Option<String>) -> CmdResu
             Err(err(e))
         }
     }
+}
+
+/// What MangaBaka says about a manga series (asked the first time its page opens, then kept).
+#[tauri::command]
+async fn mb_about(state: State<'_, Shared>, series_id: i64) -> CmdResult<mangabaka::SeriesAbout> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        mangabaka::about(&state.mangabaka, &conn, series_id, scan::now())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Which MangaBaka series this one is, picked by you; `None` for none of them.
+#[tauri::command]
+async fn mb_pick(state: State<'_, Shared>, series_id: i64, mb_id: Option<i64>) -> CmdResult<mangabaka::SeriesAbout> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        mangabaka::pick(&state.mangabaka, &conn, series_id, mb_id, scan::now())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Look for a series on MangaBaka by name, to pick from.
+#[tauri::command]
+async fn mb_search(state: State<'_, Shared>, query: String) -> CmdResult<Vec<mangabaka::Candidate>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || mangabaka::search(&state.mangabaka, &query)).await.map_err(err)?.map_err(err)
+}
+
+/// A matched series' related series, yours first.
+#[tauri::command]
+async fn mb_related(state: State<'_, Shared>, series_id: i64) -> CmdResult<Vec<mangabaka::Related>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = db::open(&state.db_path)?;
+        mangabaka::related(&state.mangabaka, &conn, series_id)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// A series' page on MangaBaka, in your browser.
+#[tauri::command]
+fn mb_open(id: i64) -> CmdResult<()> {
+    std::process::Command::new("explorer").arg(format!("https://mangabaka.org/manga/{id}")).spawn().map_err(err)?;
+    Ok(())
 }
 
 /// Each book's story arc in a series (the books that have one), for showing the series by arc.
@@ -2641,6 +2705,7 @@ pub fn run() {
                 scanning: AtomicBool::new(false),
                 external: Mutex::new(Vec::new()),
                 comicvine: cv::Client::new(&cache_dir, cv_key),
+                mangabaka: mangabaka::Client::new(&cache_dir),
                 changes: intake::Changes::new(),
                 watcher: Mutex::new(None),
                 reading_info: AtomicBool::new(false),
@@ -2824,6 +2889,11 @@ pub fn run() {
             cv_find_others,
             cv_arc,
             series_arcs,
+            mb_about,
+            mb_pick,
+            mb_search,
+            mb_related,
+            mb_open,
             name_arc,
             cv_missing,
             cv_apply_others,
