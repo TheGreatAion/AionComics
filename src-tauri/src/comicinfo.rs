@@ -170,10 +170,7 @@ pub fn parse(xml: &str) -> Meta {
     }
     if let Some(y) = get("year").filter(|y| y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) && y != "0000") {
         let num = |k: &str| get(k).and_then(|v| v.parse::<u32>().ok());
-        match num("month").filter(|m| (1..=12).contains(m)) {
-            Some(mo) => put("date", format!("{y}-{mo:02}-{:02}", num("day").filter(|d| (1..=31).contains(d)).unwrap_or(1))),
-            None => {}
-        }
+        if let Some(mo) = num("month").filter(|m| (1..=12).contains(m)) { put("date", format!("{y}-{mo:02}-{:02}", num("day").filter(|d| (1..=31).contains(d)).unwrap_or(1))) }
         put("year", y);
     }
     if let Some(id) = get("web").and_then(|w| CV_ISSUE.captures(&w).map(|c| c[1].to_string())) {

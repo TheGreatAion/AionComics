@@ -350,10 +350,9 @@ fn start_scan(app: &AppHandle, state: &Shared) {
                 // Fingerprints, so a book that goes missing can be known again when it turns up.
                 fill_fingerprints(&state, &c);
                 // Covers' colors, from the covers already made (new covers get theirs as they're made).
-                if let Ok(n) = scan::cover_colors(&mut c, &state.thumbs_dir) {
-                    if n > 0 {
-                        let _ = app.emit("library-changed", ());
-                    }
+                if let Ok(n) = scan::cover_colors(&mut c, &state.thumbs_dir)
+                    && n > 0 {
+                    let _ = app.emit("library-changed", ());
                 }
                 // A cover printed for behind each series' name and its collection's, and for each
                 // book on Home, so those pages never wait on one.
@@ -446,15 +445,14 @@ fn set_options(app: AppHandle, state: State<Shared>, options: Options) -> CmdRes
     if options.watch_folder != before.watch_folder {
         watch_library(&state);
     }
-    if options.read_file_details && !before.read_file_details {
-        if let Some(root) = state.root() {
-            let (app, state) = (app.clone(), state.inner().clone());
-            std::thread::spawn(move || {
-                if let Ok(c) = db::open(&state.db_path) {
-                    read_comic_info(&app, &state, c, &root);
-                }
-            });
-        }
+    if options.read_file_details && !before.read_file_details
+        && let Some(root) = state.root() {
+        let (app, state) = (app.clone(), state.inner().clone());
+        std::thread::spawn(move || {
+            if let Ok(c) = db::open(&state.db_path) {
+                read_comic_info(&app, &state, c, &root);
+            }
+        });
     }
     if options.yacreader_sync && !before.yacreader_sync {
         // YACReader catches up on what you've read here before, then hears of it as you go.
@@ -963,10 +961,9 @@ fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<i64>>, seri
     // library's own folder for a whole library.
     let mut folders: Vec<String> = Vec::new();
     for (_, rel, _, _) in &rows {
-        if let Some((dir, _)) = rel.rsplit_once('/') {
-            if !folders.contains(&dir.to_string()) {
-                folders.push(dir.to_string());
-            }
+        if let Some((dir, _)) = rel.rsplit_once('/')
+            && !folders.contains(&dir.to_string()) {
+            folders.push(dir.to_string());
         }
     }
     // A whole series or library: the folders between its books and its own folder too ("DC/Saga"
@@ -1144,10 +1141,9 @@ fn queue_move(
             if root.join(&to).exists() || items.iter().any(|i: &jobs::MoveItem| i.to == to) {
                 return Err(format!("{name} is already there, or something with its name is"));
             }
-            if let Some((dir, _)) = rel.rsplit_once('/') {
-                if !folders.contains(&dir.to_string()) {
-                    folders.push(dir.to_string());
-                }
+            if let Some((dir, _)) = rel.rsplit_once('/')
+                && !folders.contains(&dir.to_string()) {
+                folders.push(dir.to_string());
             }
             items.push(jobs::MoveItem { book: Some(b), series: None, from: rel, to });
         }
@@ -1692,10 +1688,9 @@ struct ReaderInfo {
 #[tauri::command]
 fn open_path(state: State<Shared>, path: String) -> CmdResult<i64> {
     let path = PathBuf::from(path);
-    if let Some(rel) = state.library_rel(&path) {
-        if let Some(id) = db::comic_id_by_path(&state.conn.lock().unwrap(), &rel).map_err(err)? {
-            return Ok(id);
-        }
+    if let Some(rel) = state.library_rel(&path)
+        && let Some(id) = db::comic_id_by_path(&state.conn.lock().unwrap(), &rel).map_err(err)? {
+        return Ok(id);
     }
     archive::list(&path).map_err(err)?;
     let mut ext = state.external.lock().unwrap();
@@ -2201,10 +2196,9 @@ async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rtl: bool) ->
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<panels::Panel>> {
         // Covers are splash pages; guided view just shows them whole.
-        if id > 0 {
-            if let Some(json) = db::user_panels(&state.conn.lock().unwrap(), id, page)? {
-                return Ok(serde_json::from_str(&json)?);
-            }
+        if id > 0
+            && let Some(json) = db::user_panels(&state.conn.lock().unwrap(), id, page)? {
+            return Ok(serde_json::from_str(&json)?);
         }
         if page == 0 {
             return Ok(vec![]);
@@ -2476,13 +2470,11 @@ fn image(state: &AppState, path: &str) -> anyhow::Result<(Vec<u8>, &'static str)
             let (id, n, h): (i64, usize, u32) = (id.parse()?, n.parse()?, h.parse()?);
             *state.reading.lock().unwrap() = Some((id, n));
             let (path, _) = state.comic_path(id)?;
-            if id > 0 {
-                if let Ok(copy) = std::fs::read(state.archives.screen_copy_path(id, &path, n, h)?) {
-                    if !copy.is_empty() {
+            if id > 0
+                && let Ok(copy) = std::fs::read(state.archives.screen_copy_path(id, &path, n, h)?)
+                    && !copy.is_empty() {
                         return Ok((copy, "image/jpeg"));
                     }
-                }
-            }
             state.archives.page_first(id, &path, n)
         })(),
         ["page", id, n] => (|| {
@@ -2562,7 +2554,10 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "open_comic" => out(block_on(open_comic(st(), arg(a, "id")?, arg(a, "screen")?))),
         "book_trouble" => out(book_trouble(st(), arg(a, "id")?)),
         "page_panels" => out(block_on(page_panels(st(), arg(a, "id")?, arg(a, "page")?, arg(a, "rtl")?))),
-        "panels_ahead" => out(Ok(panels_ahead(st(), arg(a, "id")?, arg(a, "from")?, arg(a, "rtl")?))),
+        "panels_ahead" => out({
+            panels_ahead(st(), arg(a, "id")?, arg(a, "from")?, arg(a, "rtl")?);
+            Ok(())
+        }),
         "save_progress" => out(save_progress(st(), arg(a, "id")?, arg(a, "page")?, arg(a, "pageCount")?)),
         "save_guided_spot" => out(save_guided_spot(st(), arg(a, "id")?, arg(a, "spot")?)),
         "toggle_bookmark" => out(toggle_bookmark(st(), arg(a, "id")?, arg(a, "page")?)),
@@ -2582,6 +2577,32 @@ fn test_home() -> Option<PathBuf> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Anything that goes wrong badly enough to close AionComics (it closes at once: see `panic` in
+/// Cargo.toml) is written to crash.log beside the library database first, so it can be looked into
+/// afterward. Kept small: past 64 KB it starts over.
+fn crash_log(data_dir: &Path) {
+    let path = data_dir.join("crash.log");
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let what = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "(no message)".into());
+        let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 64 * 1024) {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = writeln!(f, "{} {} on {thread} at {place}: {what}", scan::now(), env!("CARGO_PKG_VERSION"));
+        }
+        before(info);
+    }));
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
     // One AionComics at a time: opening a comic from Explorer while it runs opens it in that window.
@@ -2628,6 +2649,7 @@ pub fn run() {
             intake::tidy_scratch();
             std::fs::create_dir_all(&data_dir)?;
             std::fs::create_dir_all(&thumbs_dir)?;
+            crash_log(&data_dir);
             // Page previews used to be kept here with no limit; they're in the page cache now.
             let _ = std::fs::remove_dir_all(thumbs_dir.join("pages"));
             let db_path = data_dir.join("library.db");
@@ -2671,10 +2693,9 @@ pub fn run() {
                 let conn = state.conn.lock().unwrap();
                 // Only when no other AionComics window is working on files: its job isn't unfinished.
                 let lock = std::fs::File::options().create(true).truncate(false).write(true).open(state.data_dir.join("files.lock"));
-                if lock.as_ref().is_ok_and(|l| l.try_lock().is_ok()) {
-                    if let Err(e) = jobs::recover(&conn, root.as_deref()) {
-                        eprintln!("couldn't look over unfinished file jobs: {e}");
-                    }
+                if lock.as_ref().is_ok_and(|l| l.try_lock().is_ok())
+                    && let Err(e) = jobs::recover(&conn, root.as_deref()) {
+                    eprintln!("couldn't look over unfinished file jobs: {e}");
                 }
                 drop(lock);
             }
@@ -2734,10 +2755,9 @@ pub fn run() {
             // Reading from another device, if it was left on.
             {
                 let conn = state.conn.lock().unwrap();
-                if remote::enabled(&conn) {
-                    if let Err(e) = remote::start(app.handle(), &conn) {
-                        eprintln!("couldn't start remote reading: {e}");
-                    }
+                if remote::enabled(&conn)
+                    && let Err(e) = remote::start(app.handle(), &conn) {
+                    eprintln!("couldn't start remote reading: {e}");
                 }
             }
             // Pick up anything added or moved since last launch, and tidy the cache, once the first
@@ -2998,5 +3018,20 @@ mod real_queries {
         let v = db::series_view(&conn, vin).unwrap();
         println!("vinland backfill: {:?}", v.backfill.map(|b| (b.before_label, b.count)));
         println!("search yukimura: {:?}", db::search_all(&conn, "yukimura").unwrap().creators.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod crashes {
+    #[test]
+    fn crash_is_written_down() {
+        let dir = std::env::temp_dir().join(format!("aion-crash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::crash_log(&dir);
+        let _ = std::thread::Builder::new().name("tester".into()).spawn(|| panic!("on purpose")).unwrap().join();
+        let log = std::fs::read_to_string(dir.join("crash.log")).unwrap();
+        let _ = std::panic::take_hook();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("on tester at src") && log.contains("lib.rs") && log.ends_with("on purpose\n"), "{log}");
     }
 }

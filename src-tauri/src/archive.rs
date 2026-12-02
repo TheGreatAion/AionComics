@@ -219,10 +219,9 @@ fn epub_pages(z: &mut Zip) -> Option<Vec<String>> {
             if let (Some(id), Some(href)) = (xml_attr(t, "id"), xml_attr(t, "href")) {
                 items.insert(id.to_string(), epub_path(&base, href));
             }
-        } else if t.starts_with("<itemref") {
-            if let Some(id) = xml_attr(t, "idref") {
-                spine.push(id.to_string());
-            }
+        } else if t.starts_with("<itemref")
+            && let Some(id) = xml_attr(t, "idref") {
+            spine.push(id.to_string());
         }
     }
     let mut pages: Vec<String> = Vec::new();
@@ -674,10 +673,9 @@ impl Archives {
     /// few headers alone won't do: many CBRs keep their cover further in.)
     pub fn cover_page(&self, id: i64, path: &Path) -> Result<Vec<u8>> {
         let listed = self.listings.lock().unwrap().get(id).is_some() || self.saved_listing(id, path).is_some();
-        if !listed && detect(path).ok() == Some(Kind::Rar) {
-            if let Some(page) = self.rar_cover(path) {
-                return Ok(page);
-            }
+        if !listed && detect(path).ok() == Some(Kind::Rar)
+            && let Some(page) = self.rar_cover(path) {
+            return Ok(page);
         }
         self.first_page(id, path)
     }
@@ -1056,10 +1054,9 @@ fn prune(pages_dir: &Path, busy: &[PathBuf]) {
 /// decoded at a reduced scale straight from their compressed data, which is several times faster
 /// than decoding at full size and shrinking afterward.
 pub fn decode_at_least(bytes: &[u8], long_side: u32) -> Result<image::DynamicImage> {
-    if bytes.starts_with(&[0xFF, 0xD8]) {
-        if let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
-            return Ok(img);
-        }
+    if bytes.starts_with(&[0xFF, 0xD8])
+        && let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
+        return Ok(img);
     }
     Ok(image::load_from_memory(bytes)?)
 }
