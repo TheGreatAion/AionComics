@@ -17,6 +17,7 @@
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import Sheet from "$lib/components/Sheet.svelte";
   import { files } from "$lib/files.svelte";
 
   let { id, book: startBook }: { id: number; book?: number } = $props();
@@ -977,6 +978,11 @@
   // ← → step through the books, ↑ ↓ a row, Enter opens the one picked, Esc closes its details.
   function onkey(e: KeyboardEvent) {
     if (reader.id !== null || search.open || sheets.editing !== null || sheets.matching || e.defaultPrevented) return;
+    if (naming && e.key === "Escape") {
+      e.preventDefault();
+      naming = null;
+      return;
+    }
     if (e.key === "Escape" && (choosing || drawer)) {
       e.preventDefault();
       if (choosing) endPicks();
@@ -1398,33 +1404,25 @@
 
 {#if naming}
   {@const n = naming.books.length}
-  <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && (naming = null)} onkeydown={(e) => e.key === "Escape" && (naming = null)}>
-    <div class="arcsheet" role="dialog" aria-modal="true" aria-label="Story arc">
-      <div class="caption">Story arc</div>
-      <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={() => (naming = null)}><Icon name="close" size={16} /></button>
-      <div class="as-head">
-        <h2>{n === 1 ? naming.books[0].label : `${n} books`}</h2>
-        <p class="fine">{n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`}</p>
-      </div>
-      <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="as-input" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
-        {#if seriesArcs.length}
-          <div class="as-known">
-            <span class="fine">In this series</span>
-            {#each seriesArcs as a (a.arc)}<button type="button" class="as-chip" class:on={arcText === a.arc} onclick={() => (arcText = a.arc!)}>{arcName(a.arc!)}</button>{/each}
-          </div>
-        {/if}
-        {#if arcError}<p class="as-err"><Icon name="alert" size={14} />{arcError}</p>{/if}
-      </form>
-      <div class="as-foot">
-        <span class="fine">{n === 1 ? "Your name for it shows instead of Comic Vine's." : `They become parts 1 to ${n}, in this order. Your name shows instead of Comic Vine's.`}</span>
-        <span class="grow"></span>
-        <button class="link" title="Take off the arc you named, so Comic Vine's (or none) shows again" disabled={arcBusy} onclick={() => saveArc(null)}>Use Comic Vine's</button>
-        <button class="pill" disabled={arcBusy || !arcText.trim()} onclick={() => saveArc(arcText)}><Icon name="arc" size={15} />Name it</button>
-      </div>
-    </div>
-  </div>
+  <Sheet label="Story arc" caption="Story arc" title={n === 1 ? naming.books[0].label : `${n} books`} sub={n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`} onclose={() => (naming = null)}>
+    <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input class="as-input" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
+      {#if seriesArcs.length}
+        <div class="as-known">
+          <span class="fine">In this series</span>
+          {#each seriesArcs as a (a.arc)}<button type="button" class="as-chip" class:on={arcText === a.arc} onclick={() => (arcText = a.arc!)}>{arcName(a.arc!)}</button>{/each}
+        </div>
+      {/if}
+      {#if arcError}<p class="as-err"><Icon name="alert" size={14} />{arcError}</p>{/if}
+    </form>
+    {#snippet foot()}
+      <span class="fine">{n === 1 ? "Your name for it shows instead of Comic Vine's." : `They become parts 1 to ${n}, in this order. Your name shows instead of Comic Vine's.`}</span>
+      <span class="grow"></span>
+      <button class="link" title="Take off the arc you named, so Comic Vine's (or none) shows again" disabled={arcBusy} onclick={() => saveArc(null)}>Use Comic Vine's</button>
+      <button class="pill" disabled={arcBusy || !arcText.trim()} onclick={() => saveArc(arcText)}><Icon name="arc" size={15} />Name it</button>
+    {/snippet}
+  </Sheet>
 {/if}
 
 {#if viewing !== null && extras?.covers.length && book && data}
@@ -1809,46 +1807,6 @@
     color: var(--text-3);
   }
   /* Naming a story arc by hand. */
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 160;
-    display: grid;
-    place-items: center;
-    background: rgba(6, 6, 6, 0.72);
-    backdrop-filter: blur(18px);
-    animation: fade var(--normal) var(--ease);
-  }
-  .arcsheet {
-    position: relative;
-    width: min(640px, calc(100vw - 48px));
-    border: 4px solid var(--ink);
-    background: var(--raised);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
-    animation: drop-in var(--normal) var(--ease);
-  }
-  .arcsheet > .caption {
-    position: absolute;
-    top: -4px;
-    left: -4px;
-  }
-  .arcsheet .x {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-  }
-  .as-head {
-    padding: 54px 34px 6px;
-  }
-  .as-head h2 {
-    font: 400 52px / 0.9 var(--display);
-    letter-spacing: 0.02em;
-    overflow-wrap: anywhere;
-  }
-  .as-head .fine {
-    margin-top: 10px;
-    color: var(--text-3);
-  }
   .as-body {
     padding: 14px 34px 22px;
   }
@@ -1894,37 +1852,6 @@
     gap: 8px;
     margin-top: 12px;
     font-size: 13px;
-  }
-  .as-foot {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px 16px;
-    padding: 14px 34px 18px;
-    border-top: 1px solid var(--line);
-  }
-  .as-foot .fine {
-    flex-basis: 100%;
-    color: var(--text-3);
-  }
-  .as-foot .grow {
-    flex: 1;
-  }
-  .as-foot .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-    height: 40px;
-    padding: 0 20px;
-    border-radius: 999px;
-    background: var(--text);
-    color: var(--bg);
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .as-foot .pill:disabled {
-    opacity: 0.35;
-    pointer-events: none;
   }
 
   /* The series' story arcs: a card each under its name. */

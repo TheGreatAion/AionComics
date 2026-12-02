@@ -6,6 +6,7 @@
   import { addTitle, bytes, files } from "$lib/files.svelte";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
   import SeriesPicker from "./SeriesPicker.svelte";
 
   const review = $derived(files.review);
@@ -211,295 +212,234 @@
 <svelte:window onkeydowncapture={onkey} />
 
 {#if review}
-  <div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="Adding comics">
-      <div class="caption">Adding</div>
-      <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
-      <div class="head">
-        <h2>{plan ? `${total} ${total === 1 ? "book" : "books"}` : "Looking…"}</h2>
-        <p class="fine">{from ? `From ${from} · ` : ""}into {review.target.title}</p>
-      </div>
-      <div class="body">
-        {#if !plan}
-          <p class="fine">{error || "Looking through what you picked…"}</p>
-        {:else}
-          {#if drive && roomy && plan.checks.answers && plan.checks.sameDrive && !named.length}
-            <div class="ok" aria-label="Checked">
-              <span><Icon name="check" size={12} />Room on {drive.letter} (needs {bytes(needed)}, {bytes(drive.free)} free)</span>
-              <span><Icon name="check" size={12} />{drive.letter} is answering</span>
-              <span><Icon name="check" size={12} />Same drive as last time</span>
-            </div>
-          {:else}
-          <h4>Checked</h4>
-          <div class="checks">
-            {#if drive}
-              <div class="ck" class:no={!roomy}>
-                <span class="i"><Icon name={roomy ? "check" : "alert"} size={13} /></span>
-                <div>
-                  {roomy ? `Room on ${drive.letter}` : `Not enough room on ${drive.letter}`}
-                  <div class="d">Needs {bytes(needed)}, and {bytes(drive.free)} is free. {bytes(plan.checks.spare)} is always left spare.</div>
-                </div>
-              </div>
-            {/if}
-            <div class="ck" class:no={!plan.checks.answers}>
-              <span class="i"><Icon name={plan.checks.answers ? "check" : "alert"} size={13} /></span>
-              <div>
-                {plan.checks.answers ? `${drive?.letter ?? "The drive"} is answering` : "The drive with your comics isn't answering"}
-                <div class="d">
-                  {#if !plan.checks.answers}Plug it in or wake it, then try again.
-                  {:else if plan.checks.sameDrive}{drive?.label || "Your drive"}, the same drive your library was on last time.
-                  {:else}This isn't the drive your library was on last time. Check your comics folder in Settings.{/if}
-                </div>
-              </div>
-            </div>
-            {#if named.length}
-              <div class="ck no">
-                <span class="i"><Icon name="alert" size={13} /></span>
-                <div>
-                  {named.length} {named.length === 1 ? "name" : "names"} Windows won't take
-                  <div class="d">Fix {named.length === 1 ? "it" : "them"} below, or {named.length === 1 ? "that book is" : "those books are"} left out.</div>
-                </div>
-              </div>
-            {/if}
+  <Sheet label="Adding comics" caption="Adding" title={plan ? `${total} ${total === 1 ? "book" : "books"}` : "Looking…"} sub="{from ? `From ${from} · ` : ""}into {review.target.title}" size="large" onclose={close}>
+    <div class="body">
+      {#if !plan}
+        <p class="fine">{error || "Looking through what you picked…"}</p>
+      {:else}
+        {#if drive && roomy && plan.checks.answers && plan.checks.sameDrive && !named.length}
+          <div class="ok" aria-label="Checked">
+            <span><Icon name="check" size={12} />Room on {drive.letter} (needs {bytes(needed)}, {bytes(drive.free)} free)</span>
+            <span><Icon name="check" size={12} />{drive.letter} is answering</span>
+            <span><Icon name="check" size={12} />Same drive as last time</span>
           </div>
+        {:else}
+        <h4>Checked</h4>
+        <div class="checks">
+          {#if drive}
+            <div class="ck" class:no={!roomy}>
+              <span class="i"><Icon name={roomy ? "check" : "alert"} size={13} /></span>
+              <div>
+                {roomy ? `Room on ${drive.letter}` : `Not enough room on ${drive.letter}`}
+                <div class="d">Needs {bytes(needed)}, and {bytes(drive.free)} is free. {bytes(plan.checks.spare)} is always left spare.</div>
+              </div>
+            </div>
           {/if}
-
-          {#if calls}
-            <h4><Icon name="alert" size={14} />Needs your call · {calls}</h4>
-            {#if homeless.length && lib.collections.length}
-              <div class="call" aria-label="Pick a library for the new series">
-                <div class="t">{homeless.length} {homeless.length === 1 ? "book starts a new series" : "books start new series"}</div>
-                <div class="d">
-                  {#if homeless.length === 1}
-                    Pick the library it goes in. It gets a folder named after its series, or joins a series of that name if the library has one.
-                  {:else}
-                    Pick the library they go in. Each gets a folder named after its series, or joins a series of that name if the library has one.
-                  {/if}
-                  Use Change after to pick something else.
-                </div>
-                <div class="libs">
-                  {#each lib.collections as c (c.id)}
-                    <button onclick={() => placeHomeless(c.id)}>{c.name}</button>
-                  {/each}
-                </div>
+          <div class="ck" class:no={!plan.checks.answers}>
+            <span class="i"><Icon name={plan.checks.answers ? "check" : "alert"} size={13} /></span>
+            <div>
+              {plan.checks.answers ? `${drive?.letter ?? "The drive"} is answering` : "The drive with your comics isn't answering"}
+              <div class="d">
+                {#if !plan.checks.answers}Plug it in or wake it, then try again.
+                {:else if plan.checks.sameDrive}{drive?.label || "Your drive"}, the same drive your library was on last time.
+                {:else}This isn't the drive your library was on last time. Check your comics folder in Settings.{/if}
               </div>
-            {/if}
-            {#each refused as p (p.index)}
-              <div class="call">
-                <div class="t">{p.fileName}</div>
-                <div class="d">{p.problem}</div>
+            </div>
+          </div>
+          {#if named.length}
+            <div class="ck no">
+              <span class="i"><Icon name="alert" size={13} /></span>
+              <div>
+                {named.length} {named.length === 1 ? "name" : "names"} Windows won't take
+                <div class="d">Fix {named.length === 1 ? "it" : "them"} below, or {named.length === 1 ? "that book is" : "those books are"} left out.</div>
               </div>
-            {/each}
-            {#each newer as g (g.series)}
-              {@const on = g.books.filter((b) => replaceOld.includes(b.index)).length}
-              <div class="call" aria-label="New versions in {nameOf(g.series)}">
-                <div class="t">
-                  {g.books.length === 1 ? `A new version of a book in ${nameOf(g.series)}` : `${g.books.length} new versions of books in ${nameOf(g.series)}`}
-                </div>
-                <div class="d">
-                  {g.books.length === 1 ? "It has the same number as a book you have under another name." : "They have the same numbers as books you have under other names."}
-                  Replace and the old {g.books.length === 1 ? "file goes" : "files go"} to the Recycle Bin, and where you are, read marks, ratings and details move to the new {g.books.length === 1 ? "one" : "ones"}.
-                </div>
-                <div class="pairs">
-                  {#each allPairs.includes(g.series) ? g.books : g.books.slice(0, PAIRS_SHOWN) as b (b.index)}
-                    {@const r = replaceOld.includes(b.index)}
-                    <button class="pair check" class:on={r} role="checkbox" aria-checked={r} onclick={() => setAll([b], !r)}>
-                      <i>{#if r}<Icon name="check" size={12} />{/if}</i>
-                      <span class="was" class:gone={r} title={b.replaces!.fileName}>{b.replaces!.fileName}</span>
-                      <Icon name="arrowRight" size={12} />
-                      <span class="now" title={b.fileName}>{b.fileName}</span>
-                    </button>
-                  {/each}
-                  {#if g.books.length > PAIRS_SHOWN && !allPairs.includes(g.series)}
-                    <button class="link more-pairs" onclick={() => (allPairs = [...allPairs, g.series])}>Show all {g.books.length}</button>
-                  {/if}
-                </div>
-                <div class="seg" role="radiogroup" aria-label="Replace the older versions in {nameOf(g.series)}">
-                  <button class:on={on === 0} role="radio" aria-checked={on === 0} title="The new ones come in beside the ones you have" onclick={() => setAll(g.books, false)}>Keep both</button>
-                  <button class:on={on === g.books.length} role="radio" aria-checked={on === g.books.length} onclick={() => setAll(g.books, true)}>
-                    {g.books.length === 1 ? "Replace the old one" : "Replace the old ones"}
-                  </button>
-                </div>
-              </div>
-            {/each}
-            {#each taken as p (p.index)}
-              <div class="call">
-                <div class="t">{p.fileName}</div>
-                <div class="d">
-                  A different file with this name is already in {where(p.folder ?? "")}{p.thereSize ? ` (${bytes(p.thereSize)} there, ${bytes(p.size)} here)` : ""}.
-                </div>
-                <div class="seg" role="radiogroup" aria-label="What to do with {p.fileName}">
-                  {#each [["skip", "Skip it"], ["both", "Keep both"], ["replace", "Replace mine"]] as [k, label] (k)}
-                    <button
-                      class:on={(clashes[p.index] ?? "skip") === k}
-                      role="radio"
-                      aria-checked={(clashes[p.index] ?? "skip") === k}
-                      title={k === "replace" ? "Yours goes to the Recycle Bin, once the new one is in and checked" : k === "both" ? "The new one comes in under a new name; yours stays as it is" : ""}
-                      onclick={() => (clashes[p.index] = k as "skip")}>{label}</button
-                    >
-                  {/each}
-                </div>
-              </div>
-            {/each}
-            {#each named as p (p.index)}
-              <div class="call row">
-                <div>
-                  <div class="t">{p.fileName}</div>
-                  <div class="d">Its name {p.problem}. The copy can be added as <b>{p.fixedName}</b>; the original keeps its name.</div>
-                </div>
-                <button class="link" onclick={() => (fixes = fixes.includes(p.index) ? fixes.filter((x) => x !== p.index) : [...fixes, p.index])}>
-                  {fixes.includes(p.index) ? "Leave it out" : "Add it like that"}
-                </button>
-              </div>
-            {/each}
+            </div>
           {/if}
+        </div>
+        {/if}
 
-          {#each groups as g (g.folder)}
-            {@const h = have[g.folder]}
-            <div class="group">
-              <div class="top">
-                <span class="name">{nameOf(seriesOf(g))}</span>
-                {#if g.isNew}<span class="tag">New series</span>{/if}
-                <span class="where">
-                  {#if g.isNew}A new folder: {where(g.folder)}
-                  {:else if h}{h.library} · {#if g.section}<b class="sec" title="Its {g.section.toLowerCase()} are kept in this folder">{g.section}</b>{" · "}{/if}{h.count} {h.count === 1 ? "book" : "books"} there now
-                  {:else}{where(g.folder)}{/if}
-                </span>
-                <span class="right">
-                  <button
-                    class="n"
-                    aria-expanded={opened.includes(g.folder)}
-                    title="Show each book, to send one somewhere else"
-                    onclick={() => (opened = opened.includes(g.folder) ? opened.filter((f) => f !== g.folder) : [...opened, g.folder])}
-                  >
-                    {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
-                  </button>
-                  <button class="change" title="Send {g.books.length === 1 ? 'it' : 'them'} to another series or library" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}><Icon name="move" size={13} />Change</button>
-                </span>
-              </div>
-              <div class="line" title={g.isNew ? "" : "The books you have, then the new ones"}>
-                {#if g.isNew}
-                  <span class="slots" aria-hidden="true"><i></i><i></i></span>
-                {:else if h}
-                  {#if h.count > h.ids.length}<span class="more">{h.count - h.ids.length} more</span>{/if}
-                  <span class="old" aria-hidden="true">
-                    {#each h.ids as id (id)}<img src={coverUrl(id)} alt="" loading="lazy" />{/each}
-                  </span>
+        {#if calls}
+          <h4><Icon name="alert" size={14} />Needs your call · {calls}</h4>
+          {#if homeless.length && lib.collections.length}
+            <div class="call" aria-label="Pick a library for the new series">
+              <div class="t">{homeless.length} {homeless.length === 1 ? "book starts a new series" : "books start new series"}</div>
+              <div class="d">
+                {#if homeless.length === 1}
+                  Pick the library it goes in. It gets a folder named after its series, or joins a series of that name if the library has one.
+                {:else}
+                  Pick the library they go in. Each gets a folder named after its series, or joins a series of that name if the library has one.
                 {/if}
-                <span class="new">
-                  {#each g.books.slice(0, NEW_SHOWN) as b (b.index)}
-                    {@const swap = replaceOld.includes(b.index)}
-                    <span class="cov" title={swap ? `${b.fileName}, in place of ${b.replaces?.fileName}` : b.fileName}>
-                      <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
-                      <i aria-hidden="true" class:swap>{#if swap}<Icon name="undo" size={10} />{:else}+{/if}</i>
-                    </span>
-                  {/each}
-                  {#if g.books.length > NEW_SHOWN}<span class="more">+{g.books.length - NEW_SHOWN} more</span>{/if}
-                </span>
+                Use Change after to pick something else.
               </div>
-              {#if opened.includes(g.folder)}
-                <div class="books">
-                  {#each g.books as b (b.index)}
-                    <div class="book">
-                      <span class="cov small"><img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} /></span>
-                      <span class="bn">{b.fileName}</span>
-                      <span class="bs">{bytes(b.size)}</span>
-                      <button class="link change-one" title="Send this one to another series or library" onclick={() => startChange([b.index], b.fileName, g.folder)}><Icon name="move" size={12} />Change</button>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
+              <div class="libs">
+                {#each lib.collections as c (c.id)}
+                  <button onclick={() => placeHomeless(c.id)}>{c.name}</button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+          {#each refused as p (p.index)}
+            <div class="call">
+              <div class="t">{p.fileName}</div>
+              <div class="d">{p.problem}</div>
             </div>
           {/each}
-
-          {#if counted("exists").length}
-            <div class="quiet"><span>Already there, left out · {counted("exists").length}</span><span>{counted("exists")[0].fileName}{counted("exists").length > 1 ? "…" : ""}</span></div>
-          {/if}
-          {#if counted("not-comic").length}
-            <div class="quiet"><span>Not comics, left out · {counted("not-comic").length}</span><span>{counted("not-comic")[0].fileName}</span></div>
-          {/if}
-          {#if counted("no-place").length > (lib.collections.length ? homeless.length : 0)}
-            <div class="quiet"><span>No folder could be made for these, left out · {counted("no-place").length - (lib.collections.length ? homeless.length : 0)}</span></div>
-          {/if}
+          {#each newer as g (g.series)}
+            {@const on = g.books.filter((b) => replaceOld.includes(b.index)).length}
+            <div class="call" aria-label="New versions in {nameOf(g.series)}">
+              <div class="t">
+                {g.books.length === 1 ? `A new version of a book in ${nameOf(g.series)}` : `${g.books.length} new versions of books in ${nameOf(g.series)}`}
+              </div>
+              <div class="d">
+                {g.books.length === 1 ? "It has the same number as a book you have under another name." : "They have the same numbers as books you have under other names."}
+                Replace and the old {g.books.length === 1 ? "file goes" : "files go"} to the Recycle Bin, and where you are, read marks, ratings and details move to the new {g.books.length === 1 ? "one" : "ones"}.
+              </div>
+              <div class="pairs">
+                {#each allPairs.includes(g.series) ? g.books : g.books.slice(0, PAIRS_SHOWN) as b (b.index)}
+                  {@const r = replaceOld.includes(b.index)}
+                  <button class="pair check" class:on={r} role="checkbox" aria-checked={r} onclick={() => setAll([b], !r)}>
+                    <i>{#if r}<Icon name="check" size={12} />{/if}</i>
+                    <span class="was" class:gone={r} title={b.replaces!.fileName}>{b.replaces!.fileName}</span>
+                    <Icon name="arrowRight" size={12} />
+                    <span class="now" title={b.fileName}>{b.fileName}</span>
+                  </button>
+                {/each}
+                {#if g.books.length > PAIRS_SHOWN && !allPairs.includes(g.series)}
+                  <button class="link more-pairs" onclick={() => (allPairs = [...allPairs, g.series])}>Show all {g.books.length}</button>
+                {/if}
+              </div>
+              <div class="seg" role="radiogroup" aria-label="Replace the older versions in {nameOf(g.series)}">
+                <button class:on={on === 0} role="radio" aria-checked={on === 0} title="The new ones come in beside the ones you have" onclick={() => setAll(g.books, false)}>Keep both</button>
+                <button class:on={on === g.books.length} role="radio" aria-checked={on === g.books.length} onclick={() => setAll(g.books, true)}>
+                  {g.books.length === 1 ? "Replace the old one" : "Replace the old ones"}
+                </button>
+              </div>
+            </div>
+          {/each}
+          {#each taken as p (p.index)}
+            <div class="call">
+              <div class="t">{p.fileName}</div>
+              <div class="d">
+                A different file with this name is already in {where(p.folder ?? "")}{p.thereSize ? ` (${bytes(p.thereSize)} there, ${bytes(p.size)} here)` : ""}.
+              </div>
+              <div class="seg" role="radiogroup" aria-label="What to do with {p.fileName}">
+                {#each [["skip", "Skip it"], ["both", "Keep both"], ["replace", "Replace mine"]] as [k, label] (k)}
+                  <button
+                    class:on={(clashes[p.index] ?? "skip") === k}
+                    role="radio"
+                    aria-checked={(clashes[p.index] ?? "skip") === k}
+                    title={k === "replace" ? "Yours goes to the Recycle Bin, once the new one is in and checked" : k === "both" ? "The new one comes in under a new name; yours stays as it is" : ""}
+                    onclick={() => (clashes[p.index] = k as "skip")}>{label}</button
+                  >
+                {/each}
+              </div>
+            </div>
+          {/each}
+          {#each named as p (p.index)}
+            <div class="call row">
+              <div>
+                <div class="t">{p.fileName}</div>
+                <div class="d">Its name {p.problem}. The copy can be added as <b>{p.fixedName}</b>; the original keeps its name.</div>
+              </div>
+              <button class="link" onclick={() => (fixes = fixes.includes(p.index) ? fixes.filter((x) => x !== p.index) : [...fixes, p.index])}>
+                {fixes.includes(p.index) ? "Leave it out" : "Add it like that"}
+              </button>
+            </div>
+          {/each}
         {/if}
-        {#if error && plan}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
-      </div>
-      {#if changing}
-        <div class="over" role="presentation" onclick={(e) => e.target === e.currentTarget && (changing = null)}>
-          <div class="sheet picker" role="dialog" aria-modal="true" aria-label="Send {changing.title}">
-            <div class="caption">Send to</div>
-            <button class="ico x" title="Back (Esc)" aria-label="Back" onclick={() => (changing = null)}><Icon name="close" size={16} /></button>
-            <div class="head">
-              <h2 class="mid">{changing.title}</h2>
-              <p class="fine">Now going to {where(changing.folder)}. Pick another series, or type a name for a new one.</p>
+
+        {#each groups as g (g.folder)}
+          {@const h = have[g.folder]}
+          <div class="group">
+            <div class="top">
+              <span class="name">{nameOf(seriesOf(g))}</span>
+              {#if g.isNew}<span class="tag">New series</span>{/if}
+              <span class="where">
+                {#if g.isNew}A new folder: {where(g.folder)}
+                {:else if h}{h.library} · {#if g.section}<b class="sec" title="Its {g.section.toLowerCase()} are kept in this folder">{g.section}</b>{" · "}{/if}{h.count} {h.count === 1 ? "book" : "books"} there now
+                {:else}{where(g.folder)}{/if}
+              </span>
+              <span class="right">
+                <button
+                  class="n"
+                  aria-expanded={opened.includes(g.folder)}
+                  title="Show each book, to send one somewhere else"
+                  onclick={() => (opened = opened.includes(g.folder) ? opened.filter((f) => f !== g.folder) : [...opened, g.folder])}
+                >
+                  {g.books.length} {g.books.length === 1 ? "book" : "books"}<span class="chev" class:up={opened.includes(g.folder)}>▾</span>
+                </button>
+                <button class="change" title="Send {g.books.length === 1 ? 'it' : 'them'} to another series or library" onclick={() => startChange(g.books.map((b) => b.index), `${g.books.length} ${g.books.length === 1 ? "book" : "books"}`, g.folder)}><Icon name="move" size={13} />Change</button>
+              </span>
             </div>
-            <SeriesPicker bind:libraryId={pickLibrary} bind:picked={pickSeries} bind:newName={pickName} home={lib.collections.find((c) => c.name === changing!.folder.split("/")[0])?.id ?? null} />
-            <div class="foot">
-              <span class="grow"></span>
-              <button class="link" onclick={() => (changing = null)}>Cancel</button>
-              <button class="pill" disabled={!pickTarget} onclick={applyChange}><Icon name="move" size={15} />{pickTarget ? `Send to ${pickTarget}` : "Send"}</button>
+            <div class="line" title={g.isNew ? "" : "The books you have, then the new ones"}>
+              {#if g.isNew}
+                <span class="slots" aria-hidden="true"><i></i><i></i></span>
+              {:else if h}
+                {#if h.count > h.ids.length}<span class="more">{h.count - h.ids.length} more</span>{/if}
+                <span class="old" aria-hidden="true">
+                  {#each h.ids as id (id)}<img src={coverUrl(id)} alt="" loading="lazy" />{/each}
+                </span>
+              {/if}
+              <span class="new">
+                {#each g.books.slice(0, NEW_SHOWN) as b (b.index)}
+                  {@const swap = replaceOld.includes(b.index)}
+                  <span class="cov" title={swap ? `${b.fileName}, in place of ${b.replaces?.fileName}` : b.fileName}>
+                    <img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} />
+                    <i aria-hidden="true" class:swap>{#if swap}<Icon name="undo" size={10} />{:else}+{/if}</i>
+                  </span>
+                {/each}
+                {#if g.books.length > NEW_SHOWN}<span class="more">+{g.books.length - NEW_SHOWN} more</span>{/if}
+              </span>
             </div>
+            {#if opened.includes(g.folder)}
+              <div class="books">
+                {#each g.books as b (b.index)}
+                  <div class="book">
+                    <span class="cov small"><img src={planCoverUrl(plan.id, b.index)} alt="" onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")} /></span>
+                    <span class="bn">{b.fileName}</span>
+                    <span class="bs">{bytes(b.size)}</span>
+                    <button class="link change-one" title="Send this one to another series or library" onclick={() => startChange([b.index], b.fileName, g.folder)}><Icon name="move" size={12} />Change</button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           </div>
-        </div>
+        {/each}
+
+        {#if counted("exists").length}
+          <div class="quiet"><span>Already there, left out · {counted("exists").length}</span><span>{counted("exists")[0].fileName}{counted("exists").length > 1 ? "…" : ""}</span></div>
+        {/if}
+        {#if counted("not-comic").length}
+          <div class="quiet"><span>Not comics, left out · {counted("not-comic").length}</span><span>{counted("not-comic")[0].fileName}</span></div>
+        {/if}
+        {#if counted("no-place").length > (lib.collections.length ? homeless.length : 0)}
+          <div class="quiet"><span>No folder could be made for these, left out · {counted("no-place").length - (lib.collections.length ? homeless.length : 0)}</span></div>
+        {/if}
       {/if}
-      <div class="foot">
-        <button class="check" class:on={moveOriginals} role="checkbox" aria-checked={moveOriginals} onclick={() => (moveOriginals = !moveOriginals)}>
-          <i>{#if moveOriginals}<Icon name="check" size={12} />{/if}</i>Move the originals to the Recycle Bin after
-        </button>
-        <span class="grow"></span>
-        <button class="link" onclick={close}>Cancel</button>
-        <button class="pill" disabled={!ready} onclick={add}><Icon name="plus" size={15} />Add{going.length ? ` ${going.length}` : ""}</button>
-      </div>
+      {#if error && plan}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
     </div>
-  </div>
+    {#snippet foot()}
+      <button class="check" class:on={moveOriginals} role="checkbox" aria-checked={moveOriginals} onclick={() => (moveOriginals = !moveOriginals)}>
+        <i>{#if moveOriginals}<Icon name="check" size={12} />{/if}</i>Move the originals to the Recycle Bin after
+      </button>
+      <span class="grow"></span>
+      <button class="link" onclick={close}>Cancel</button>
+      <button class="pill" disabled={!ready} onclick={add}><Icon name="plus" size={15} />Add{going.length ? ` ${going.length}` : ""}</button>
+    {/snippet}
+  </Sheet>
+  {#if changing}
+    <Sheet label="Send {changing.title}" caption="Send to" title={changing.title} long sub="Now going to {where(changing.folder)}. Pick another series, or type a name for a new one." closeTitle="Back" onclose={() => (changing = null)}>
+      <SeriesPicker bind:libraryId={pickLibrary} bind:picked={pickSeries} bind:newName={pickName} home={lib.collections.find((c) => c.name === changing!.folder.split("/")[0])?.id ?? null} />
+      {#snippet foot()}
+        <span class="grow"></span>
+        <button class="link" onclick={() => (changing = null)}>Cancel</button>
+        <button class="pill" disabled={!pickTarget} onclick={applyChange}><Icon name="move" size={15} />{pickTarget ? `Send to ${pickTarget}` : "Send"}</button>
+      {/snippet}
+    </Sheet>
+  {/if}
 {/if}
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 160;
-    display: grid;
-    place-items: center;
-    background: rgba(6, 6, 6, 0.72);
-    backdrop-filter: blur(18px);
-    animation: fade var(--normal) var(--ease);
-  }
-  .sheet {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    width: min(980px, calc(100vw - 48px));
-    max-height: calc(100vh - 80px);
-    border: 4px solid var(--ink);
-    background: var(--raised);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
-    animation: drop-in var(--normal) var(--ease);
-  }
-  .sheet > .caption {
-    position: absolute;
-    top: -4px;
-    left: -4px;
-  }
-  .x {
-    position: absolute;
-    top: 12px;
-    right: 12px;
-  }
-  .head {
-    padding: 54px 34px 16px;
-  }
-  h2 {
-    margin: 0;
-    font: 400 var(--t-hero, 58px) / 0.9 var(--display);
-    font-size: 58px;
-    letter-spacing: 0.02em;
-  }
-  .head .fine {
-    margin: 10px 0 0;
-    color: var(--text-3);
-    font-size: 13px;
-  }
   .body {
     overflow: auto;
     padding: 6px 34px 14px;
@@ -845,22 +785,6 @@
     color: var(--text-3);
     font-size: 12px;
   }
-  .over {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    display: grid;
-    place-items: center;
-    background: rgba(6, 6, 6, 0.6);
-    animation: fade var(--quick) var(--ease);
-  }
-  .sheet.picker {
-    width: min(720px, calc(100vw - 80px));
-  }
-  .mid {
-    font-size: 44px;
-    overflow-wrap: anywhere;
-  }
   .quiet {
     display: flex;
     justify-content: space-between;
@@ -876,16 +800,6 @@
     margin: 14px 0 0;
     color: var(--text-2);
     font-size: 13px;
-  }
-  .foot {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding: 14px 34px 18px;
-    border-top: 1px solid var(--line);
-  }
-  .grow {
-    flex: 1;
   }
   .check {
     display: flex;
@@ -906,21 +820,5 @@
     border-color: var(--text);
     background: var(--text);
     color: var(--bg);
-  }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-    height: 40px;
-    padding: 0 20px;
-    border-radius: 999px;
-    background: var(--text);
-    color: var(--bg);
-    font-size: 14px;
-    white-space: nowrap;
-  }
-  .pill:disabled {
-    opacity: 0.35;
-    pointer-events: none;
   }
 </style>

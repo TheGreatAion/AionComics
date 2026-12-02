@@ -200,7 +200,7 @@ await inv("save_progress", { id: bookIds[0], page: 2, pageCount: 3 });
 await inv("toggle_bookmark", { id: bookIds[0], page: 1 });
 await q(`window.__aionRemoving.target = { series: ${bat.id}, title: "Batman", detail: "2 books", what: "its files" }; 1`);
 await wait(600);
-await c.clickText(".card button", "Delete it");
+await c.clickText(".way", "Delete it");
 await until(() => q(`!!document.querySelector('[aria-label="Delete Batman"] .type')`), 10000);
 await wait(400);
 await c.check("B1 delete with checks");
@@ -323,7 +323,7 @@ await c.intercept(async (cmd) =>
 );
 await q(`window.__aionRemoving.target = { library: ${manga}, title: "Manga", detail: "189 series, 3,883 books", what: "everything in it" }; 1`);
 await wait(500);
-await c.clickText(".card button", "Delete it");
+await c.clickText(".way", "Delete it");
 await wait(1200);
 await away();
 await c.check("E1 too big for the Recycle Bin");

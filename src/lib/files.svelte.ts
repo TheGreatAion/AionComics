@@ -110,7 +110,7 @@ export async function startFiles() {
     if (jobs.some((j) => j.state === "paused" && j.note === "drive")) checkDrive();
   };
   take(await api.jobs().catch(() => []));
-  // A test copy (AION_TEST_HOME) lets test scripts open the review and Move to without a file dialog.
+  // A test copy (AION_TEST_HOME) lets test scripts open the review, Move to and the other boxes without a file dialog.
   api
     .settings()
     .then((s) => {
@@ -118,6 +118,8 @@ export async function startFiles() {
       const w = window as unknown as Record<string, unknown>;
       w.__aionFiles = files;
       import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
+      import("./add.svelte").then((m) => (w.__aionAdding = m.adding));
+      import("./updates.svelte").then((m) => (w.__aionUpdates = m.updates));
       import("./state.svelte").then((m) => (w.__aionNav = { nav: m.nav, openReader: m.openReader, reader: m.reader, lib: m.lib, sheets: m.sheets }));
     })
     .catch(() => {});
