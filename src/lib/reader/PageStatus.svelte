@@ -23,7 +23,7 @@
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-    z-index: 2;
+    z-index: var(--rz-status);
     text-align: center;
     color: var(--text-2);
   }
@@ -36,7 +36,7 @@
     position: absolute;
     left: 50%;
     top: 50%;
-    z-index: 2;
+    z-index: var(--rz-status);
     width: 22px;
     height: 22px;
     margin: -11px 0 0 -11px;

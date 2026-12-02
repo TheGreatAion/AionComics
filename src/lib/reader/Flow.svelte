@@ -31,16 +31,16 @@
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 56px;
-    z-index: 4;
+    bottom: 36px;
+    z-index: var(--rz-strip);
     display: flex;
     gap: 10px;
     padding: 14px 28px 10px;
     overflow-x: auto;
     scrollbar-width: none;
-    background: rgba(14, 14, 14, 0.86);
-    backdrop-filter: blur(24px) saturate(1.2);
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge);
     animation: rise 0.3s var(--ease);
   }
   .flow::-webkit-scrollbar {
@@ -61,21 +61,18 @@
     flex-direction: column;
     align-items: center;
     gap: 6px;
-    opacity: 0.55;
-    transition: opacity 0.2s;
-  }
-  button:hover,
-  button.on {
-    opacity: 1;
   }
   img {
     height: 120px;
     width: auto;
     min-width: 60px;
-    background: #141414;
+    background: var(--r-bar);
     border-radius: var(--r-xs);
     outline: 1px solid transparent;
     outline-offset: 2px;
+  }
+  button:hover img {
+    outline-color: var(--r-quiet);
   }
   button.on img {
     outline-color: var(--text);

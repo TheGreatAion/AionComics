@@ -369,7 +369,7 @@
   }
   .lens {
     position: fixed;
-    z-index: 5;
+    z-index: var(--rz-panel);
     border-radius: 50%;
     overflow: hidden;
     pointer-events: none;

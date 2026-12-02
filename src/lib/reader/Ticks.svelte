@@ -85,6 +85,8 @@
   aria-valuemax={c.count}
   aria-valuenow={c.page + 1}
 >
+  <!-- A line under the ticks, filled as far as you've read. -->
+  <i class="rail"><i class="fill" style:width="{c.count > 1 ? (c.page / (c.count - 1)) * 100 : 100}%"></i></i>
   {#each ticks as t (t.a)}
     {@const hot = spread.some((p) => p >= t.a && p <= t.b)}
     <span class="tick" class:here={t.here} class:read={t.read} class:hot class:chapter={t.chapter}>
@@ -117,17 +119,37 @@
   .ticks.flipped {
     flex-direction: row-reverse;
   }
+  .rail {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 2px;
+    margin-top: -1px;
+    display: flex;
+    border-radius: var(--r-full);
+    background: var(--r-rule);
+    pointer-events: none;
+  }
+  .flipped .rail {
+    flex-direction: row-reverse;
+  }
+  .fill {
+    border-radius: inherit;
+    background: var(--r-unread);
+    transition: width var(--normal) var(--ease);
+  }
   .tick {
     position: relative;
     width: 1px;
     height: 5px;
-    background: #4a4a4a;
+    background: var(--r-unread);
     transition:
       height 0.2s var(--ease),
       background 0.2s;
   }
   .tick.read {
-    background: #bdbdbd;
+    background: var(--r-read);
   }
   /* Where a chapter starts: a taller tick. */
   .tick.chapter {
@@ -135,11 +157,11 @@
   }
   .tick.hot {
     height: 10px;
-    background: #d6d6d6;
+    background: var(--r-bright);
   }
   .tick.here {
     height: 14px;
-    background: #f0f0f0;
+    background: var(--text);
   }
   .mark {
     position: absolute;
@@ -148,7 +170,7 @@
     width: 3px;
     height: 3px;
     border-radius: 50%;
-    background: #9a9a9a;
+    background: var(--r-quiet);
   }
   .preview {
     position: absolute;
@@ -160,8 +182,8 @@
     gap: 4px;
     padding: 4px 4px 5px;
     border-radius: var(--r-md);
-    background: rgba(18, 18, 18, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--glass);
+    box-shadow: var(--glass-edge), var(--shadow-pop);
     pointer-events: none;
   }
   .pages {
@@ -178,10 +200,10 @@
     min-width: 0;
     min-height: 75px;
     border-radius: var(--r-xs);
-    background: #222;
+    background: var(--r-bar);
   }
   .preview .fine {
-    color: #d0d0d0;
+    color: var(--r-bright);
     font-size: 12px;
   }
   .preview .ch {
@@ -189,6 +211,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: #9a9a9a;
+    color: var(--r-quiet);
   }
 </style>

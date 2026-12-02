@@ -469,6 +469,7 @@
     const k = keysFor(a, overrides)[0];
     return k ? `${a.label} (${pretty(k)})` : a.label;
   };
+  const marked = $derived(!!byId.bookmark.checked?.(c));
   const showChrome = $derived((chrome || c.endCard || !!c.overlay) && !arriving && !leaving);
 </script>
 
@@ -621,7 +622,7 @@
         <i class="sep"></i>
         <!-- The handful used while reading; everything else is in ⋯ (or right-click) and on the keyboard. -->
         <div class="tools">
-          {@render tool("flow", "strip", "Pages")}
+          {@render tool("flow", "strip", "Page strip")}
           <button
             class="tool named"
             title="{FIT_LABEL[c.view.fit]} (click to change)"
@@ -630,9 +631,19 @@
           >
             {#if c.view.fit === "full"}<span class="txt fine">1:1</span>{:else}<Icon name={FIT_ICON[c.view.fit]} />{/if}<span class="name">Fit</span>
           </button>
-          {#if !viewport.phone}{@render tool("double", "double", "2 pages")}{/if}
+          {#if !viewport.phone}{@render tool("double", "double", "Two pages")}{/if}
           {@render tool("guided", "guided", "Guided")}
-          {@render tool("bookmark", "bookmark", "Bookmark")}
+          <button
+            class="tool named mark"
+            class:marked
+            disabled={byId.bookmark.enabled ? !byId.bookmark.enabled(c) : false}
+            title={tip("bookmark")}
+            aria-label={byId.bookmark.label}
+            aria-pressed={marked}
+            onclick={() => (byId.bookmark.run(c), wake())}
+          >
+            <Icon name={marked ? "bookmark" : "bookmarkOutline"} /><span class="name">{marked ? "Bookmarked" : "Bookmark"}</span>
+          </button>
           {@render tool("options", "options", "Options")}
           <button class="tool named" onclick={openMenu} title="All tools (or right-click the page)" aria-label="All tools">
             <Icon name="more" /><span class="name">More</span>
@@ -690,7 +701,7 @@
       <PanelEditor {c} onsaved={() => (forget(), panelsRev++)} />
     {/if}
 
-    <div class="note" class:on={!!c.note}>{c.note}</div>
+    <div class="note glass" class:on={!!c.note}>{c.note}</div>
     <Hints {c} {overrides} />
   {:else if !arriving}
     <div class="center spinner"></div>
@@ -704,7 +715,6 @@
     z-index: var(--z-reader);
     background: var(--reader-bg);
     color: var(--text);
-    --muted: #6a6a6a;
     /* The library dims away behind the page as it flies in, and returns as it flies back. */
     animation: dim var(--fade) ease-out;
   }
@@ -788,7 +798,7 @@
   .toolbar,
   .bottom {
     position: absolute;
-    z-index: 3;
+    z-index: var(--rz-bars);
     opacity: 0;
     pointer-events: none;
     transition:
@@ -802,19 +812,17 @@
     pointer-events: auto;
   }
   .bottom {
-    background: rgba(16, 16, 16, 0.86);
-    backdrop-filter: blur(24px) saturate(1.2);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge);
   }
   /* Solid, square at the top edge it hangs from. */
   .tab,
   .win {
-    background: #141414;
-    border: 1px solid #2a2a2a;
+    background: var(--r-bar);
+    border: 1px solid var(--r-bar-edge);
     border-top: 0;
-    box-shadow:
-      inset 0 -1px 0 rgba(255, 255, 255, 0.04),
-      var(--shadow-pop);
+    box-shadow: var(--shadow-small);
   }
   /* A full-width strip, so the window drags from anywhere along the top; only the tab shows. */
   .toolbar {
@@ -841,7 +849,7 @@
     width: 1px;
     height: 16px;
     margin: 0 6px;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--r-rule);
   }
   .bottom {
     left: 16px;
@@ -864,7 +872,7 @@
     gap: 10px;
     white-space: nowrap;
     overflow: hidden;
-    color: #d8d8d8;
+    color: var(--r-bright);
     font-size: 13px;
   }
   .title > span:first-child {
@@ -872,7 +880,7 @@
     text-overflow: ellipsis;
   }
   .dim {
-    color: var(--muted);
+    color: var(--r-faint);
   }
   .rtl {
     display: inline-grid;
@@ -919,25 +927,33 @@
     display: grid;
     place-items: center;
     border-radius: var(--r-sm);
-    color: #9a9a9a;
+    color: var(--r-quiet);
     transition:
       background 0.15s,
       color 0.15s;
   }
   .tool:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: var(--r-hover);
+    color: var(--strong);
   }
   .tool.on {
-    background: rgba(255, 255, 255, 0.13);
-    color: #fff;
+    background: var(--r-on);
+    color: var(--strong);
+  }
+  /* A bookmarked page shows a solid bookmark, not a lit button: it's the page, not a mode. */
+  .tool.marked {
+    color: var(--strong);
+  }
+  /* Wide enough for "Bookmarked", so the toolbar doesn't shift when it changes. */
+  .tool.mark {
+    min-width: 78px;
   }
   .tool:disabled {
     opacity: 0.3;
     cursor: default;
   }
   .back {
-    color: #cfcfcf;
+    color: var(--r-bright);
   }
   .txt {
     font-size: 12px;
@@ -949,7 +965,7 @@
     align-items: baseline;
     gap: 6px;
     white-space: nowrap;
-    color: #d0d0d0;
+    color: var(--r-bright);
     cursor: text;
   }
   .pageno {
@@ -967,11 +983,11 @@
     transition: background 0.15s;
   }
   .pageno:hover {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--r-hover);
   }
   .pageno:focus {
-    background: rgba(255, 255, 255, 0.13);
-    color: #fff;
+    background: var(--r-on);
+    color: var(--strong);
   }
   .clock {
     margin-left: 6px;
@@ -991,7 +1007,7 @@
     display: flex;
     max-width: 34%;
     margin-right: 18px;
-    color: #d0d0d0;
+    color: var(--r-bright);
     white-space: nowrap;
   }
   .chname {
@@ -1000,7 +1016,7 @@
   }
   .panel {
     margin-left: 18px;
-    color: #9a9a9a;
+    color: var(--r-quiet);
     white-space: nowrap;
   }
   /* Readable over white margins as well as black ones. */
@@ -1008,23 +1024,21 @@
     position: absolute;
     top: 12px;
     right: 14px;
-    z-index: 2;
+    z-index: var(--rz-status);
     padding: 4px 9px;
     border-radius: var(--r-sm);
-    background: rgba(10, 10, 10, 0.72);
-    backdrop-filter: blur(12px);
-    color: rgba(255, 255, 255, 0.78);
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    color: var(--r-bright);
     pointer-events: none;
   }
   .note {
     position: absolute;
     left: 50%;
     bottom: 62px;
-    z-index: 7;
+    z-index: var(--rz-note);
     transform: translate(-50%, 6px);
     padding: 8px 14px;
-    border-radius: var(--r-md);
-    background: rgba(20, 20, 20, 0.92);
     color: var(--text);
     font-size: 13px;
     opacity: 0;
@@ -1037,12 +1051,16 @@
     opacity: 1;
     transform: translate(-50%, 0);
   }
+  /* Above the page strip while it's open, not on top of it. */
+  .reader:has(:global(.flow)) .note {
+    bottom: 218px;
+  }
 
   .end {
     isolation: isolate;
     position: absolute;
     inset: 0;
-    z-index: 4;
+    z-index: var(--rz-strip);
     display: grid;
     place-items: center;
     background: rgba(0, 0, 0, 0.86);
