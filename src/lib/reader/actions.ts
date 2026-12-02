@@ -54,19 +54,19 @@ export const ACTIONS: Action[] = [
   { id: "last", label: "Last page", group: "pages", keys: ["End"], run: (c) => c.goTo(c.last), hidden: true },
   { id: "goto", label: "Go to page…", group: "pages", keys: ["g"], run: (c) => c.hooks.focusPage?.() },
   {
-    id: "nextChapter",
-    label: "Next chapter",
-    group: "pages",
-    keys: ["]"],
-    run: (c) => c.chapterStep(1),
-    enabled: (c) => c.chapters.length > 0,
-  },
-  {
     id: "prevChapter",
     label: "Previous chapter",
     group: "pages",
     keys: ["["],
     run: (c) => c.chapterStep(-1),
+    enabled: (c) => c.chapters.length > 0,
+  },
+  {
+    id: "nextChapter",
+    label: "Next chapter",
+    group: "pages",
+    keys: ["]"],
+    run: (c) => c.chapterStep(1),
     enabled: (c) => c.chapters.length > 0,
   },
   {
@@ -137,7 +137,7 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "double",
-    label: "Double page",
+    label: "Two pages",
     group: "layout",
     keys: ["d"],
     run: (c) => c.toggleDouble(),
@@ -145,7 +145,7 @@ export const ACTIONS: Action[] = [
   },
   {
     id: "doubleManga",
-    label: "Double page, right to left",
+    label: "Two pages, right to left",
     group: "layout",
     keys: ["j"],
     run: (c) => c.toggleMangaDouble(),
@@ -259,8 +259,8 @@ const MENU_ICON: Partial<Record<string, IconName>> = {
   openFolder: "folder",
   save: "arrived",
   extract: "strip",
-  prevComic: "readRtl",
-  nextComic: "play",
+  prevComic: "prevBook",
+  nextComic: "nextBook",
   prev: "arrowLeft",
   next: "arrowRight",
   goto: "goto",
@@ -276,6 +276,7 @@ const MENU_ICON: Partial<Record<string, IconName>> = {
   rotateRight: "rotateRight",
   double: "double",
   doubleManga: "doubleRtl",
+  shiftPairs: "shiftPairs",
   magnifier: "magnifier",
   zoomIn: "zoomIn",
   zoomOut: "zoomOut",
@@ -292,18 +293,37 @@ const MENU_ICON: Partial<Record<string, IconName>> = {
 /** The reader menu's row along its top, with their words there. */
 const MENU_QUICK: Record<string, string> = { prev: "Previous", next: "Next", goto: "Go to page", bookmark: "Bookmark", close: "Library" };
 
+/** Groups folded into a list of their own, to keep the menu short: the rest are used while reading. */
+const FOLDED: Record<string, { label: string; icon: IconName }> = {
+  file: { label: "File", icon: "files" },
+  fit: { label: "Fit", icon: "fitPage" },
+  layout: { label: "Layout", icon: "double" },
+  zoom: { label: "Zoom", icon: "zoomIn" },
+};
+
 export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem[] {
   const items: MenuItem[] = [];
   let group = "";
+  let fold: { label: string; icon: IconName; items: MenuItem[] } | null = null;
+  let fit: Exclude<MenuItem, "separator"> | null = null;
   for (const a of ACTIONS) {
     if (a.hidden || (remote && PC_ONLY.has(a.id)) || (touch() && POINTER_ONLY.has(a.id))) continue;
     if (remote && a.id === "fullscreen" && !document.fullscreenEnabled) continue;
-    if (group && a.group !== group) items.push("separator");
-    group = a.group;
+    if (a.group !== group) {
+      // Folded lists sit together, with no line between them.
+      if (group && !(FOLDED[group] && FOLDED[a.group])) items.push("separator");
+      group = a.group;
+      fold = FOLDED[group] ? { ...FOLDED[group], items: [] } : null;
+      if (fold) {
+        const entry = { label: fold.label, icon: fold.icon, items: fold.items };
+        items.push(entry);
+        if (group === "fit") fit = entry;
+      }
+    }
     const keys = keysFor(a, overrides);
     // Next/previous show their arrow, which depends on the reading direction.
     const arrow = a.id === "next" ? (c.flipped ? "ArrowLeft" : "ArrowRight") : a.id === "prev" ? (c.flipped ? "ArrowRight" : "ArrowLeft") : null;
-    items.push({
+    const item: MenuItem = {
       label: a.label,
       // No keys to show on a phone or tablet.
       hint: touch() ? undefined : arrow ? pretty(arrow) : keys[0] ? pretty(keys[0]) : undefined,
@@ -313,7 +333,8 @@ export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem
       quick: a.id in MENU_QUICK,
       short: MENU_QUICK[a.id],
       action: () => a.run(c),
-    });
+    };
+    (fold ? fold.items : items).push(item);
     // The chapters themselves, to jump straight to one, after the page strip.
     if (a.id === "flow" && c.chapters.length) {
       const at = c.chapterAt;
@@ -329,5 +350,8 @@ export function menuItems(c: Ctl, overrides: Record<string, string[]>): MenuItem
       });
     }
   }
+  // What the page is fitted to shows beside Fit: "Fit  Page".
+  const on = fit?.items?.find((i) => i !== "separator" && i.checked);
+  if (fit && on && on !== "separator") fit.hint = on.label.replace(/^Fit (\w)/, (_, ch: string) => ch.toUpperCase());
   return items;
 }

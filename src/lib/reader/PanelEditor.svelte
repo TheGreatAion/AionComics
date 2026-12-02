@@ -455,7 +455,7 @@
   .editor {
     position: absolute;
     inset: 0;
-    z-index: 9;
+    z-index: var(--rz-editor);
     background: var(--reader-bg);
     display: flex;
     flex-direction: column;

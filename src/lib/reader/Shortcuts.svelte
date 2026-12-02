@@ -9,7 +9,7 @@
   let notice = $state("");
 
   const GROUPS: Record<string, string> = {
-    file: "Files",
+    file: "File",
     books: "Books",
     pages: "Pages",
     fit: "Fit",
@@ -36,7 +36,16 @@
 
   // While listening, the next key press becomes the shortcut. Capture phase, so the reader never sees it.
   function capture(e: KeyboardEvent) {
-    if (!listening) return;
+    if (!listening) {
+      // The key that opened it closes it again.
+      const own = ACTIONS.find((a) => a.id === "shortcuts");
+      if (own && keysFor(own, overrides).includes(chord(e))) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        onclose();
+      }
+      return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.key === "Escape") {
@@ -106,7 +115,7 @@
   .sheet {
     position: absolute;
     inset: 0;
-    z-index: 8;
+    z-index: var(--rz-sheet);
     overflow-y: auto;
     padding: 72px 72px 56px;
     background: rgba(6, 6, 6, 0.9);
@@ -119,9 +128,8 @@
     gap: 28px;
   }
   h2 {
-    font-weight: 400;
-    font-size: 40px;
-    letter-spacing: -0.04em;
+    font: 400 var(--t-mid) / 1 var(--display);
+    letter-spacing: 0.02em;
     margin-right: 12px;
   }
   .close {
@@ -163,10 +171,10 @@
     padding: 2px 8px;
     margin: -2px -8px;
     border-radius: var(--r-sm);
-    background: #1c1c1c;
+    background: var(--r-hover);
   }
   .key.edit:hover {
-    background: #262626;
+    background: var(--r-on);
   }
   .key.listening {
     background: var(--text);

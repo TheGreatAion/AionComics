@@ -46,6 +46,45 @@
   --text-3: rgb(255 255 255 / 0.68);
   color: var(--text);
 }
+/* The reader, on black whichever theme is picked: its own grays, the dark see-through panels that
+   float over the page (.glass), and the order its layers stack in. */
+.reader {
+  /* The book's name, the page number, a chapter. */
+  --r-bright: #d6d6d6;
+  /* A tool at rest, a panel's number. */
+  --r-quiet: #9a9a9a;
+  /* The issue number, the page count and the clock: the faintest that still reads. */
+  --r-faint: #8a8a8a;
+  /* A page not yet read on the bar along the bottom; one read. */
+  --r-unread: #666;
+  --r-read: #bdbdbd;
+  --r-hover: rgb(255 255 255 / 0.07);
+  --r-on: rgb(255 255 255 / 0.13);
+  --r-rule: rgb(255 255 255 / 0.1);
+  /* The toolbar's solid tab. */
+  --r-bar: #141414;
+  --r-bar-edge: #2a2a2a;
+  --glass: rgb(20 20 20 / 0.92);
+  --glass-blur: blur(20px) saturate(1.2);
+  --glass-edge: 0 0 0 1px rgb(255 255 255 / 0.08);
+  /* Layers, bottom to top: the page, its status, the bars, the page strip and end card, side
+     panels, a box asking something, a passing note, the shortcuts sheet, the panel editor. */
+  --rz-status: 2;
+  --rz-bars: 3;
+  --rz-strip: 4;
+  --rz-panel: 5;
+  --rz-box: 6;
+  --rz-note: 7;
+  --rz-sheet: 8;
+  --rz-editor: 9;
+}
+/* A panel floating over the page in the reader: Bookmarks, Options, Extract, a hint. */
+.glass {
+  border-radius: var(--r-lg);
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge), var(--shadow-pop);
+}
 /* Motion: four speeds for everything outside the reader (it keeps its own, so pages turn the same
    whatever is picked). Settings › Look › Animations makes them longer (Full), keeps them short
    (Quick) or stops them (Off). A spinner's turn and a row's stagger are rates, not speeds, and stay

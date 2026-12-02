@@ -16,7 +16,7 @@
   }
 </script>
 
-<aside class="panel">
+<aside class="panel glass">
   <h2>Options</h2>
 
   <div class="row">
@@ -47,7 +47,7 @@
   </div>
 
   <div class="row">
-    <span>Page fit</span>
+    <span>Fit</span>
     <div class="choice">
       {#each Object.entries(FIT_LABEL) as [k, label] (k)}
         <button class:on={c.view.fit === k} onclick={() => c.setFit(k as Prefs["fit"])}>{label.replace(/^Fit (.)/, (_, ch) => ch.toUpperCase())}</button>
@@ -103,15 +103,11 @@
     position: absolute;
     top: 64px;
     right: 20px;
-    z-index: 5;
+    z-index: var(--rz-panel);
     width: 360px;
     max-height: calc(100vh - 84px);
     overflow-y: auto;
     padding: 22px 24px 8px;
-    border-radius: var(--r-lg);
-    background: rgba(20, 20, 20, 0.92);
-    backdrop-filter: blur(20px);
-    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
     animation: slide 0.25s var(--ease);
   }
   @keyframes slide {
@@ -168,7 +164,7 @@
   }
   .choice button {
     color: var(--text-3);
-    transition: color 0.2s;
+    transition: color var(--quick);
   }
   .choice button:hover {
     color: var(--text-2);
