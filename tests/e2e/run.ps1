@@ -98,6 +98,7 @@ foreach ($t in $Test) {
     "picking" { Fixture "library"; $o = Run $h "picking.mjs" }
     "arcs" { Fixture "library"; $o = Run $h "arcs.mjs" }
     "sheets" { Fixture "library"; $o = Run $h "sheets.mjs" }
+    "reader-look" { Fixture "library"; Fixture "look" @((Join-Path $Work "io-comics\DC\Look")); $o = Run $h "reader-look.mjs" }
     default { $results[$t] = "unknown test"; continue }
   }
   $failed = ([regex]::Matches($o, "(?m)^\s*FAIL\b")).Count
