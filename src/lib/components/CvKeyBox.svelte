@@ -71,7 +71,7 @@
   {#if !done}
     <div class="t">Add details to your library</div>
     <p>Comic Vine can fill in the story, creators and characters for every series you have. It takes a free key, added once.</p>
-    <label class="field" class:bad={!!error}>
+    <label class="field findbar" class:bad={!!error}>
       <Icon name="key" size={16} />
       <input
         bind:this={input}
@@ -110,7 +110,7 @@
     <div class="here">
       {#if cover != null}<img src={coverUrl(cover)} alt="" />{/if}
       <div class="name"><span class="k">Start with this one</span><span class="n">{name}</span></div>
-      <button class="go" onclick={onfind}>Add its details <Icon name="arrowRight" size={15} /></button>
+      <button class="pill small" onclick={onfind}>Add its details <Icon name="arrowRight" size={15} /></button>
     </div>
   {/if}
 </div>
@@ -124,11 +124,11 @@
     width: 392px;
     max-width: calc(100vw - 32px);
     padding: 18px 18px 16px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: var(--menu);
     box-shadow:
       0 0 0 1px var(--line),
-      0 18px 44px rgba(0, 0, 0, 0.6);
+      var(--shadow-pop);
     text-align: left;
     white-space: normal;
     animation: open var(--quick) var(--ease);
@@ -167,12 +167,8 @@
     vertical-align: -3px;
   }
   .field {
-    display: flex;
-    align-items: center;
-    gap: 10px;
     min-height: 36px;
     margin-top: 16px;
-    border-bottom: 1px solid var(--line);
     color: var(--text-2);
   }
   .field:focus-within,
@@ -180,15 +176,8 @@
     border-color: var(--text-2);
   }
   .field input {
-    flex: 1;
-    min-width: 0;
     padding: 7px 0;
-    border: 0;
-    outline: none;
-    background: none;
-    color: var(--text);
     font-size: 12px;
-    user-select: text;
   }
   .field input::placeholder {
     color: var(--text-3);
@@ -252,7 +241,7 @@
     width: 40px;
     height: 60px;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     box-shadow: 0 0 0 1px var(--line);
   }
   .name {
@@ -272,19 +261,5 @@
     font-size: 14px;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .go {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    border-radius: 999px;
-    background: var(--text);
-    color: var(--bg);
-    font-size: 13px;
-  }
-  .go:hover {
-    opacity: 0.88;
   }
 </style>

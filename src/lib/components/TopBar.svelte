@@ -102,7 +102,7 @@
     height: 30px;
     padding: 0 12px 0 9px;
     margin-right: 4px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: rgb(var(--fg) / 0.08);
     color: var(--text);
     font-size: 13px;
@@ -130,13 +130,13 @@
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: #e6dfd1;
+    background: var(--paper);
     box-shadow: 0 0 0 2px var(--bg);
   }
   header {
     position: fixed;
     inset: 0 0 auto 0;
-    z-index: 20;
+    z-index: var(--z-bar);
     height: 64px;
     display: flex;
     align-items: center;

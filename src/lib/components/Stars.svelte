@@ -66,7 +66,7 @@
   button.star {
     padding: 2px;
     margin: -2px;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     transition: transform var(--quick) var(--ease);
   }
   button.star:hover {

@@ -73,15 +73,15 @@
 <style>
   .activity {
     position: fixed;
-    z-index: 140;
+    z-index: var(--z-panel);
     top: 58px;
     right: 18px;
     width: 440px;
     max-height: calc(100vh - 90px);
     overflow: auto;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: var(--menu);
-    box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, 0.55);
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
     animation: drop-in var(--normal) var(--ease);
   }
   .foot {
@@ -98,7 +98,7 @@
   }
   .banner {
     position: fixed;
-    z-index: 139;
+    z-index: calc(var(--z-panel) - 1);
     top: 58px;
     left: calc(var(--side-now, 0px) + 40px);
     display: flex;
@@ -107,10 +107,10 @@
     width: min(600px, calc(100vw - var(--side-now, 0px) - 520px));
     min-width: 380px;
     padding: 10px 14px 10px 16px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: var(--print);
     color: var(--ink);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--shadow-pop);
     font-size: 14px;
     animation: drop-in var(--normal) var(--ease);
   }
@@ -128,7 +128,7 @@
   }
   .toast {
     position: fixed;
-    z-index: 139;
+    z-index: calc(var(--z-panel) - 1);
     left: 50%;
     bottom: 28px;
     transform: translateX(-50%);
@@ -136,9 +136,9 @@
     align-items: center;
     gap: 14px;
     padding: 10px 18px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: var(--menu);
-    box-shadow: 0 0 0 1px var(--line), 0 18px 40px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
     color: var(--text);
     font-size: 14px;
     white-space: nowrap;

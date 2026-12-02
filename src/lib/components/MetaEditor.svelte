@@ -134,9 +134,9 @@
             {/if}
           </span>
           {#if f.lines}
-            <textarea rows={f.lines} bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false"></textarea>
+            <textarea class="field" rows={f.lines} bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false"></textarea>
           {:else}
-            <input bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false" />
+            <input class="field" bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false" />
           {/if}
         </label>
       {/each}
@@ -227,27 +227,8 @@
   .undo:hover {
     color: var(--text);
   }
-  input,
   textarea {
-    width: 100%;
-    background: var(--menu);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 8px 10px;
-    font: inherit;
-    font-size: 13px;
-    color: var(--text);
-    outline: none;
     resize: vertical;
-    transition: border-color var(--quick);
-  }
-  input:focus,
-  textarea:focus {
-    border-color: var(--text-3);
-  }
-  input::placeholder,
-  textarea::placeholder {
-    color: var(--text-3);
   }
   .err {
     color: var(--text);

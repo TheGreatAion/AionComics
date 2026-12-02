@@ -175,7 +175,7 @@
             </p>
           {/if}
           {#if check.typed}
-            <label class="type">Type <b>{t.title}</b> to delete<input bind:value={typed} use:focus spellcheck="false" onkeydown={(e) => e.key === "Enter" && del()} /></label>
+            <label class="type">Type <b>{t.title}</b> to delete<input class="field" bind:value={typed} use:focus spellcheck="false" onkeydown={(e) => e.key === "Enter" && del()} /></label>
           {/if}
         {/if}
         {#if error && check}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
@@ -211,7 +211,7 @@
     align-items: flex-start;
     gap: 14px;
     padding: 13px 16px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
     box-shadow: inset 0 0 0 1px var(--line);
     transition: background var(--quick);
@@ -261,7 +261,7 @@
     height: 6px;
     margin: 12px 0 6px;
     overflow: hidden;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: rgb(var(--fg) / 0.1);
   }
   .meter i {
@@ -329,10 +329,6 @@
     max-width: 260px;
     height: 38px;
     padding: 0 14px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: rgb(var(--fg) / 0.04);
-    color: var(--text);
     font-size: 14px;
   }
   .err {

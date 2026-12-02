@@ -78,7 +78,7 @@
     position: relative;
     width: 100%;
     flex: none;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
   }
   .face {
     position: absolute;
@@ -115,7 +115,7 @@
     bottom: 1px;
     left: 100%;
     width: var(--edge);
-    border-radius: 0 2px 2px 0;
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
     background: repeating-linear-gradient(to right, #ebe6da 0 2px, #d6d0c1 2px 3px);
     box-shadow:
       inset -1px 0 0 rgba(0, 0, 0, 0.18),

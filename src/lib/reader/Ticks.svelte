@@ -159,7 +159,7 @@
     align-items: center;
     gap: 4px;
     padding: 4px 4px 5px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: rgba(18, 18, 18, 0.94);
     border: 1px solid rgba(255, 255, 255, 0.07);
     pointer-events: none;
@@ -177,7 +177,7 @@
     flex: 1;
     min-width: 0;
     min-height: 75px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: #222;
   }
   .preview .fine {

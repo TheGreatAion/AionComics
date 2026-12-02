@@ -544,7 +544,7 @@
     margin-top: 10px;
     overflow: hidden;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
   }
   .seg button {
     padding: 6px 14px;
@@ -563,7 +563,7 @@
   .libs button {
     padding: 6px 14px;
     border: 1px solid rgb(var(--fg) / 0.22);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text);
     font-size: 13px;
   }
@@ -583,7 +583,7 @@
     gap: 6px 20px;
     padding: 14px 0 2px;
     color: var(--text-3);
-    font-size: 12.5px;
+    font-size: 13px;
   }
   .ok span {
     display: inline-flex;
@@ -608,7 +608,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--text);
-    font: 400 26px/1 var(--display);
+    font: 400 var(--t-sec)/1 var(--display);
     letter-spacing: 0.04em;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -693,7 +693,7 @@
     aspect-ratio: 2 / 3;
     overflow: hidden;
     background: var(--track);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+    box-shadow: var(--shadow-small);
   }
   .cov img {
     display: block;
@@ -741,7 +741,7 @@
     gap: 6px;
     padding: 4px 12px;
     border: 1px solid rgb(var(--fg) / 0.22);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text);
     font-size: 13px;
     transition: border-color var(--normal), background var(--normal);
@@ -814,7 +814,7 @@
     width: 16px;
     height: 16px;
     border: 1.5px solid var(--text-3);
-    border-radius: 3px;
+    border-radius: var(--r-sm);
   }
   .check.on i {
     border-color: var(--text);

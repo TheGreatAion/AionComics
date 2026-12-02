@@ -81,7 +81,7 @@
   }
   .sharp {
     opacity: 0;
-    transition: opacity 0.35s;
+    transition: opacity var(--normal);
   }
   .sharp.in {
     opacity: 1;

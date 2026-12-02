@@ -218,7 +218,7 @@
   .drop {
     position: fixed;
     inset: 0 0 0 var(--side-now);
-    z-index: 300;
+    z-index: var(--z-top);
     display: grid;
     place-items: center;
     background: rgba(6, 6, 6, 0.78);
@@ -258,7 +258,7 @@
     min-width: 360px;
     max-width: 560px;
     padding: 34px 40px;
-    border-radius: 14px;
+    border-radius: var(--r-xl);
     box-shadow: 0 0 0 1px var(--line);
     background: var(--raised);
     display: flex;

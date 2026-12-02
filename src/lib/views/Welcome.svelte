@@ -120,7 +120,7 @@
   h1 {
     font-family: var(--display);
     font-weight: 400;
-    font-size: clamp(64px, 8vw, var(--t-hero));
+    font-size: var(--t-page);
     line-height: 0.88;
     letter-spacing: 0.005em;
   }
@@ -189,7 +189,7 @@
     flex-direction: column;
     gap: 4px;
     padding: 12px 16px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     text-align: left;
     box-shadow: inset 0 0 0 1px var(--line);
     transition: background var(--quick);

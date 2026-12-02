@@ -373,7 +373,7 @@
           {#if o.open}
             <div class="change">
               {#if o.list && o.list.length > 1}
-                <select value={o.issue?.id ?? ""} aria-label="Issue for {o.label}" onchange={(e) => ((o.issue = o.list?.find((i) => i.id === (e.currentTarget as HTMLSelectElement).value) ?? null), (o.use = !!o.issue))}>
+                <select class="field" value={o.issue?.id ?? ""} aria-label="Issue for {o.label}" onchange={(e) => ((o.issue = o.list?.find((i) => i.id === (e.currentTarget as HTMLSelectElement).value) ?? null), (o.use = !!o.issue))}>
                   {#each o.list as i (i.id)}<option value={i.id}>{issueLabel(i)}</option>{/each}
                 </select>
               {/if}
@@ -443,7 +443,7 @@
             </span>
             <span class="arrow">→</span>
             {#if issue?.image}<img src={issue.image} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
-            <select value={r.issueId ?? ""} onchange={(e) => pick(r, (e.currentTarget as HTMLSelectElement).value)}>
+            <select class="field" value={r.issueId ?? ""} onchange={(e) => pick(r, (e.currentTarget as HTMLSelectElement).value)}>
               <option value="">—</option>
               {#each issues as i (i.id)}<option value={i.id}>{issueLabel(i)}</option>{/each}
             </select>
@@ -583,7 +583,7 @@
     gap: 6px;
     margin: 0 0 10px 186px;
     padding: 10px 12px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: rgb(var(--fg) / 0.04);
   }
   .change select {
@@ -597,7 +597,7 @@
     align-items: center;
     gap: 12px;
     padding: 4px 6px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     color: var(--text);
     font-size: 13px;
     text-align: left;
@@ -623,7 +623,7 @@
     align-items: center;
     gap: 12px;
     padding: 6px 10px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     text-align: left;
     color: var(--text-2);
     font-size: 13px;
@@ -641,7 +641,7 @@
     width: 30px;
     height: 45px;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     flex: none;
   }
   .iname {
@@ -681,7 +681,7 @@
   }
   .detail .big {
     width: 140px;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     display: block;
     box-shadow: 0 0 0 1px var(--line);
   }
@@ -732,7 +732,7 @@
     width: 52px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     flex: none;
   }
   /* An edition in another language: tagged, set apart at the end, and quieter. */
@@ -741,7 +741,7 @@
     margin-left: 6px;
     padding: 0 8px;
     border: 1px solid rgb(var(--fg) / 0.22);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 12px;
     line-height: 18px;
@@ -832,7 +832,7 @@
     display: flex;
     gap: 16px;
     padding: 10px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     text-align: left;
     transition: background var(--quick);
   }
@@ -847,7 +847,7 @@
     width: 54px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--menu);
     flex: none;
   }
@@ -898,7 +898,7 @@
     width: 30px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--menu);
   }
   .pair.none img,
@@ -906,16 +906,7 @@
     opacity: 0.3;
   }
   select {
-    width: 100%;
-    min-width: 0;
-    background: var(--menu);
-    border: 1px solid var(--line);
-    border-radius: 6px;
     padding: 6px 8px;
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    outline: none;
   }
   .pair.check select {
     border-color: var(--text-3);
@@ -957,9 +948,9 @@
     width: 132px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--track);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+    box-shadow: var(--shadow-small);
   }
   .both .to {
     color: var(--text-3);

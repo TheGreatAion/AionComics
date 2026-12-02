@@ -42,7 +42,7 @@
     <Cover id={coverId} {ratio} pages={null} />
     {#if ribbon}
       <svg class="ribbon" width="18" height="28" viewBox="0 0 18 28" role="img" aria-label="On your Want to read list">
-        <path d="M1.5 0v26L9 20.5l7.5 5.5V0" fill="#e6dfd1" stroke="#0d0c0b" stroke-width="1.5" stroke-linejoin="round" />
+        <path d="M1.5 0v26L9 20.5l7.5 5.5V0" style="fill: var(--paper); stroke: var(--ink)" stroke-width="1.5" stroke-linejoin="round" />
       </svg>
     {/if}
   </span>
@@ -87,7 +87,7 @@
   .sheet {
     position: absolute;
     inset: 0;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--edge);
     box-shadow: 0 0 0 1px rgb(var(--fg) / 0.06);
     transform: translate(5px, -5px);
@@ -110,7 +110,7 @@
     transform: translateY(-4px);
   }
   .tile:hover .art :global(.cover) {
-    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.9);
+    box-shadow: var(--shadow-cover);
   }
   /* A paper bookmark, inked round its edge, tucked in over the top of the cover. */
   .ribbon {
@@ -126,7 +126,7 @@
     display: block;
     height: 3px;
     margin-top: 10px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
     background: var(--track);
     overflow: hidden;
   }
@@ -167,7 +167,7 @@
     display: inline-block;
     margin-right: 6px;
     padding: 0 5px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--text);
     color: var(--bg);
     font-size: 12px;
