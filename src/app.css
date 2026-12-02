@@ -199,6 +199,29 @@ img {
   transform: translateY(-1px);
 }
 
+/* A box's main action, in the row along its bottom: solid, an icon and its words. */
+.pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  padding: 0 20px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 14px;
+  white-space: nowrap;
+  transition: background var(--normal);
+}
+.pill:hover:not(:disabled) {
+  background: var(--strong);
+}
+.pill:disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
 /* Quiet text actions. */
 .link {
   color: var(--text-2);

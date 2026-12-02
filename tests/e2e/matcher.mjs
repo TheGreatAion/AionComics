@@ -46,7 +46,7 @@ const step = async (label) => {
   await c.clickText(`${D} button`, "^Next$|Next");
   await until(() => q(`!!document.querySelector('${D} .issue, ${D} .pair')`), 10000);
   await wait(600);
-  await c.clickText(`${D} footer .btn`, "^Save");
+  await c.clickText(`${D} .foot .pill`, "^Save");
   await until(() => q(`!!document.querySelector('${D} .result')`), 10000);
   await wait(1200);
   await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
@@ -58,13 +58,13 @@ await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: f
 const one = await step("M1 one book matched");
 ok("one book: says what it was matched to", /Matched/.test(one) && /#1 · Hunger/.test(one) && /Saga · 1988 · DC Comics/.test(one) && /fill in by themselves/.test(one), one);
 ok("one book: both covers shown", (await q(`[...document.querySelectorAll('${D} .both img')].filter((i) => i.naturalWidth > 0).length`)) === 2);
-await c.clickText(`${D} footer .btn`, "^Done$");
+await c.clickText(`${D} .foot .pill`, "^Done$");
 await wait(800);
 // The whole series.
 await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: false, name: "Saga" }; 1`);
 const all = await step("M2 series matched");
 ok("series: says how many and to what", /2 of 2 issues matched/.test(all) && /Saga · 1988 · DC Comics/.test(all), all);
-await c.clickText(`${D} footer .btn`, "^Done$");
+await c.clickText(`${D} .foot .pill`, "^Done$");
 await wait(800);
 
 // Two books picked on a series page (Ctrl+click), and only those two matched.
@@ -105,13 +105,13 @@ await wait(600);
 await c.check("M3b two picked books to check");
 const rowsShown = await q(`document.querySelectorAll('${D} .pair').length`);
 ok("only the two picked books are listed", rowsShown === 2, String(rowsShown));
-await c.clickText(`${D} footer .btn`, "^Save");
+await c.clickText(`${D} .foot .pill`, "^Save");
 await until(() => q(`!!document.querySelector('${D} .result')`), 10000);
 await wait(1000);
 await c.check("M3c two picked books matched");
 ok("only those two are saved, through the call that leaves the series alone", JSON.stringify(applied?.pairs?.map((p) => p.comicId)) === JSON.stringify([kb[0].id, kb[2].id]) && applied?.volumeId === "9002", JSON.stringify(applied));
 ok("says 2 of 2 matched", /2 of 2 volumes matched/.test(await q(`document.querySelector('${D}').innerText.replace(/\\s+/g, " ")`)));
-await c.clickText(`${D} footer .btn`, "^Done$");
+await c.clickText(`${D} .foot .pill`, "^Done$");
 await wait(800);
 
 // The other books: an annual and a trade in Saga, which matching Saga can't reach. Found, one
@@ -151,7 +151,7 @@ await wait(600);
 await c.clickText(`${D} button`, "^Next$|Next");
 await until(() => q(`!!document.querySelector('${D} .pair')`), 10000);
 await wait(400);
-await c.clickText(`${D} footer .btn`, "^Save");
+await c.clickText(`${D} .foot .pill`, "^Save");
 await until(() => q(`!!document.querySelector('${D} .others-btn')`), 10000);
 await wait(800);
 await c.check("M4a series matched, other books offered");
@@ -172,14 +172,14 @@ await c.check("M4c changing the trade");
 await c.clickText(`${D} .change .hit`, "Saga: Book One");
 await until(() => q(`!document.querySelector('${D} .other.none')`), 10000);
 await wait(500);
-ok("Save counts both", /Save 2/.test(await q(`document.querySelector('${D} footer .btn')?.innerText ?? ""`)));
-await c.clickText(`${D} footer .btn`, "^Save");
+ok("Save counts both", /Save 2/.test(await q(`document.querySelector('${D} .foot .pill')?.innerText ?? ""`)));
+await c.clickText(`${D} .foot .pill`, "^Save");
 await until(() => q(`/other books matched/.test(document.querySelector('${D}')?.innerText ?? "")`), 10000);
 await wait(800);
 await c.check("M4d other books matched");
 const sent = JSON.stringify((appliedOthers ?? []).map((p) => [p.volumeId, p.issueId]).sort());
 ok("each saved to its own Comic Vine series", sent === JSON.stringify([["7001", "a2"], ["7002", "t1"]]), sent);
-await c.clickText(`${D} footer .btn`, "^Done$");
+await c.clickText(`${D} .foot .pill`, "^Done$");
 await wait(600);
 // One book at a time: an annual's search starts with its own series' name, a trade's with its title.
 const trade = sagaBooks.find((b) => b.format !== "annual" && !books.some((x) => x.id === b.id));
@@ -187,7 +187,7 @@ for (const [b, want] of [[annual, /^Saga Annual$/], [trade, /^Saga Book One$/]])
   await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: false, name: "Saga", comicId: ${b.id}, label: ${JSON.stringify(b.label)}, count: 1 }; 1`);
   const got = await until(async () => { const v = await q(`document.querySelector('${D} .search input')?.value ?? ""`); return v && v !== "Saga" ? v : null; }, 8000);
   ok(`the search for ${b.label} starts with its own name`, want.test(got ?? ""), String(got));
-  await q(`document.querySelector('${D} .close')?.click(); 1`);
+  await q(`document.querySelector('${D} .x')?.click(); 1`);
   await wait(500);
 }
 console.log("   refused:", JSON.stringify(refused), "· errors:", c.errors.length);

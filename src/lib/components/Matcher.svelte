@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
 
   // Match a series to Comic Vine in two steps: pick the series (best guess preselected), then check
   // which issue each book is. Confident pairs are filled in; only the uncertain ones need a look.
@@ -247,25 +248,30 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="sheet" class:wide={step === "search" || step === "others" || (step === "review" && single)} class:finished={step === "done"} role="dialog" aria-label="Find on Comic Vine">
-    <header>
-      <h2>
-        {#if step === "done" && othersSaved !== null}{othersSaved ? "Matched" : "Not matched"}
-        {:else if step === "others"}Other books in {name}
-        {:else if step === "done"}{saved ? "Matched" : "Not matched"}
-        {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : some ? `Find ${some.length} ${unit(some.length)} on Comic Vine` : "Find on Comic Vine"}{/if}
-      </h2>
-      {#if step === "review" && !single}
-        <span class="sub fine">
-          <span title="Matched"><Icon name="check" size={13} />{matched} / {rows.length}</span>
-          {#if unsure}<span title="Worth a check"><Icon name="alert" size={13} />{unsure}</span>{/if}
-        </span>
-      {/if}
-      <button class="ico close" title="Close (Esc)" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
-    </header>
+{#snippet title()}
+  <h2>
+    {#if step === "done" && othersSaved !== null}{othersSaved ? "Matched" : "Not matched"}
+    {:else if step === "others"}Other books in {name}
+    {:else if step === "done"}{saved ? "Matched" : "Not matched"}
+    {:else}{step === "review" && chosen ? chosen.name : single ? `Find ${label ?? "this book"} on Comic Vine` : some ? `Find ${some.length} ${unit(some.length)} on Comic Vine` : "Find on Comic Vine"}{/if}
+  </h2>
+  {#if step === "review" && !single}
+    <p class="sub fine">
+      <span title="Matched"><Icon name="check" size={13} />{matched} / {rows.length}</span>
+      {#if unsure}<span title="Worth a check"><Icon name="alert" size={13} />{unsure}</span>{/if}
+    </p>
+  {/if}
+{/snippet}
 
+<Sheet
+  label="Find on Comic Vine"
+  caption="Comic Vine"
+  head={title}
+  size={step === "done" ? "medium" : step === "search" || step === "others" || (step === "review" && single) ? "wide" : "large"}
+  tall={step !== "done"}
+  onclose={close}
+>
+  <div class="steps">
     {#if step === "search"}
       <form class="search" onsubmit={(e) => (e.preventDefault(), search(query))}>
         <input bind:value={query} placeholder="Series name" spellcheck="false" />
@@ -500,8 +506,8 @@
         {/if}
       </div>
     {/if}
-
-    <footer>
+  </div>
+  {#snippet foot()}
       {#if busy && (step !== "search" || volumes.length)}<span class="busy" title={busy}><span class="spin"><Icon name="rescan" size={15} /></span></span>{/if}
       {#if error}
         <span class="err"><Icon name="alert" size={14} />{error}</span>
@@ -511,27 +517,24 @@
           </button>
         {/if}
       {/if}
-      <span class="spacer"></span>
+      <span class="grow"></span>
       {#if step === "search"}
-        <button class="btn arrow-btn" title="Match {unit(2)}" aria-label="Next" disabled={!chosen || !!busy} onclick={next}>
-          <Icon name="arrowRight" size={16} />
-        </button>
+        <button class="pill" title="Match {unit(2)}" disabled={!chosen || !!busy} onclick={next}><Icon name="arrowRight" size={15} />Next</button>
       {:else if step === "review"}
         <button class="ico" title="Back" aria-label="Back" onclick={() => (step = "search")}><Icon name="back" size={17} /></button>
         {#if single}
-          <button class="btn" disabled={!matched || !!busy} onclick={save}>Save</button>
+          <button class="pill" disabled={!matched || !!busy} onclick={save}><Icon name="check" size={15} />Save</button>
         {:else}
           <!-- Saving with nothing paired is how a wrong match is undone. -->
-          <button class="btn" disabled={!rows.length || !!busy} onclick={save}>Save {matched}</button>
+          <button class="pill" disabled={!rows.length || !!busy} onclick={save}><Icon name="check" size={15} />Save {matched}</button>
         {/if}
       {:else if step === "others"}
-        <button class="btn" disabled={!otherReady.length || !!busy} onclick={saveOthers}>Save {otherReady.length}</button>
+        <button class="pill" disabled={!otherReady.length || !!busy} onclick={saveOthers}><Icon name="check" size={15} />Save {otherReady.length}</button>
       {:else}
-        <button class="btn" onclick={close}>Done</button>
+        <button class="pill" onclick={close}><Icon name="check" size={15} />Done</button>
       {/if}
-    </footer>
-  </div>
-</div>
+  {/snippet}
+</Sheet>
 
 <style>
   /* The other books: a row each, and a search under it to change what was found. */
@@ -779,43 +782,13 @@
   .dim {
     color: var(--text-3);
   }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 150;
-    display: grid;
-    place-items: center;
-    background: rgba(6, 6, 6, 0.72);
-    backdrop-filter: blur(18px);
-    animation: fade var(--normal) var(--ease);
-  }
-  .sheet.wide {
-    width: min(1180px, calc(100vw - 48px));
-  }
-  .sheet {
-    width: min(860px, calc(100vw - 48px));
-    height: min(760px, calc(100vh - 96px));
+  /* Each step fills the panel between its title and its buttons. */
+  .steps {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 26px 30px 20px;
-    border-radius: 12px;
-    background: var(--raised);
-    box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgba(0, 0, 0, 0.7);
-    /* Set down like a panel: a small drop into place (see app.css). */
-    animation: drop-in var(--slow) var(--ease) both;
-  }
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 16px;
-  }
-  h2 {
-    font-weight: 400;
-    font-size: 26px;
-    letter-spacing: -0.03em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    padding: 0 34px 16px;
   }
   .sub {
     color: var(--text-2);
@@ -828,15 +801,6 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  .close {
-    margin-left: auto;
-    align-self: center;
-  }
-  .arrow-btn {
-    display: inline-grid;
-    place-items: center;
-    padding: 12px 20px;
   }
   .search {
     margin-top: 18px;
@@ -965,10 +929,6 @@
     color: var(--text);
   }
   /* Done: as tall as what it shows, not the full sheet. */
-  .sheet.finished {
-    width: min(620px, calc(100vw - 48px));
-    height: auto;
-  }
   .result {
     display: flex;
     flex-direction: column;
@@ -1047,17 +1007,6 @@
   }
   .wait .spin {
     display: grid;
-  }
-  footer {
-    display: flex;
-    align-items: center;
-    gap: 22px;
-    padding-top: 16px;
-    border-top: 1px solid var(--line);
-    margin-top: 12px;
-  }
-  .spacer {
-    flex: 1;
   }
   .busy {
     color: var(--text-2);
