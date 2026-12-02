@@ -546,7 +546,7 @@
     gap: 14px;
     align-items: center;
     padding: 8px 0;
-    border-bottom: 1px solid #1c1c1c;
+    border-bottom: 1px solid var(--line);
   }
   .other.none {
     opacity: 0.75;
@@ -848,7 +848,7 @@
     flex: 1;
     background: none;
     border: 0;
-    border-bottom: 1px solid #333;
+    border-bottom: 1px solid var(--line);
     font-weight: 400;
     font-size: 20px;
     padding: 6px 0;
@@ -915,7 +915,7 @@
     gap: 14px;
     align-items: center;
     padding: 8px 0;
-    border-bottom: 1px solid #1c1c1c;
+    border-bottom: 1px solid var(--line);
   }
   .local {
     font-size: 13px;
@@ -1053,7 +1053,7 @@
     align-items: center;
     gap: 22px;
     padding-top: 16px;
-    border-top: 1px solid #1c1c1c;
+    border-top: 1px solid var(--line);
     margin-top: 12px;
   }
   .spacer {
