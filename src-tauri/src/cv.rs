@@ -82,10 +82,9 @@ impl Client {
         let cache = self.cache_path(path, query);
         if let Ok(meta) = std::fs::metadata(&cache) {
             let fresh = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age.as_secs() < ttl_days * 86400);
-            if fresh {
-                if let Ok(v) = serde_json::from_slice::<Value>(&std::fs::read(&cache)?) {
-                    return Ok(v);
-                }
+            if fresh
+                && let Ok(v) = serde_json::from_slice::<Value>(&std::fs::read(&cache)?) {
+                return Ok(v);
             }
         }
         let key = self.key.lock().unwrap().clone().ok_or_else(|| anyhow!("No API key yet"))?;
@@ -379,8 +378,7 @@ fn looks_collected(v: &Volume) -> bool {
 /// The search term to start from: the series folder name without scene tags or a trailing year.
 pub fn default_query(conn: &Connection, series_id: i64) -> Result<String> {
     let name: String = conn.query_row("SELECT name FROM series WHERE id=?1", [series_id], |r| r.get(0))?;
-    let re = regex::Regex::new(r"\s*[\(\[][^\)\]]*[\)\]]").unwrap();
-    Ok(re.replace_all(&name, "").trim().to_string())
+    Ok(TAGS_RE.replace_all(&name, "").trim().to_string())
 }
 
 const VOLUME_FIELDS: &str = "id,name,start_year,publisher,count_of_issues,image,deck,description,first_issue,last_issue";
@@ -432,10 +430,9 @@ fn score(v: &Volume, local: &Local, query: &str) -> f64 {
     if local.books > 0 && v.count > 0 {
         score += if v.count >= local.books { 0.15 } else if v.count * 2 < local.books { -0.2 } else { 0.0 };
     }
-    if let (Some(p), Some(lp)) = (&v.publisher, &local.publisher) {
-        if norm_name(lp).contains(&norm_name(p)) || norm_name(p).contains(&norm_name(lp)) {
-            score += 0.15;
-        }
+    if let (Some(p), Some(lp)) = (&v.publisher, &local.publisher)
+        && (norm_name(lp).contains(&norm_name(p)) || norm_name(p).contains(&norm_name(lp))) {
+        score += 0.15;
     }
     // Your books are the English editions; one in another language is rarely the one you want.
     if v.language.is_some() {
@@ -1029,19 +1026,16 @@ fn details(client: &Client, issue_id: &str) -> Result<Meta> {
         m.insert("synopsis".into(), Value::String(d));
     }
     // The first story arc, and where this issue falls in it ("part 3 of 7").
-    if let Some(arc) = r.get("story_arc_credits").and_then(|a| a.as_array()).and_then(|a| a.first()) {
-        if let (Some(arc_id), Some(arc_name)) = (s(arc, "id"), s(arc, "name")) {
-            m.insert("story_arc".into(), Value::String(arc_name));
-            m.insert("cv_arc_id".into(), Value::String(arc_id.clone()));
-            if let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true) {
-                if let Some(list) = a.get("results").and_then(|x| x.get("issues")).and_then(|x| x.as_array()) {
-                    if let Some(pos) = list.iter().position(|i| s(i, "id").as_deref() == Some(issue_id)) {
-                        m.insert("arc_number".into(), Value::String((pos + 1).to_string()));
-                        m.insert("arc_count".into(), Value::String(list.len().to_string()));
-                    }
+    if let Some(arc) = r.get("story_arc_credits").and_then(|a| a.as_array()).and_then(|a| a.first())
+        && let (Some(arc_id), Some(arc_name)) = (s(arc, "id"), s(arc, "name")) {
+        m.insert("story_arc".into(), Value::String(arc_name));
+        m.insert("cv_arc_id".into(), Value::String(arc_id.clone()));
+        if let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true)
+            && let Some(list) = a.get("results").and_then(|x| x.get("issues")).and_then(|x| x.as_array())
+                && let Some(pos) = list.iter().position(|i| s(i, "id").as_deref() == Some(issue_id)) {
+                    m.insert("arc_number".into(), Value::String((pos + 1).to_string()));
+                    m.insert("arc_count".into(), Value::String(list.len().to_string()));
                 }
-            }
-        }
     }
     Ok(m)
 }
@@ -1410,10 +1404,9 @@ static EDITION_WORDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::n
 
 /// The issue a book is in a Comic Vine series: by its number, or the only issue there is.
 fn issue_for(issues: &[Issue], b: &Book) -> (Option<Issue>, &'static str) {
-    if let Some(n) = book_number(b.number.clone(), &b.label) {
-        if let Some(i) = issues.iter().find(|i| i.number.as_deref().map(norm_number).as_deref() == Some(n.as_str())) {
-            return (Some(i.clone()), "sure");
-        }
+    if let Some(n) = book_number(b.number.clone(), &b.label)
+        && let Some(i) = issues.iter().find(|i| i.number.as_deref().map(norm_number).as_deref() == Some(n.as_str())) {
+        return (Some(i.clone()), "sure");
     }
     match issues {
         [only] => (Some(only.clone()), "check"),
@@ -2444,8 +2437,7 @@ mod tests {
         let client = Client::new(std::path::Path::new(&std::env::var("AION_TEST_CACHE").unwrap()), None);
         let matched: Vec<(i64, String, String)> = {
             let mut st = conn.prepare("SELECT v.series_id, s.name, v.volume_id FROM cv_series v JOIN series s ON s.id=v.series_id").unwrap();
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-            v
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
         };
         for (sid, name, vid) in matched {
             match plan(&client, &conn, sid, &vid, false) {

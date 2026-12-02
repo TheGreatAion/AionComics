@@ -174,11 +174,10 @@ fn flush_unless(db_path: &Path, data_dir: &Path, root: &Path, open: fn() -> bool
                     ))
                 })
                 .optional()?;
-            if let Some((info, state)) = found {
-                if let Some((read, page, opened, when)) = update_for(o, state) {
-                    write.execute(params![info, read, page, opened, when])?;
-                    changed += 1;
-                }
+            if let Some((info, state)) = found
+                && let Some((read, page, opened, when)) = update_for(o, state) {
+                write.execute(params![info, read, page, opened, when])?;
+                changed += 1;
             }
         }
     }

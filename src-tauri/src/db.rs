@@ -904,9 +904,9 @@ pub fn people_view(conn: &Connection, kind: &str, name: &str) -> Result<PeopleVi
             _ => series.push(PeopleSeries { id: c.series_id, name: c.series_name.clone(), collection_name: collection, comics: vec![c] }),
         }
     }
-    series.sort_by(|a, b| b.comics.len().cmp(&a.comics.len()));
+    series.sort_by_key(|s| std::cmp::Reverse(s.comics.len()));
     roles.retain(|r| r.1 > 0);
-    roles.sort_by(|a, b| b.1.cmp(&a.1));
+    roles.sort_by_key(|r| std::cmp::Reverse(r.1));
     Ok(PeopleView { name: name.trim().to_string(), kind: kind.to_string(), roles, books, series })
 }
 
@@ -1269,10 +1269,9 @@ fn editions_of(conn: &Connection, id: i64, manga: bool) -> Result<Vec<Edition>> 
     // The series' own folder named like one of its subfolders ("Volumes" and a "Volumes" folder):
     // it goes by the series' name instead.
     let clash = out.iter().any(|e| e.kind != "folder:" && out.iter().any(|r| r.kind == "folder:" && r.folder_name.is_none() && r.name.eq_ignore_ascii_case(&e.name)));
-    if clash {
-        if let Some(r) = out.iter_mut().find(|r| r.kind == "folder:") {
-            r.name = series.trim().to_string();
-        }
+    if clash
+        && let Some(r) = out.iter_mut().find(|r| r.kind == "folder:") {
+        r.name = series.trim().to_string();
     }
     if let Some(story) = story {
         let comics = story.iter().map(|s| books[s.book].card.clone()).collect();
@@ -1420,8 +1419,7 @@ pub fn search_all(conn: &Connection, q: &str) -> Result<SearchHits> {
             "{SERIES_SELECT} WHERE s.name LIKE ?1 ESCAPE '\\'
              GROUP BY s.id ORDER BY MAX(c.last_read_at) DESC NULLS LAST, s.name COLLATE NOCASE"
         ))?;
-        let v = st.query_map([&like], series_summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        v
+        st.query_map([&like], series_summary)?.collect::<rusqlite::Result<Vec<_>>>()?
     };
     series.sort_by_key(|s| closeness(&s.name, &lower));
     let mut books = cards(
@@ -1585,11 +1583,10 @@ pub fn neighbors(conn: &Connection, id: i64) -> Result<(Option<i64>, Option<i64>
             Ok((r.get(0)?, r.get(1)?))
         })?;
     let books = series_books(conn, series, series_is_manga(conn, series)?)?;
-    if let Some(story) = story_of(&books) {
-        if let Some(at) = story.iter().position(|s| books[s.book].card.id == id) {
-            let near = |k: Option<usize>| k.and_then(|k| story.get(k)).map(|s| books[s.book].card.id);
-            return Ok((near(at.checked_sub(1)), near(Some(at + 1))));
-        }
+    if let Some(story) = story_of(&books)
+        && let Some(at) = story.iter().position(|s| books[s.book].card.id == id) {
+        let near = |k: Option<usize>| k.and_then(|k| story.get(k)).map(|s| books[s.book].card.id);
+        return Ok((near(at.checked_sub(1)), near(Some(at + 1))));
     }
     let prev = conn
         .query_row(
@@ -1876,8 +1873,7 @@ pub fn apply_meta(conn: &Connection, only: Option<&[i64]>) -> Result<usize> {
         Some(ids) => ids.to_vec(),
         None => {
             let mut st = conn.prepare("SELECT DISTINCT comic_id FROM meta_layer")?;
-            let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            v
+            st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?
         }
     };
     let sql = format!(
@@ -2205,8 +2201,7 @@ mod meta_tests {
             let mut st = conn
                 .prepare("SELECT s.id, s.name, col.is_manga FROM series s JOIN collections col ON col.id=s.collection_id ORDER BY s.name")
                 .unwrap();
-            let v = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap();
-            v
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
         };
         let mut wrong = 0;
         for (id, name, manga) in series {

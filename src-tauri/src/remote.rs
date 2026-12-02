@@ -33,8 +33,9 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
-/// Wrong codes in a row, and until when (unix seconds) no more are listened to.
-static WRONG: Mutex<(u32, i64)> = Mutex::new((0, 0));
+/// Wrong codes in a row, until when (unix seconds) no more are listened to, and how many pauses
+/// there have been since the last right code.
+static WRONG: Mutex<(u32, i64, u32)> = Mutex::new((0, 0, 0));
 /// Bumped by each reading change from another device, so the window hears of them once they settle.
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
@@ -326,22 +327,31 @@ fn note(data_dir: &std::path::Path, line: &str) {
     }
 }
 
+/// How long the pause is after the `n`th run of wrong codes (counting from 0), in seconds.
+fn pause_after(n: u32) -> i64 {
+    (60_i64 << n.min(6)).min(3600)
+}
+
 fn login(conn: &Connection, typed: &str) -> Reply {
     let now = crate::scan::now();
     let mut wrong = WRONG.lock().unwrap();
     if now < wrong.1 {
-        return json(429, &"Too many wrong codes. Wait a minute, then try again.".into());
+        let mins = (wrong.1 - now + 59) / 60;
+        let wait = if mins <= 1 { "a minute".to_string() } else { format!("{mins} minutes") };
+        return json(429, &format!("Too many wrong codes. Wait {wait}, then try again.").into());
     }
     let right = code(conn).is_ok_and(|c| same(&c, typed));
     if !right {
         wrong.0 += 1;
-        // A few slips are fine; then a pause, so guessing all million codes would take years.
+        // A few slips are fine; then a pause that doubles each time (1 minute, 2, 4… up to an hour),
+        // so going through the million codes would take years. Devices already in aren't affected.
         if wrong.0 >= 5 {
-            *wrong = (0, now + 60);
+            let pause = pause_after(wrong.2);
+            *wrong = (0, now + pause, wrong.2 + 1);
         }
         return json(401, &"That code isn't right.".into());
     }
-    *wrong = (0, 0);
+    *wrong = (0, 0, 0);
     match give_key(conn) {
         Ok(key) => json(200, &serde_json::json!({})).with_header(header(
             "Set-Cookie",
@@ -391,6 +401,12 @@ mod tests {
     }
 
     #[test]
+    fn pauses_grow_to_an_hour() {
+        assert_eq!([0, 1, 2, 5, 6, 7, 40].map(pause_after), [60, 120, 240, 1920, 3600, 3600, 3600]);
+        // Once the pauses top out that's five guesses an hour: the million codes would take over 20 years.
+    }
+
+    #[test]
     fn codes_and_keys() {
         let c = conn("keys");
         let first = code(&c).unwrap();
@@ -409,13 +425,23 @@ mod tests {
         let c = conn("wrong");
         let right = code(&c).unwrap();
         let wrong = if right == "000000" { "111111" } else { "000000" };
-        *WRONG.lock().unwrap() = (0, 0);
+        *WRONG.lock().unwrap() = (0, 0, 0);
         for _ in 0..5 {
             assert_eq!(login(&c, wrong).status_code().0, 401);
         }
         assert_eq!(login(&c, &right).status_code().0, 429, "even the right code waits after five wrong ones");
-        *WRONG.lock().unwrap() = (0, 0);
+        // The next pause is twice as long; a right code starts the count over.
+        let until = WRONG.lock().unwrap().1;
+        WRONG.lock().unwrap().1 = 0;
+        for _ in 0..5 {
+            login(&c, wrong);
+        }
+        let w = *WRONG.lock().unwrap();
+        assert!((55..=65).contains(&(w.1 - until)), "the second pause (2 minutes) ends about a minute after the first would have");
+        assert_eq!(w.2, 2);
+        WRONG.lock().unwrap().1 = 0;
         assert_eq!(login(&c, &right).status_code().0, 200);
+        assert_eq!(*WRONG.lock().unwrap(), (0, 0, 0));
     }
 
     /// What this PC would show: `cargo test --lib remote::tests::these_addresses -- --ignored --nocapture`
