@@ -47,7 +47,7 @@ pub fn list(dir: &Path) -> Result<Vec<Backup>> {
             Some(Backup { name, made_at, size: e.metadata().ok()?.len() })
         })
         .collect();
-    out.sort_by(|a, b| b.made_at.cmp(&a.made_at));
+    out.sort_by_key(|b| std::cmp::Reverse(b.made_at));
     Ok(out)
 }
 

@@ -71,7 +71,7 @@ fn starts(marks: &[Option<(String, Option<String>)>]) -> Vec<Chapter> {
             continue;
         }
         let value = |n: &str| n.parse::<f64>().unwrap_or(f64::NAN);
-        if out.last().is_some_and(|c| !(value(number) > value(&c.number))) {
+        if out.last().is_some_and(|c| value(number).partial_cmp(&value(&c.number)) != Some(std::cmp::Ordering::Greater)) {
             return Vec::new();
         }
         out.push(Chapter { page, number: number.clone(), title: title.clone() });

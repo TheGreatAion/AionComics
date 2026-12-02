@@ -301,10 +301,9 @@ fn bundled_in(p: &Path, shown: &str, depth: usize) -> Vec<Found> {
             let Ok(mut z) = crate::archive::open_zip(p) else { return Vec::new() };
             for i in 0..z.len() {
                 let Ok(f) = z.by_index(i) else { continue };
-                if let Ok(name) = f.name().map(|n| n.replace('\\', "/")) {
-                    if !f.is_dir() {
-                        entries.push((name, f.size()));
-                    }
+                if let Ok(name) = f.name().map(|n| n.replace('\\', "/"))
+                    && !f.is_dir() {
+                    entries.push((name, f.size()));
                 }
             }
         }
@@ -343,11 +342,10 @@ fn bundled_in(p: &Path, shown: &str, depth: usize) -> Vec<Found> {
             f.1 += size;
         } else if is_comic(Path::new(name)) {
             // A bundle inside this bundle: its books, if it has any; otherwise it's a book itself.
-            if depth == 0 && plain_archive(name) {
-                if let Some(inner) = look_inside(p, name, *size, from(name), shown) {
-                    out.extend(inner);
-                    continue;
-                }
+            if depth == 0 && plain_archive(name)
+                && let Some(inner) = look_inside(p, name, *size, from(name), shown) {
+                out.extend(inner);
+                continue;
             }
             out.push(found(name, *size, from(name)));
         }

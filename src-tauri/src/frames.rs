@@ -1073,7 +1073,7 @@ pub fn debug(img: &GrayImage) -> (image::RgbImage, Vec<String>) {
         }
     }
     // AION_COLRAW=x,y0,y1 (fractions): the raw column of brightness there.
-    if let Some(v) = std::env::var("AION_COLRAW").ok() {
+    if let Ok(v) = std::env::var("AION_COLRAW") {
         let f: Vec<f32> = v.split(',').filter_map(|t| t.parse().ok()).collect();
         let (x, y0, y1) = ((f[0] * w) as usize, (f[1] * h) as usize, (f[2] * h) as usize);
         let col: Vec<u8> = (y0..y1).map(|y| img.as_raw()[y * img.width() as usize + x]).collect();

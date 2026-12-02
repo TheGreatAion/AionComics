@@ -386,8 +386,8 @@ pub struct BookExtras {
 
 /// One of Comic Vine's picture addresses at another of its sizes ("scale_medium", "original").
 fn sized(url: &str, size: &str) -> String {
-    let re = regex::Regex::new(r"/uploads/[a-z_]+/").unwrap();
-    re.replace(url, format!("/uploads/{size}/").as_str()).into_owned()
+    static UPLOADS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"/uploads/[a-z_]+/").unwrap());
+    UPLOADS.replace(url, format!("/uploads/{size}/").as_str()).into_owned()
 }
 
 /// How many of an issue's characters are looked up for first appearances.
@@ -415,10 +415,9 @@ pub fn book_extras(client: &Client, conn: &Connection, comic_id: i64) -> Result<
         urls.push(u);
     }
     for a in r.get("associated_images").and_then(|a| a.as_array()).into_iter().flatten() {
-        if let Some(u) = s(a, "original_url") {
-            if !urls.contains(&u) {
-                urls.push(u);
-            }
+        if let Some(u) = s(a, "original_url")
+            && !urls.contains(&u) {
+            urls.push(u);
         }
     }
     let covers = if urls.len() > 1 {

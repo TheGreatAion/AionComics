@@ -204,7 +204,7 @@ fn drive_root(path: &Path) -> Option<String> {
     let s = path.to_string_lossy();
     let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
     let b = s.as_bytes();
-    (b.len() >= 2 && b[1] == b':').then(|| format!("{}:\\", &s[..1].to_ascii_uppercase()))
+    (b.len() >= 2 && b[1] == b':').then(|| format!("{}:\\", s[..1].to_ascii_uppercase()))
 }
 
 #[cfg(windows)]

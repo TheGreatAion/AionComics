@@ -743,7 +743,6 @@ impl Splitter {
                 // Distance range [lo, hi] to ink on each side over the current run.
                 let mut band: Option<[(u8, u8); 2]> = None;
                 let mut blocks: Option<(usize, usize)> = None;
-                let mut open = [false; 2];
                 let mut span: Option<(usize, usize)> = None;
                 let mut count = |run: usize, end: usize, flanked: &mut usize| {
                     if run >= FLANK_RUN {
@@ -765,7 +764,7 @@ impl Splitter {
                     }
                     _ => (0, 0),
                 };
-                open = [lead > 0, trail > 0];
+                let mut open = [lead > 0, trail > 0];
                 for (k, t) in (t0..=t1).step_by(STEP).enumerate() {
                     if k < lead || k + trail >= samples {
                         continue;
@@ -893,11 +892,9 @@ impl Splitter {
 fn order(mut boxes: Vec<Panel>, rtl: bool, horizontal: bool, tries: u32, out: &mut Vec<Panel>) {
     if boxes.len() <= 1 || tries >= 2 {
         // Neither axis separates these: top-to-bottom, then reading direction.
-        boxes.sort_by(|a, b| {
-            let ka = (a.y, if rtl { -a.x } else { a.x });
-            let kb = (b.y, if rtl { -b.x } else { b.x });
-            ka.partial_cmp(&kb).unwrap()
-        });
+        // total_cmp: a box with a position that isn't a number sorts last instead of stopping the app.
+        let across = |p: &Panel| if rtl { -p.x } else { p.x };
+        boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(across(a).total_cmp(&across(b))));
         out.extend(boxes);
         return;
     }
@@ -906,7 +903,7 @@ fn order(mut boxes: Vec<Panel>, rtl: bool, horizontal: bool, tries: u32, out: &m
         let shrink = len * 0.12;
         (a + shrink, a + len - shrink)
     };
-    boxes.sort_by(|a, b| span(a).0.partial_cmp(&span(b).0).unwrap());
+    boxes.sort_by(|a, b| span(a).0.total_cmp(&span(b).0));
     let mut groups: Vec<Vec<Panel>> = Vec::new();
     let mut end = f32::MIN;
     for b in boxes {
@@ -1353,7 +1350,7 @@ mod tests {
         }
         for y in 404..900 {
             for x in 290..310 {
-                let border = x < 293 || x >= 307;
+                let border = !(293..307).contains(&x);
                 img.put_pixel(x, y, Luma([if border { 12 } else { 252 }]));
             }
         }
@@ -1618,12 +1615,12 @@ mod real_pages {
             let slot = n % 8;
             image::imageops::overlay(&mut sheet, &thumb, ((slot % across) * tw + 3) as i64, ((slot / across) * th + 3) as i64);
             n += 1;
-            if n % 8 == 0 {
+            if n.is_multiple_of(8) {
                 sheet.save(out.join(format!("sheet-{:02}.png", n / 8))).unwrap();
                 sheet = RgbImage::from_pixel(tw * across, th * 2, Rgb([128, 128, 128]));
             }
         }
-        if n % 8 != 0 {
+        if !n.is_multiple_of(8) {
             sheet.save(out.join(format!("sheet-{:02}.png", n / 8 + 1))).unwrap();
         }
     }
