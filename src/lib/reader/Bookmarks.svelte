@@ -44,10 +44,10 @@
     display: flex;
     flex-direction: column;
     padding: 22px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: rgba(20, 20, 20, 0.92);
     backdrop-filter: blur(20px);
-    box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0, 0, 0, 0.6);
+    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
     animation: slide 0.25s var(--ease);
   }
   @keyframes slide {
@@ -87,7 +87,7 @@
   }
   img {
     width: 100%;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: #141414;
   }
   span {

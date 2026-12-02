@@ -158,7 +158,7 @@
   h1 {
     font-family: var(--display);
     font-weight: 400;
-    font-size: clamp(64px, 8vw, var(--t-hero));
+    font-size: var(--t-page);
     line-height: 0.88;
     letter-spacing: 0.005em;
   }
@@ -201,7 +201,7 @@
   .tile {
     container-type: inline-size;
     padding: 18px 20px;
-    border-radius: 10px;
+    border-radius: var(--r-lg);
     background: rgb(var(--fg) / 0.035);
     border: 1px solid rgb(var(--fg) / 0.05);
   }
@@ -213,7 +213,7 @@
     margin-top: 10px;
     font-family: var(--display);
     /* Shrinks with its card, so a long number never spills out. */
-    font-size: min(56px, 45cqi);
+    font-size: min(var(--t-big), 45cqi);
     line-height: 0.9;
   }
   .unit {
@@ -239,7 +239,7 @@
     display: block;
     width: 100%;
     min-height: 2px;
-    border-radius: 3px 3px 0 0;
+    border-radius: var(--r-sm) var(--r-sm) 0 0;
     background: rgb(var(--fg) / 0.18);
   }
   .week i.now {
@@ -269,7 +269,7 @@
   }
   .pick :global(.cover) {
     margin-bottom: 8px;
-    box-shadow: 0 16px 34px -16px rgba(0, 0, 0, 0.95);
+    box-shadow: var(--shadow-cover);
     transition: transform var(--slow) var(--ease);
   }
   .pick:hover :global(.cover) {

@@ -376,7 +376,7 @@
     background: #000;
     box-shadow:
       0 0 0 1px rgba(255, 255, 255, 0.28),
-      0 18px 50px rgba(0, 0, 0, 0.7);
+      var(--shadow-sheet);
   }
   .lens-content {
     position: absolute;

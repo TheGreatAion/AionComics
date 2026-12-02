@@ -42,7 +42,7 @@
   .viewer {
     position: fixed;
     inset: 0;
-    z-index: 160;
+    z-index: var(--z-sheet);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -72,8 +72,8 @@
     height: min(68vh, 900px);
     max-width: 70vw;
     object-fit: contain;
-    border-radius: 3px;
-    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    border-radius: var(--r-sm);
+    box-shadow: var(--shadow-pop);
     background: #1a1a1a;
   }
   .cap {
@@ -102,7 +102,7 @@
   .strip img {
     height: 84px;
     width: auto;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     display: block;
   }
 </style>

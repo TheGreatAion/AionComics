@@ -73,7 +73,7 @@
     width: auto;
     min-width: 60px;
     background: #141414;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     outline: 1px solid transparent;
     outline-offset: 2px;
   }

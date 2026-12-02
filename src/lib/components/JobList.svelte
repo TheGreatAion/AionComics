@@ -328,7 +328,7 @@
     margin-left: auto;
     padding: 3px 11px;
     border: 1px solid rgb(var(--fg) / 0.22);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text);
     font-size: 12px;
     white-space: nowrap;

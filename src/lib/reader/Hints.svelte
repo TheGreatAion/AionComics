@@ -84,7 +84,7 @@
     z-index: 7;
     transform: translate(-50%, 6px);
     padding: 10px 16px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: rgba(20, 20, 20, 0.92);
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
     color: #eee;

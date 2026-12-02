@@ -137,7 +137,7 @@
   }
   h1 {
     margin: 8px 0 0;
-    font: 400 clamp(48px, 7vw, 96px) / 0.9 var(--display);
+    font: 400 var(--t-page) / 0.9 var(--display);
     letter-spacing: 0.01em;
     overflow-wrap: anywhere;
   }
@@ -157,7 +157,7 @@
     width: 150px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+    box-shadow: var(--shadow-pop);
   }
   .meter {
     margin-top: 26px;
@@ -174,7 +174,7 @@
   .meter i {
     flex: 1;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
   }
   .meter i.have,
   .legend b.have {
@@ -197,7 +197,7 @@
     width: 10px;
     height: 10px;
     margin-right: 7px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     vertical-align: -1px;
   }
   .nextup {
@@ -207,7 +207,7 @@
     margin-top: 26px;
     padding: 16px 18px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: rgb(var(--fg) / 0.03);
   }
   .nextup img {
@@ -245,7 +245,7 @@
   .bar button {
     padding: 6px 14px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 13px;
     transition:
@@ -282,7 +282,7 @@
     display: block;
     aspect-ratio: 2 / 3;
     background: var(--track);
-    transition: transform 0.3s var(--ease);
+    transition: transform var(--normal) var(--ease);
   }
   button.part:hover .art {
     transform: translateY(-3px);
@@ -306,7 +306,7 @@
     left: 6px;
     top: 6px;
     padding: 2px 7px;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: rgb(0 0 0 / 0.72);
     color: #ddd;
     font-size: 12px;

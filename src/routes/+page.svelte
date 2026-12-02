@@ -258,7 +258,7 @@
     position: fixed;
     inset: 0 0 auto 0;
     height: 40px;
-    z-index: 20;
+    z-index: var(--z-bar);
     display: flex;
     justify-content: flex-end;
   }
@@ -266,7 +266,7 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 24;
+    z-index: calc(var(--z-side) - 1);
     background: rgb(0 0 0 / 0.4);
     cursor: default;
   }

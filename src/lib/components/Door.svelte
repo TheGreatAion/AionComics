@@ -81,7 +81,7 @@
     gap: 12px;
     padding: 0 18px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-3);
   }
   input {

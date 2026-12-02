@@ -1407,7 +1407,7 @@
   <Sheet label="Story arc" caption="Story arc" title={n === 1 ? naming.books[0].label : `${n} books`} sub={n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`} onclose={() => (naming = null)}>
     <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>
       <!-- svelte-ignore a11y_autofocus -->
-      <input class="as-input" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
+      <input class="as-input field" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
       {#if seriesArcs.length}
         <div class="as-known">
           <span class="fine">In this series</span>
@@ -1551,7 +1551,7 @@
     max-width: 240px;
     white-space: nowrap;
     padding: 6px 14px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     font-size: 13px;
     transition:
@@ -1569,7 +1569,7 @@
   .tabs.dragging .tab:not(.held),
   .tabs.landing .tab {
     transition:
-      transform 0.13s var(--ease),
+      transform var(--quick) var(--ease),
       background var(--quick),
       color var(--quick);
   }
@@ -1642,7 +1642,7 @@
     gap: 3px;
     min-width: 48px;
     padding: 5px 6px 4px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     color: var(--text);
   }
   .picked .tool span {
@@ -1688,7 +1688,7 @@
     transition: transform var(--slow) var(--ease);
   }
   .art :global(.cover) {
-    box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.9);
+    box-shadow: var(--shadow-cover);
     transition:
       box-shadow var(--normal),
       filter var(--normal);
@@ -1709,10 +1709,10 @@
     filter: none;
     box-shadow:
       0 0 0 3px var(--text),
-      0 24px 50px -18px rgba(0, 0, 0, 0.95);
+      var(--shadow-cover-up);
   }
   .gallery.multi .card.on:not(.sel) .art :global(.cover) {
-    box-shadow: 0 24px 50px -18px rgba(0, 0, 0, 0.95);
+    box-shadow: var(--shadow-cover-up);
   }
   /* Read: a tick in the corner, the art only a shade darker. */
   .tick {
@@ -1751,7 +1751,7 @@
     background: rgba(0, 0, 0, 0.45);
     opacity: 0;
     cursor: pointer;
-    transition: opacity var(--quick, 120ms) var(--ease, ease);
+    transition: opacity var(--quick) var(--ease);
   }
   .card:hover .pickme,
   .gallery.choosing .pickme {
@@ -1811,18 +1811,8 @@
     padding: 14px 34px 22px;
   }
   .as-input {
-    width: 100%;
     padding: 12px 14px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: rgb(var(--fg) / 0.04);
-    color: var(--text);
-    font: inherit;
     font-size: 15px;
-  }
-  .as-input:focus {
-    outline: none;
-    border-color: var(--text-2);
   }
   .as-known {
     display: flex;
@@ -1838,7 +1828,7 @@
   .as-chip {
     padding: 5px 12px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 13px;
   }
@@ -1867,7 +1857,7 @@
     color: var(--text-3);
   }
   .arcs-h h2 {
-    font: 400 26px/1 var(--display);
+    font: 400 var(--t-sec)/1 var(--display);
     letter-spacing: 0.04em;
     color: var(--text);
   }
@@ -1884,7 +1874,7 @@
     row-gap: 6px;
     padding: 12px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: rgb(var(--fg) / 0.03);
     text-align: left;
     transition:
@@ -1918,7 +1908,7 @@
   .ah-bar {
     align-self: end;
     height: 3px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: rgb(var(--fg) / 0.12);
     overflow: hidden;
   }
@@ -1949,7 +1939,7 @@
     margin-top: 0;
   }
   .ah-name {
-    font: 400 40px/0.9 var(--display);
+    font: 400 var(--t-mid)/0.9 var(--display);
     letter-spacing: 0.02em;
     color: var(--text);
     text-align: left;
@@ -2002,7 +1992,7 @@
     left: 6px;
     bottom: 6px;
     padding: 2px 7px;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: rgb(0 0 0 / 0.75);
     color: #ddd;
     font-size: 12px;
@@ -2038,7 +2028,7 @@
     position: relative;
     width: 30px;
     height: 17px;
-    border-radius: 999px;
+    border-radius: var(--r-full);
     background: rgb(var(--fg) / 0.2);
     transition: background var(--quick);
   }
@@ -2306,7 +2296,7 @@
     /* A wraparound cover is cropped to a cover's width here; the viewer shows it whole. */
     max-width: 66px;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     display: block;
     box-shadow: 0 0 0 1px var(--line);
     transition: transform var(--quick) var(--ease);
@@ -2327,7 +2317,7 @@
   .chip {
     padding: 3px 11px;
     border: 1px solid rgb(var(--fg) / 0.14);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 12px;
   }

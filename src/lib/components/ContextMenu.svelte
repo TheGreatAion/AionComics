@@ -139,20 +139,20 @@
 <style>
   .menu {
     position: fixed;
-    z-index: 200;
+    z-index: var(--z-menu);
     min-width: 220px;
     max-height: calc(100vh - 16px);
     overflow-y: auto;
     padding: 6px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: var(--menu);
     box-shadow:
       0 0 0 1px var(--line),
-      0 18px 44px rgba(0, 0, 0, 0.6);
+      var(--shadow-pop);
     animation: open var(--quick) var(--ease);
   }
   .menu.sub {
-    z-index: 201;
+    z-index: calc(var(--z-menu) + 1);
     min-width: 180px;
     animation: none;
   }
@@ -172,7 +172,7 @@
     width: 100%;
     text-align: left;
     padding: 6px 10px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     font-size: 13px;
     color: var(--cap);
   }
@@ -186,9 +186,9 @@
     cursor: default;
   }
   .tick {
-    width: 10px;
+    width: 12px;
     flex: none;
-    font-size: 11px;
+    font-size: 12px;
   }
   .label {
     flex: 1;

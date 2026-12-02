@@ -87,7 +87,7 @@
   .chip {
     padding: 2px 10px;
     border: 1px solid rgb(var(--fg) / 0.12);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 12px;
   }
