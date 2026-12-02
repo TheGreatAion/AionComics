@@ -4,6 +4,7 @@
   import { untrack } from "svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
 
   // Edit any book's details by hand. Your edits win over Comic Vine and the details in the file,
   // and the undo arrow next to an edited field brings back the value underneath it.
@@ -103,108 +104,79 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="scrim" role="presentation" onclick={(e) => e.target === e.currentTarget && close()}>
-  <div class="sheet" role="dialog" aria-label="Edit details">
-    {#if meta}
-      <header>
-        <button class="ico x" title="Close (Esc)" aria-label="Close" onclick={close}><Icon name="close" size={16} /></button>
-        <Cover id={meta.id} width={92} />
-        <div class="who">
-          <span class="series">{meta.seriesName}</span>
-          <h2>{meta.label}</h2>
-          <span class="file code">{meta.fileName}</span>
-        </div>
-      </header>
-
-      <div class="grid">
-        {#each FIELDS as f (f.key)}
-          <label class:wide={f.wide} class:short={f.key === "arc_number" || f.key === "arc_count"}>
-            <span class="name">
-              {f.label}
-              {#if edited(f.key)}
-                <span class="src mine" title="Edited by you"><Icon name="edit" size={11} /></span>
-                <button type="button" class="undo" title="Undo this edit" aria-label="Undo this edit" onclick={() => revert(f.key)}>
-                  <Icon name="undo" size={12} />
-                </button>
-              {:else if fromCv(f.key)}
-                <span class="src" title="From Comic Vine"><Icon name="fetch" size={11} /></span>
-              {/if}
-            </span>
-            {#if f.lines}
-              <textarea rows={f.lines} bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false"></textarea>
-            {:else}
-              <input bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false" />
-            {/if}
-          </label>
-        {/each}
+{#snippet who()}
+  {#if meta}
+    <div class="who">
+      <Cover id={meta.id} width={92} />
+      <div class="name-of">
+        <span class="series">{meta.seriesName}</span>
+        <h2>{meta.label}</h2>
+        <span class="file code">{meta.fileName}</span>
       </div>
+    </div>
+  {/if}
+{/snippet}
 
-      <footer>
-        {#if error}<span class="err">{error}</span>{/if}
-        {#if meta.edited.length}
-          <button class="ico" title="Undo all my edits" aria-label="Undo all my edits" onclick={revertAll}>
-            <Icon name="undo" size={16} />
-          </button>
-        {/if}
-        <span class="spacer"></span>
-        <button class="btn" title="Ctrl+Enter" disabled={saving} onclick={save}>{dirty ? "Save" : "Done"}</button>
-      </footer>
-    {:else if error}
-      <p class="err">{error}</p>
-    {:else}
-      <p class="loading">Loading…</p>
+<Sheet label="Edit details" caption="Details" head={meta ? who : undefined} onclose={close}>
+  {#if meta}
+    <div class="grid">
+      {#each FIELDS as f (f.key)}
+        <label class:wide={f.wide} class:short={f.key === "arc_number" || f.key === "arc_count"}>
+          <span class="name">
+            {f.label}
+            {#if edited(f.key)}
+              <span class="src mine" title="Edited by you"><Icon name="edit" size={11} /></span>
+              <button type="button" class="undo" title="Undo this edit" aria-label="Undo this edit" onclick={() => revert(f.key)}>
+                <Icon name="undo" size={12} />
+              </button>
+            {:else if fromCv(f.key)}
+              <span class="src" title="From Comic Vine"><Icon name="fetch" size={11} /></span>
+            {/if}
+          </span>
+          {#if f.lines}
+            <textarea rows={f.lines} bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false"></textarea>
+          {:else}
+            <input bind:value={values[f.key]} placeholder={f.hint ?? ""} spellcheck="false" />
+          {/if}
+        </label>
+      {/each}
+    </div>
+  {:else if error}
+    <p class="err alone">{error}</p>
+  {:else}
+    <p class="loading">Loading…</p>
+  {/if}
+  {#snippet foot()}
+    {#if meta}
+      {#if error}<span class="err">{error}</span>{/if}
+      {#if meta.edited.length}
+        <button class="ico" title="Undo all my edits" aria-label="Undo all my edits" onclick={revertAll}>
+          <Icon name="undo" size={16} />
+        </button>
+      {/if}
+      <span class="grow"></span>
+      <button class="link" onclick={close}>Cancel</button>
+      <button class="pill" title="Ctrl+Enter" disabled={saving} onclick={save}><Icon name="check" size={15} />{dirty ? "Save" : "Done"}</button>
     {/if}
-  </div>
-</div>
+  {/snippet}
+</Sheet>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 150;
-    display: grid;
-    place-items: center;
-    background: rgba(6, 6, 6, 0.72);
-    backdrop-filter: blur(18px);
-    animation: fade var(--normal) var(--ease);
-  }
-  .sheet {
-    width: min(820px, calc(100vw - 48px));
-    max-height: calc(100vh - 96px);
-    overflow-y: auto;
-    padding: 28px 32px 22px;
-    border-radius: 12px;
-    background: var(--raised);
-    box-shadow: 0 0 0 1px var(--line), 0 30px 80px rgba(0, 0, 0, 0.7);
-    user-select: text;
-    /* Set down like a panel: a small drop into place (see app.css). */
-    animation: drop-in var(--slow) var(--ease) both;
-  }
-  header {
-    position: relative;
+  .who {
     display: flex;
     gap: 22px;
     align-items: flex-end;
-    margin-bottom: 26px;
+    user-select: text;
   }
-  .x {
-    position: absolute;
-    top: -12px;
-    right: -16px;
-  }
-  .who {
+  .name-of {
     min-width: 0;
+  }
+  .who h2 {
+    margin-top: 4px;
   }
   .series {
     color: var(--text-2);
     font-size: 13px;
-  }
-  h2 {
-    margin-top: 4px;
-    font-weight: 400;
-    font-size: 30px;
-    letter-spacing: -0.03em;
   }
   .file {
     display: block;
@@ -214,6 +186,8 @@
     overflow-wrap: anywhere;
   }
   .grid {
+    padding: 10px 34px 24px;
+    user-select: text;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 14px 18px;
@@ -275,23 +249,15 @@
   textarea::placeholder {
     color: var(--text-3);
   }
-  footer {
-    display: flex;
-    align-items: center;
-    gap: 22px;
-    margin-top: 24px;
-  }
-  .spacer {
-    flex: 1;
-  }
   .err {
     color: var(--text);
     font-size: 13px;
   }
+  .alone,
+  .loading {
+    padding: 64px 34px 40px;
+  }
   .loading {
     color: var(--text-2);
-  }
-  .btn:disabled {
-    opacity: 0.5;
   }
 </style>

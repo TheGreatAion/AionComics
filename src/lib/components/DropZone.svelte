@@ -6,6 +6,7 @@
   import { files } from "$lib/files.svelte";
   import { lib, nav, reader } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import Sheet from "./Sheet.svelte";
   import { dropOn, side } from "./SidePanel.svelte";
 
   // Drop comics on the window to copy them into the comics folder: onto a series page or a series
@@ -196,21 +197,20 @@
 {/if}
 
 {#if adding.newLibrary}
-  <div class="drop asking" role="presentation" onclick={(e) => e.target === e.currentTarget && closeLibrary()}>
-    <div class="card" role="dialog" aria-modal="true" aria-label="New library">
-      <h2>New library</h2>
+  <Sheet label="New library" caption="Library" title="New library" sub="A new folder in your comics folder" size="small" top onclose={closeLibrary}>
+    <div class="ask">
       <label class="named">
         <span>Name</span>
         <input bind:value={libraryName} oninput={() => (libraryError = "")} use:pickAll spellcheck="false" />
       </label>
       {#if libraryError}<p class="aside">{libraryError}</p>{/if}
-      <p class="hint fine">a new folder in your comics folder</p>
-      <div class="choices">
-        <button class="link" onclick={closeLibrary}>Cancel</button>
-        <button class="btn" disabled={!libraryName.trim()} onclick={makeLibrary}>Create</button>
-      </div>
     </div>
-  </div>
+    {#snippet foot()}
+      <span class="grow"></span>
+      <button class="link" onclick={closeLibrary}>Cancel</button>
+      <button class="pill" disabled={!libraryName.trim()} onclick={makeLibrary}><Icon name="plus" size={15} />Create</button>
+    {/snippet}
+  </Sheet>
 {/if}
 
 <style>
@@ -227,18 +227,10 @@
     animation: fade var(--quick) var(--ease);
   }
   /* Waiting on an answer: over everything, and it takes the clicks. */
-  .drop.asking {
-    inset: 0;
-    pointer-events: auto;
-  }
-  h2 {
-    margin: 0 0 8px;
-    font-size: 19px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
+  .ask {
+    padding: 18px 34px 24px;
   }
   .named {
-    align-self: stretch;
     display: flex;
     align-items: baseline;
     gap: 12px;
@@ -247,7 +239,6 @@
     border-bottom: 1px solid var(--line);
     color: var(--text-3);
     font-size: 13px;
-    text-align: left;
   }
   .named:focus-within {
     border-color: var(--text-2);
@@ -262,18 +253,6 @@
   }
   .named input:focus-visible {
     outline: none;
-  }
-  .choices {
-    align-self: stretch;
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 22px;
-    margin-top: 14px;
-  }
-  .choices .btn:disabled {
-    opacity: 0.4;
-    pointer-events: none;
   }
   .card {
     min-width: 360px;
