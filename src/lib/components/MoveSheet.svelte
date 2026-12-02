@@ -22,12 +22,13 @@
     picked = null;
     newName = null;
     error = "";
-    libraryId = now?.library ?? lib.collections[0]?.id ?? null;
+    // A whole series starts with no library picked, so the box never offers the one it is in.
+    libraryId = now?.series != null ? null : now?.library ?? lib.collections[0]?.id ?? null;
   });
 
   const library = $derived(lib.collections.find((c) => c.id === libraryId));
   const ready = $derived(!busy && (whole ? !!library && library.id !== m?.library : !!picked || !!newName));
-  const target = $derived(whole ? library?.name ?? "" : picked?.name ?? newName ?? "");
+  const target = $derived(whole ? (library && library.id !== m?.library ? library.name : "") : picked?.name ?? newName ?? "");
   const say = $derived(
     m && library && library.id !== m.library ? `${m.title} moves into ${library.name}, folder and all. Nothing inside it is renamed.` : "Pick the library it should move to.",
   );

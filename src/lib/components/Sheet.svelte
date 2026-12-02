@@ -85,7 +85,7 @@
     flex-direction: column;
     width: min(720px, calc(100vw - 48px));
     max-height: calc(100vh - 80px);
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
     box-shadow: var(--shadow-sheet);
     animation: drop-in var(--normal) var(--ease) both;
