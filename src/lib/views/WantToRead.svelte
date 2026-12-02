@@ -162,7 +162,7 @@
     </div>
     <div class="head">
       <div class="tools" class:gone={!items.length}>
-        <label class="filter" title="Filter">
+        <label class="filter findbar" title="Filter">
           <Icon name="search" size={15} />
           <input bind:value={filter} spellcheck="false" aria-label="Filter" />
         </label>
@@ -180,7 +180,7 @@
         </button>
         {#if adding}
           <div class="finder" role="dialog" aria-label="Add to Want to read">
-            <label class="find">
+            <label class="find findbar">
               <Icon name="search" size={14} />
               <input
                 bind:this={finder}
@@ -303,31 +303,12 @@
     z-index: 5;
     width: 400px;
     padding: 12px 8px 8px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: var(--menu);
-    box-shadow: 0 18px 40px rgb(0 0 0 / 0.45);
+    box-shadow: var(--shadow-pop);
   }
   .find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     margin: 0 8px 8px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
-    color: var(--text-3);
-  }
-  .find:focus-within {
-    border-color: var(--text-2);
-    color: var(--text-2);
-  }
-  .find input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: none;
-    outline: none;
-    color: var(--text);
-    user-select: text;
   }
   .hits {
     max-height: 420px;
@@ -351,7 +332,7 @@
     align-items: center;
     gap: 12px;
     padding: 5px 8px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     text-align: left;
   }
   .hit:hover:not(:disabled) {
@@ -408,25 +389,9 @@
   .az {
     font-size: 12px;
   }
-  .filter {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--text-3);
-    border-bottom: 1px solid var(--line);
-    transition: border-color var(--normal);
-  }
-  .filter:focus-within {
-    border-color: var(--text-2);
-    color: var(--text-2);
-  }
   .filter input {
     width: 150px;
-    background: none;
-    border: 0;
     padding: 6px 0;
-    outline: none;
-    user-select: text;
   }
   .grid {
     padding: 36px var(--pad) 0;

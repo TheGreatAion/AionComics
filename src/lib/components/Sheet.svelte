@@ -69,7 +69,7 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 160;
+    z-index: var(--z-sheet);
     display: grid;
     place-items: center;
     background: rgba(6, 6, 6, 0.72);
@@ -77,7 +77,7 @@
     animation: fade var(--normal) var(--ease);
   }
   .scrim.top {
-    z-index: 300;
+    z-index: var(--z-top);
   }
   .sheet {
     position: relative;
@@ -87,7 +87,7 @@
     max-height: calc(100vh - 80px);
     border: 4px solid var(--ink);
     background: var(--raised);
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.7);
+    box-shadow: var(--shadow-sheet);
     animation: drop-in var(--normal) var(--ease) both;
   }
   .small {

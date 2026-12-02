@@ -556,7 +556,7 @@
         <section class="wide" class:shown={shown === "keys"}>
           <div class="caption">Keyboard</div>
           <div class="keybar">
-            <label class="find">
+            <label class="find findbar">
               <Icon name="search" size={15} />
               <input bind:value={keyQuery} placeholder="Find a shortcut" spellcheck="false" autocomplete="off" />
             </label>
@@ -644,7 +644,7 @@
                 <small class="fine">free key at <button type="button" class="url" title="Open in your browser" onclick={() => api.cvOpenSite()}>comicvine.gamespot.com/api</button></small>
               </div>
               <div class="ctl">
-                <span class="keyfield" class:on={cv?.hasKey}>
+                <span class="keyfield findbar" class:on={cv?.hasKey}>
                   <Icon name="key" size={16} />
                   <input
                     class="code"
@@ -872,7 +872,7 @@
     align-items: center;
     gap: 14px;
     padding: 10px 14px;
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     color: var(--text-2);
     font-size: 14px;
     text-align: left;
@@ -1027,7 +1027,7 @@
     display: flex;
     flex: none;
     border: 1px solid var(--line);
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     overflow: hidden;
   }
   .seg button {
@@ -1057,7 +1057,7 @@
     flex: none;
     width: 38px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: var(--r-full);
     background: rgb(var(--fg) / 0.14);
     position: relative;
     transition: background var(--normal);
@@ -1093,7 +1093,7 @@
     height: 32px;
     padding: 0 14px;
     border: 1px solid var(--line);
-    border-radius: 16px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 13px;
   }
@@ -1133,7 +1133,7 @@
     position: relative;
     width: 132px;
     height: 82px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     overflow: hidden;
     box-shadow: 0 0 0 1px rgb(var(--fg) / 0.15);
     transition: box-shadow var(--quick);
@@ -1162,14 +1162,14 @@
     top: 14px;
     width: 40px;
     height: 6px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
   }
   .app em {
     position: absolute;
     top: 30px;
     width: 17px;
     height: 25px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
   }
   /* Match Windows: the light half over the dark. */
   .half {
@@ -1205,28 +1205,11 @@
     border-bottom: 1px solid var(--line);
   }
   .find {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    color: var(--text-3);
     width: 320px;
     padding: 6px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .find:focus-within {
-    border-color: var(--text-2);
   }
   .find input {
-    flex: 1;
-    background: none;
-    border: 0;
-    outline: none;
-    color: var(--text);
     font-size: 13px;
-    user-select: text;
-  }
-  .find input::placeholder {
-    color: var(--text-3);
   }
   .note {
     flex: 1;
@@ -1269,7 +1252,7 @@
     background: rgb(var(--fg) / 0.07);
     border: 1px solid var(--line);
     border-bottom-width: 3px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     transition: border-color var(--quick);
   }
   kbd.wait {
@@ -1305,7 +1288,7 @@
   }
   .bar {
     height: 8px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: rgb(var(--fg) / 0.1);
     overflow: hidden;
     display: flex;
@@ -1325,10 +1308,10 @@
     min-width: 3px;
   }
   .bar.stack i:first-child {
-    border-radius: 4px 0 0 4px;
+    border-radius: var(--r-sm) 0 0 var(--r-sm);
   }
   .bar.stack i:last-child {
-    border-radius: 0 4px 4px 0;
+    border-radius: 0 var(--r-sm) var(--r-sm) 0;
   }
   .used {
     display: flex;
@@ -1357,7 +1340,7 @@
     display: inline-block;
     width: 9px;
     height: 9px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--text);
     margin-right: 7px;
   }
@@ -1369,7 +1352,7 @@
     height: 34px;
     padding: 0 16px;
     border: 1px solid var(--text-2);
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     color: var(--text);
     font-size: 13px;
     transition: background var(--quick);
@@ -1383,32 +1366,14 @@
   }
 
   .keyfield {
-    display: flex;
-    align-items: center;
-    gap: 10px;
     width: 200px;
     padding: 6px 0;
-    border-bottom: 1px solid var(--line);
-    color: var(--text-3);
   }
   .keyfield.on {
     color: var(--text-2);
   }
-  .keyfield:focus-within {
-    border-color: var(--text-2);
-  }
   .keyfield input {
-    flex: 1;
-    min-width: 0;
-    background: none;
-    border: 0;
-    outline: none;
-    color: var(--text);
     font-size: 12px;
-    user-select: text;
-  }
-  .keyfield input::placeholder {
-    color: var(--text-3);
   }
   .url {
     color: var(--text-2);
@@ -1483,7 +1448,7 @@
     height: 112px;
     padding: 6px;
     background: #fff;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
   }
   .qr :global(svg) {
     display: block;

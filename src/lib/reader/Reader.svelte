@@ -701,7 +701,7 @@
   .reader {
     position: fixed;
     inset: 0;
-    z-index: 100;
+    z-index: var(--z-reader);
     background: var(--reader-bg);
     color: var(--text);
     --muted: #6a6a6a;
@@ -814,7 +814,7 @@
     border-top: 0;
     box-shadow:
       inset 0 -1px 0 rgba(255, 255, 255, 0.04),
-      0 10px 26px rgba(0, 0, 0, 0.55);
+      var(--shadow-pop);
   }
   /* A full-width strip, so the window drags from anywhere along the top; only the tab shows. */
   .toolbar {
@@ -834,7 +834,7 @@
     align-items: center;
     gap: 6px;
     padding: 0 8px 0 6px;
-    border-radius: 0 0 8px 8px;
+    border-radius: 0 0 var(--r-lg) var(--r-lg);
   }
   .sep {
     flex: none;
@@ -852,7 +852,7 @@
     align-items: center;
     padding: 0 18px;
     border-bottom: 0;
-    border-radius: 8px 8px 0 0;
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
     transform: translateY(8px);
   }
   .title {
@@ -900,7 +900,7 @@
     align-items: center;
     justify-content: center;
     gap: 5px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
   }
   .tool.named .name {
     font-size: 12px;
@@ -918,7 +918,7 @@
     flex: none;
     display: grid;
     place-items: center;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     color: #9a9a9a;
     transition:
       background 0.15s,
@@ -958,7 +958,7 @@
     padding: 3px 5px;
     margin-right: -2px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: transparent;
     color: inherit;
     font: inherit;
@@ -984,7 +984,7 @@
     height: 52px;
     display: flex;
     border-right: 0;
-    border-radius: 0 0 0 8px;
+    border-radius: 0 0 0 var(--r-lg);
     overflow: hidden;
   }
   .chapter {
@@ -1010,7 +1010,7 @@
     right: 14px;
     z-index: 2;
     padding: 4px 9px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: rgba(10, 10, 10, 0.72);
     backdrop-filter: blur(12px);
     color: rgba(255, 255, 255, 0.78);
@@ -1023,7 +1023,7 @@
     z-index: 7;
     transform: translate(-50%, 6px);
     padding: 8px 14px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: rgba(20, 20, 20, 0.92);
     color: var(--text);
     font-size: 13px;
@@ -1095,7 +1095,7 @@
     aspect-ratio: 2 / 3;
     object-fit: cover;
     border: 3px solid var(--ink);
-    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    box-shadow: var(--shadow-pop);
   }
   /* A caption box stamped across the cover's foot. */
   .stamp {
@@ -1108,10 +1108,10 @@
     align-items: center;
     gap: 14px;
     padding: 10px 18px 8px;
-    background: #e6dfd1;
-    color: #141414;
+    background: var(--paper);
+    color: var(--paper-ink);
     border: 3px solid var(--ink);
-    --star-on: #141414;
+    --star-on: var(--paper-ink);
     --star-off: rgba(20, 20, 20, 0.3);
   }
   .word {
@@ -1127,7 +1127,7 @@
   }
   .rate-hint kbd {
     padding: 0 5px;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     box-shadow: inset 0 0 0 1px var(--line);
     font-family: var(--mono);
     font-size: 12px;
@@ -1153,7 +1153,7 @@
     width: 160px;
     aspect-ratio: 2 / 3;
     object-fit: cover;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     transition: transform 0.5s var(--ease);
   }
   .next:hover img {

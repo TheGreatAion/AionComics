@@ -22,7 +22,7 @@
 <style>
   .undo {
     position: fixed;
-    z-index: 30;
+    z-index: var(--z-undo);
     bottom: 28px;
     left: calc(50% + var(--side-now) / 2);
     translate: -50% 0;
@@ -31,8 +31,8 @@
     align-items: center;
     gap: 18px;
     padding: 8px 8px 8px 16px;
-    background: #e6dfd1;
-    color: #141414;
+    background: var(--paper);
+    color: var(--paper-ink);
     border: 3px solid var(--ink);
   }
   .text {
@@ -50,8 +50,8 @@
     align-items: center;
     gap: 7px;
     padding: 7px 13px;
-    background: #141414;
-    color: #e6dfd1;
+    background: var(--paper-ink);
+    color: var(--paper);
     font-weight: 500;
     transition: background var(--quick);
   }

@@ -139,7 +139,7 @@
   .progress {
     width: 320px;
     height: 4px;
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     background: var(--track, rgb(var(--fg) / 0.12));
     overflow: hidden;
   }

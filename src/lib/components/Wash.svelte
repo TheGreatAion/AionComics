@@ -27,7 +27,7 @@
     -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
     mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
     transition:
-      background-color 0.9s var(--ease),
-      opacity 0.9s var(--ease);
+      background-color var(--long) var(--ease),
+      opacity var(--long) var(--ease);
   }
 </style>

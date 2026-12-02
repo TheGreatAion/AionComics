@@ -210,7 +210,7 @@
   }
   h1 {
     margin: 10px 0 0;
-    font: 400 64px/0.9 var(--display);
+    font: 400 var(--t-page) / 0.9 var(--display);
     letter-spacing: 0.01em;
   }
 
@@ -224,7 +224,7 @@
   .card {
     padding: 16px 18px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     background: rgb(var(--fg) / 0.04);
   }
   .card.bad {
@@ -250,7 +250,7 @@
     height: 6px;
     margin-top: 10px;
     overflow: hidden;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: rgb(var(--fg) / 0.1);
   }
   .bar i {
@@ -351,7 +351,7 @@
   .filters button {
     padding: 5px 12px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: var(--r-full);
     color: var(--text-2);
     font-size: 12px;
   }

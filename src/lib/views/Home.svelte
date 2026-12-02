@@ -640,16 +640,16 @@
     gap: 4px;
     transform-origin: top center;
     transition:
-      transform 0.55s var(--ease),
-      filter 0.55s var(--ease),
-      opacity 0.55s var(--ease);
+      transform var(--long) var(--ease),
+      filter var(--long) var(--ease),
+      opacity var(--long) var(--ease);
   }
   .unit.flying {
     transition: none;
   }
   .unit > :global(.cover),
   .leaf {
-    box-shadow: 0 18px 44px -14px rgba(0, 0, 0, 0.95);
+    box-shadow: var(--shadow-cover);
   }
   .leaf {
     height: 100%;
@@ -747,7 +747,7 @@
     font-size: 12px;
     letter-spacing: 0;
     text-transform: none;
-    color: #55504a;
+    color: var(--paper-gray);
     vertical-align: 3px;
   }
   /* Covers leaning out stop at the panel's frame, as art does in a comic. Above and below, they've
@@ -762,11 +762,11 @@
     left: 50%;
     /* In a narrow panel, room left for the two leaning out from behind. */
     max-width: 58cqw;
-    box-shadow: 0 20px 50px -16px rgba(0, 0, 0, 0.95);
+    box-shadow: var(--shadow-cover-up);
     transform-origin: bottom center;
     transition:
-      transform 0.7s var(--ease),
-      filter 0.7s var(--ease);
+      transform var(--long) var(--ease),
+      filter var(--long) var(--ease);
   }
   /* Front cover is the most recently read series; the two behind lean out from under it. */
   .fan :global(.cover:nth-child(1)) {
@@ -869,7 +869,7 @@
   .start h1 {
     font-family: var(--display);
     font-weight: 400;
-    font-size: clamp(56px, 7vw, 96px);
+    font-size: var(--t-page);
     line-height: 0.9;
   }
   .start p {

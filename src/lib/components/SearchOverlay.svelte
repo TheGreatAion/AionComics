@@ -303,7 +303,7 @@
   .search-page {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: var(--z-search);
     display: flex;
     flex-direction: column;
     gap: 40px;
@@ -478,7 +478,7 @@
     gap: 12px;
     width: 100%;
     padding: 4px 10px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     text-align: left;
   }
   .row.on {

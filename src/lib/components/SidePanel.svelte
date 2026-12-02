@@ -140,7 +140,7 @@
     <button class="mark" onclick={() => nav.root({ name: "home" })}>AionComics</button>
   </div>
 
-  <label class="find">
+  <label class="find findbar">
     <Icon name="search" size={14} />
     <input bind:value={filter} placeholder="Find a series" spellcheck="false" />
     {#if filter}
@@ -287,7 +287,7 @@
     bottom: 0;
     left: 0;
     width: var(--side);
-    z-index: 25;
+    z-index: var(--z-side);
     display: flex;
     flex-direction: column;
     background: var(--side-bg);
@@ -315,31 +315,7 @@
   /* The same quiet underline as the filter on a collection's page. */
   .find {
     flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
     margin: 2px 20px 14px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
-    color: var(--text-3);
-    transition: border-color var(--normal);
-  }
-  .find:focus-within {
-    border-color: var(--text-2);
-    color: var(--text-2);
-  }
-  .find input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: none;
-    color: var(--text);
-  }
-  .find input::placeholder {
-    color: var(--text-3);
-  }
-  .find input:focus-visible {
-    outline: none;
   }
   .clear {
     color: var(--text-3);
@@ -364,7 +340,7 @@
     align-items: baseline;
     gap: 8px;
     padding: 5px 10px;
-    border-radius: 7px;
+    border-radius: var(--r-md);
     text-align: left;
     color: var(--text-2);
     position: relative;
@@ -449,13 +425,13 @@
     bottom: 3px;
     height: 2px;
     background: var(--track);
-    border-radius: 1px;
+    border-radius: var(--r-xs);
   }
   .bar i {
     position: absolute;
     inset: 0 auto 0 0;
     background: var(--text-2);
-    border-radius: 1px;
+    border-radius: var(--r-xs);
   }
   .play {
     position: absolute;

@@ -219,7 +219,7 @@
   </div>
   <div class="head">
     <div class="tools" class:gone={!data.series.length}>
-      <label class="filter" title="Filter">
+      <label class="filter findbar" title="Filter">
         <Icon name="search" size={15} />
         <input placeholder="" bind:value={filter} spellcheck="false" aria-label="Filter" />
       </label>
@@ -394,25 +394,9 @@
   .az {
     font-size: 12px;
   }
-  .filter {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--text-3);
-    border-bottom: 1px solid var(--line);
-    transition: border-color var(--normal);
-  }
-  .filter:focus-within {
-    border-color: var(--text-2);
-    color: var(--text-2);
-  }
   .filter input {
     width: 150px;
-    background: none;
-    border: 0;
     padding: 6px 0;
-    outline: none;
-    user-select: text;
   }
 
   .grid {

@@ -200,7 +200,7 @@
   }
   .portrait.photo {
     height: 225px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
   }
   .who {
     min-width: 0;
@@ -273,7 +273,7 @@
     margin-top: 10px;
     font-family: var(--display);
     font-weight: 400;
-    font-size: clamp(64px, 8vw, var(--t-hero));
+    font-size: var(--t-page);
     line-height: 0.88;
     letter-spacing: 0.005em;
     overflow-wrap: anywhere;
@@ -324,7 +324,7 @@
     align-items: flex-start;
   }
   .pick :global(.cover) {
-    box-shadow: 0 16px 34px -16px rgba(0, 0, 0, 0.95);
+    box-shadow: var(--shadow-cover);
     transition:
       transform var(--slow) var(--ease),
       opacity var(--normal);

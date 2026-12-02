@@ -28,6 +28,11 @@
   --print: #e6dfd1;
   /* The collection name's ink line, between each letter's cover and its second print. */
   --ink: #0d0c0b;
+  /* Caption boxes and what's printed like them (the top bar's notice, the end card's stamp): the
+     same paper and ink in either theme. */
+  --paper: #e6dfd1;
+  --paper-ink: #141414;
+  --paper-gray: #55504a;
   color-scheme: dark;
 }
 /* Text in an inked panel takes the panel's light colors, not the page's. Its grays are see-through
@@ -37,13 +42,16 @@
   --text-3: rgb(255 255 255 / 0.68);
   color: var(--text);
 }
-/* Motion: three speeds and two curves (arriving, leaving) for everything outside the reader.
-   Settings › Look › Animations makes them longer (Full), keeps them short (Quick) or stops them (Off). */
+/* Motion: four speeds for everything outside the reader (it keeps its own, so pages turn the same
+   whatever is picked). Settings › Look › Animations makes them longer (Full), keeps them short
+   (Quick) or stops them (Off). A spinner's turn and a row's stagger are rates, not speeds, and stay
+   as they are. */
 :root {
   --quick: 0.15s;
   --normal: 0.25s;
   --slow: 0.45s;
-  --ease-out: cubic-bezier(0.5, 0, 0.75, 0);
+  /* Big, slow changes: a page's color washing over, a hero cover settling. */
+  --long: 0.7s;
   /* How long a new screen takes to fade in. */
   --page-fade: var(--normal);
 }
@@ -51,6 +59,7 @@
   --quick: 0.22s;
   --normal: 0.38s;
   --slow: 0.65s;
+  --long: 1s;
 }
 /* Animations off: everything lands at once (a spinning icon still says something is working). */
 :root[data-motion="off"] *:not(.spin),
@@ -89,8 +98,35 @@
   --t-sec: 28px;
   --t-mid: 40px;
   --t-big: 56px;
-  --t-huge: 76px;
   --t-hero: 112px;
+  /* A page's own name at its top, smaller on a narrow window. */
+  --t-page: clamp(64px, 8vw, var(--t-hero));
+  /* Depth: how far a thing stands off the page. A thin ring (0 0 0 1px var(--line)) can go in
+     front of any of them as an edge. */
+  --shadow-small: 0 4px 14px rgb(0 0 0 / 0.45);
+  --shadow-cover: 0 18px 40px -16px rgb(0 0 0 / 0.92);
+  --shadow-cover-up: 0 24px 50px -18px rgb(0 0 0 / 0.95);
+  --shadow-pop: 0 20px 50px rgb(0 0 0 / 0.55);
+  --shadow-sheet: 0 30px 80px rgb(0 0 0 / 0.7);
+  /* Corners: square for panels and covers, a touch for small marks, rounder for buttons and rows,
+     fully round for pills and dots. */
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r-md: 6px;
+  --r-lg: 8px;
+  --r-xl: 12px;
+  --r-full: 999px;
+  /* Layers, bottom to top, for what sits over the page. Anything a step under or over one of
+     these says so, as calc(var(--z-side) - 1). */
+  --z-bar: 20;
+  --z-side: 25;
+  --z-undo: 30;
+  --z-search: 40;
+  --z-reader: 100;
+  --z-panel: 140;
+  --z-sheet: 160;
+  --z-menu: 200;
+  --z-top: 300;
   --pad: 56px;
   /* The side panel's width, and how much of it is taking room now (0 when it's hidden). */
   --side: 248px;
@@ -167,7 +203,7 @@ img {
 ::-webkit-scrollbar-thumb {
   background: rgb(var(--fg) / 0.12);
   border: 3px solid var(--bg);
-  border-radius: 6px;
+  border-radius: var(--r-md);
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgb(var(--fg) / 0.2);
@@ -189,9 +225,9 @@ img {
   color: var(--bg);
   font-weight: 500;
   padding: 12px 24px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   transition:
-    transform 0.3s var(--ease),
+    transform var(--normal) var(--ease),
     background var(--normal);
 }
 .btn:hover {
@@ -207,7 +243,7 @@ img {
   gap: 9px;
   height: 40px;
   padding: 0 20px;
-  border-radius: 999px;
+  border-radius: var(--r-full);
   background: var(--text);
   color: var(--bg);
   font-size: 14px;
@@ -220,6 +256,62 @@ img {
 .pill:disabled {
   opacity: 0.35;
   pointer-events: none;
+}
+/* In a small pop-out, beside a line of text. */
+.pill.small {
+  gap: 8px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+/* A find or filter line: an icon, the words typed, a rule under them that darkens while typing. */
+.findbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-3);
+  transition: border-color var(--normal);
+}
+.findbar:focus-within {
+  border-color: var(--text-2);
+  color: var(--text-2);
+}
+.findbar input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--text);
+  user-select: text;
+}
+.findbar input::placeholder {
+  color: var(--text-3);
+}
+/* A box to type into, in a form or a box of choices. */
+.field {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--menu);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  user-select: text;
+  transition: border-color var(--quick);
+}
+.field:focus {
+  border-color: var(--text-3);
+}
+.field::placeholder {
+  color: var(--text-3);
 }
 
 /* Quiet text actions. */
@@ -249,8 +341,8 @@ img {
 /* Caption boxes, as a comic's narration: paper, ink border, tall capitals. */
 .caption {
   width: fit-content;
-  background: #e6dfd1;
-  color: #141414;
+  background: var(--paper);
+  color: var(--paper-ink);
   border: 3px solid var(--ink);
   padding: 8px 14px 5px;
   font: 400 var(--t-cap)/1 var(--display);
@@ -287,7 +379,7 @@ img {
   flex: none;
   display: inline-grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: var(--r-md);
   color: var(--text-2);
   transition:
     background var(--quick),
@@ -318,7 +410,7 @@ img {
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  border-radius: 8px;
+  border-radius: var(--r-lg);
 }
 .ico.named > .name {
   display: block;

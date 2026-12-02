@@ -162,7 +162,7 @@
   .key.edit {
     padding: 2px 8px;
     margin: -2px -8px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     background: #1c1c1c;
   }
   .key.edit:hover {

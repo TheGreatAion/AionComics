@@ -60,7 +60,7 @@
     {#if whole}
       <p class="say">{say}</p>
     {:else}
-      <label class="search"><Icon name="search" size={15} /><input bind:value={query} use:focus spellcheck="false" placeholder="Find a series, or type a new one" /></label>
+      <label class="search findbar"><Icon name="search" size={15} /><input bind:value={query} use:focus spellcheck="false" placeholder="Find a series, or type a new one" /></label>
       {#each shown as s (s.id)}
         <button class="opt" class:on={picked?.id === s.id} onclick={() => ((picked = s), (newName = null))}>
           <span class="cov">{#if s.coverId}<img src={coverUrl(s.coverId)} alt="" />{/if}</span>
@@ -121,23 +121,10 @@
     line-height: 1.55;
   }
   .search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 38px;
-    margin-bottom: 8px;
-    padding: 0 14px;
-    border-radius: 999px;
-    background: rgb(var(--fg) / 0.06);
-    color: var(--text-3);
+    margin: 8px 0 12px;
   }
   .search input {
-    flex: 1;
-    border: 0;
-    background: none;
-    color: var(--text);
     font-size: 14px;
-    outline: none;
   }
   .opt {
     display: flex;
@@ -145,7 +132,7 @@
     gap: 12px;
     width: 100%;
     padding: 7px 8px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
     color: var(--text-2);
     font-size: 14px;
     text-align: left;
