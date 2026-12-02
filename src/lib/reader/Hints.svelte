@@ -74,20 +74,17 @@
 
 <svelte:window onkeydown={(e) => note && !["ArrowLeft", "ArrowRight", " ", "PageUp", "PageDown"].includes(e.key) && (note = "")} />
 
-<div class="hint" class:on={!!note} role="status">{note}</div>
+<div class="hint glass" class:on={!!note} role="status">{note}</div>
 
 <style>
   .hint {
     position: absolute;
     left: 50%;
     bottom: 62px;
-    z-index: 7;
+    z-index: var(--rz-note);
     transform: translate(-50%, 6px);
     padding: 10px 16px;
-    border-radius: var(--r-lg);
-    background: rgba(20, 20, 20, 0.92);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
-    color: #eee;
+    color: var(--text);
     font-size: 14px;
     white-space: nowrap;
     opacity: 0;
@@ -95,6 +92,9 @@
     transition:
       opacity 0.3s,
       transform 0.3s;
+  }
+  :global(.reader:has(.flow)) .hint {
+    bottom: 218px;
   }
   .hint.on {
     opacity: 1;

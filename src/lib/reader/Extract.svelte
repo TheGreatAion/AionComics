@@ -11,7 +11,7 @@
 </script>
 
 <form
-  class="box"
+  class="box glass"
   onsubmit={(e) => {
     e.preventDefault();
     if (valid) c.extract(from - 1, to - 1);
@@ -42,13 +42,9 @@
     left: 50%;
     top: 40%;
     transform: translate(-50%, -50%);
-    z-index: 6;
+    z-index: var(--rz-box);
     width: 380px;
     padding: 26px 28px;
-    border-radius: var(--r-lg);
-    background: rgba(20, 20, 20, 0.92);
-    backdrop-filter: blur(20px);
-    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
   }
   header {
     display: flex;
@@ -77,7 +73,7 @@
     color: var(--text);
     background: none;
     border: 0;
-    border-bottom: 1px solid #444;
+    border-bottom: 1px solid var(--r-faint);
     font-size: 18px;
     text-align: center;
     outline: none;

@@ -6,7 +6,7 @@
   let { c }: { c: Ctl } = $props();
 </script>
 
-<aside class="panel">
+<aside class="panel glass">
   <header>
     <h2>Bookmarks</h2>
     <button
@@ -39,15 +39,11 @@
     top: 64px;
     right: 20px;
     bottom: 84px;
-    z-index: 5;
+    z-index: var(--rz-panel);
     width: 260px;
     display: flex;
     flex-direction: column;
     padding: 22px;
-    border-radius: var(--r-lg);
-    background: rgba(20, 20, 20, 0.92);
-    backdrop-filter: blur(20px);
-    box-shadow: 0 0 0 1px var(--line), var(--shadow-pop);
     animation: slide 0.25s var(--ease);
   }
   @keyframes slide {
@@ -78,17 +74,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    opacity: 0.7;
-    transition: opacity 0.2s;
-  }
-  .list button:hover,
-  .list button.on {
-    opacity: 1;
   }
   img {
     width: 100%;
     border-radius: var(--r-xs);
-    background: #141414;
+    background: var(--r-bar);
   }
   span {
     font-size: 12px;
