@@ -10,7 +10,8 @@
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -33,9 +34,34 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
-/// Wrong codes in a row, until when (unix seconds) no more are listened to, and how many pauses
-/// there have been since the last right code.
-static WRONG: Mutex<(u32, i64, u32)> = Mutex::new((0, 0, 0));
+static WRONG: LazyLock<Mutex<Wrong>> = LazyLock::new(Mutex::default);
+
+/// Wrong codes, kept for each device (by its address) so a stranger guessing doesn't make your
+/// own new phone wait. Every device's wrong codes together are kept too, for whoever changes
+/// address to guess again.
+#[derive(Default)]
+struct Wrong {
+    devices: HashMap<IpAddr, Tries>,
+    /// When each of the last hour's wrong codes from any device came.
+    recent: VecDeque<i64>,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Tries {
+    /// Wrong codes in a row.
+    count: u32,
+    /// Until when (unix seconds) this device's codes aren't listened to.
+    until: i64,
+    /// Pauses since its last right code: each is twice as long as the one before.
+    pauses: u32,
+    /// Its last wrong code, so a device not seen for a day is forgotten.
+    last: i64,
+}
+
+/// More wrong codes than this in an hour, from all devices together, and none are listened to
+/// until the hour is up. Only a guesser with many addresses gets near it; a device already in
+/// isn't affected.
+const ALL_PER_HOUR: usize = 30;
 /// Bumped by each reading change from another device, so the window hears of them once they settle.
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
@@ -271,7 +297,8 @@ fn handle(app: &AppHandle, mut req: tiny_http::Request) {
     let post = *req.method() == tiny_http::Method::Post;
     let response = if path == "/api/login" && post {
         let typed = body(&mut req).get("code").and_then(|c| c.as_str()).unwrap_or("").trim().to_string();
-        login(&state.conn.lock().unwrap(), &typed)
+        let from = req.remote_addr().map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |a| a.ip());
+        login(&state.conn.lock().unwrap(), &typed, from, &mut WRONG.lock().unwrap())
     } else if path == "/api/hello" {
         if signed_in() { json(200, &serde_json::json!({})) } else { json(401, &"Type the code".into()) }
     } else if let Some(cmd) = path.strip_prefix("/api/").filter(|_| post) {
@@ -332,26 +359,33 @@ fn pause_after(n: u32) -> i64 {
     (60_i64 << n.min(6)).min(3600)
 }
 
-fn login(conn: &Connection, typed: &str) -> Reply {
+fn login(conn: &Connection, typed: &str, from: IpAddr, wrong: &mut Wrong) -> Reply {
     let now = crate::scan::now();
-    let mut wrong = WRONG.lock().unwrap();
-    if now < wrong.1 {
-        let mins = (wrong.1 - now + 59) / 60;
+    wrong.devices.retain(|_, t| t.until > now || now - t.last < 86_400);
+    while wrong.recent.front().is_some_and(|&t| now - t >= 3600) {
+        wrong.recent.pop_front();
+    }
+    let all_until = if wrong.recent.len() >= ALL_PER_HOUR { wrong.recent[0] + 3600 } else { 0 };
+    let until = wrong.devices.get(&from).map_or(0, |t| t.until).max(all_until);
+    if now < until {
+        let mins = (until - now + 59) / 60;
         let wait = if mins <= 1 { "a minute".to_string() } else { format!("{mins} minutes") };
         return json(429, &format!("Too many wrong codes. Wait {wait}, then try again.").into());
     }
     let right = code(conn).is_ok_and(|c| same(&c, typed));
     if !right {
-        wrong.0 += 1;
+        wrong.recent.push_back(now);
+        let t = wrong.devices.entry(from).or_default();
+        t.count += 1;
+        t.last = now;
         // A few slips are fine; then a pause that doubles each time (1 minute, 2, 4… up to an hour),
-        // so going through the million codes would take years. Devices already in aren't affected.
-        if wrong.0 >= 5 {
-            let pause = pause_after(wrong.2);
-            *wrong = (0, now + pause, wrong.2 + 1);
+        // so going through the million codes would take years.
+        if t.count >= 5 {
+            *t = Tries { count: 0, until: now + pause_after(t.pauses), pauses: t.pauses + 1, last: now };
         }
         return json(401, &"That code isn't right.".into());
     }
-    *wrong = (0, 0, 0);
+    wrong.devices.remove(&from);
     match give_key(conn) {
         Ok(key) => json(200, &serde_json::json!({})).with_header(header(
             "Set-Cookie",
@@ -426,28 +460,52 @@ mod tests {
         assert!(!key_ok(&c, &key), "a new code signs every device out");
     }
 
+    fn device(n: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, n))
+    }
+
     #[test]
     fn wrong_codes_wait() {
         let c = conn("wrong");
         let right = code(&c).unwrap();
         let wrong = if right == "000000" { "111111" } else { "000000" };
-        *WRONG.lock().unwrap() = (0, 0, 0);
+        let mut w = Wrong::default();
+        let (them, you) = (device(66), device(20));
         for _ in 0..5 {
-            assert_eq!(login(&c, wrong).status_code().0, 401);
+            assert_eq!(login(&c, wrong, them, &mut w).status_code().0, 401);
         }
-        assert_eq!(login(&c, &right).status_code().0, 429, "even the right code waits after five wrong ones");
+        assert_eq!(login(&c, &right, them, &mut w).status_code().0, 429, "even the right code waits after five wrong ones");
+        assert_eq!(login(&c, &right, you, &mut w).status_code().0, 200, "another device doesn't wait for the one guessing");
         // The next pause is twice as long; a right code starts the count over.
-        let until = WRONG.lock().unwrap().1;
-        WRONG.lock().unwrap().1 = 0;
+        let until = w.devices[&them].until;
+        w.devices.get_mut(&them).unwrap().until = 0;
         for _ in 0..5 {
-            login(&c, wrong);
+            login(&c, wrong, them, &mut w);
         }
-        let w = *WRONG.lock().unwrap();
-        assert!((55..=65).contains(&(w.1 - until)), "the second pause (2 minutes) ends about a minute after the first would have");
-        assert_eq!(w.2, 2);
-        WRONG.lock().unwrap().1 = 0;
-        assert_eq!(login(&c, &right).status_code().0, 200);
-        assert_eq!(*WRONG.lock().unwrap(), (0, 0, 0));
+        let t = w.devices[&them];
+        assert!((55..=65).contains(&(t.until - until)), "the second pause (2 minutes) ends about a minute after the first would have");
+        assert_eq!(t.pauses, 2);
+        w.devices.get_mut(&them).unwrap().until = 0;
+        assert_eq!(login(&c, &right, them, &mut w).status_code().0, 200);
+        assert!(!w.devices.contains_key(&them));
+    }
+
+    #[test]
+    fn many_addresses_guessing_wait_together() {
+        let c = conn("many");
+        let right = code(&c).unwrap();
+        let wrong = if right == "000000" { "111111" } else { "000000" };
+        let mut w = Wrong::default();
+        // A new address for every guess, so no one device ever reaches five.
+        for n in 0..ALL_PER_HOUR as u8 {
+            assert_eq!(login(&c, wrong, device(100 + n), &mut w).status_code().0, 401);
+        }
+        assert_eq!(login(&c, &right, device(20), &mut w).status_code().0, 429, "then everyone waits out the hour");
+        // An hour on, the old guesses no longer count.
+        for t in w.recent.iter_mut() {
+            *t -= 3600;
+        }
+        assert_eq!(login(&c, &right, device(20), &mut w).status_code().0, 200);
     }
 
     /// What this PC would show: `cargo test --lib remote::tests::these_addresses -- --ignored --nocapture`
