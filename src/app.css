@@ -137,7 +137,7 @@
    a dim line and dark captions with light lettering (black would vanish, cream glares); on Paper,
    ink and paper. Set on the page only, so inked panels keep the page's. */
 :root {
-  --panel-line: #514b44;
+  --panel-line: #6f675d;
   --caption-bg: #2f2c28;
   --caption-ink: var(--text);
   --caption-gray: var(--text-2);
