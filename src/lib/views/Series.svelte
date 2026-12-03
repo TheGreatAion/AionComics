@@ -7,7 +7,7 @@
   import Stars from "$lib/components/Stars.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
-  import { STAR_WORDS, api, arcName, listText, plainText, remote, storyTitle, unitWord, type ComicCard, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
+  import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
@@ -181,7 +181,6 @@
       .slice(0, letters)
       .map((c) => c.id);
   });
-  const seriesAbout = $derived(plainText(data?.synopsis ?? null));
   const cvLabel = $derived(data?.cvVolumeId ? "Get details again from Comic Vine" : "Find details on Comic Vine");
 
   /* ---- The chosen book: picked in the strip, or the one you're on. */
@@ -333,12 +332,6 @@
       else by.set(a, [c]);
     }
     return [...by].map(([arc, books]): ArcRun => ({ arc, books }));
-  });
-  const ARC_CARDS = 8;
-  let allArcs = $state(false);
-  $effect(() => {
-    void id;
-    allArcs = false;
   });
   // "Vol. 13 to 24", "#1 to #6".
   function span(books: ComicCard[]) {
@@ -502,6 +495,71 @@
   // The count by the series name is the format in view.
   const mainRead = $derived(inView.filter((c) => c.read).length);
   const mainCount = $derived(inView.length);
+
+  /* ---- Read next: the page's one solid button, for the book to go on with in the format in view
+     (the one you're partway through, else the first unread, else the first, to read again). */
+  const next = $derived(startOf(inView));
+  const allRead = $derived(inView.length > 0 && inView.every((c) => c.read));
+  const nextWord = $derived(!next ? "" : allRead ? "Read again" : next.currentPage > 0 ? `Continue ${next.label}` : `Read ${next.label}`);
+  const nextSub = $derived.by(() => {
+    if (!next) return "";
+    if (!allRead && next.currentPage > 0 && next.numPages) return `Page ${next.currentPage + 1} of ${next.numPages}`;
+    const title = storyTitle(next);
+    return allRead ? [next.label, title].filter(Boolean).join(" · ") : (title ?? "");
+  });
+  function readNext() {
+    if (next) openReader(next.id, gallery?.querySelector<HTMLImageElement>(`[data-book="${next.id}"] img`) ?? null);
+  }
+
+  /* ---- The run at a glance: a block for each book in the format in view (filled once read, partly
+     while you're in it, the next one ringed), its story arcs bracketed under it. A click on a block
+     shows that book's details. Long runs pack their blocks closer, then touching. */
+  let mapW = $state(0);
+  const mapGap = $derived(inView.length <= 60 ? 3 : inView.length <= 150 ? 1 : 0);
+  const block = $derived(inView.length ? (mapW - mapGap * (inView.length - 1)) / inView.length : 0);
+  const arcState = (books: ComicCard[]) => {
+    const r = readOf(books);
+    const n = books.length;
+    return r === n ? "read" : r ? `${r} of ${n} read` : `${n} ${unitWord(data?.isManga ?? false, n)}`;
+  };
+  // Each arc's bracket, in the first of up to three rows where it and its name fit; with no room
+  // for the name, the bracket alone (the name in its tooltip).
+  const LANE = 34;
+  const brackets = $derived.by(() => {
+    if (!mapW || !arcOf.size) return [];
+    const runs: { arc: string; from: number; books: ComicCard[] }[] = [];
+    inView.forEach((c, i) => {
+      const a = arcOf.get(c.id);
+      const last = runs[runs.length - 1];
+      if (a && last && last.arc === a && last.from + last.books.length === i) last.books.push(c);
+      else if (a) runs.push({ arc: a, from: i, books: [c] });
+    });
+    const ends: number[] = [];
+    return runs
+      .filter((r) => r.books.length > 1)
+      .map((r) => {
+        const x = r.from * (block + mapGap);
+        const w = r.books.length * block + (r.books.length - 1) * mapGap;
+        const state = arcState(r.books);
+        const text = 7 * (arcName(r.arc).length + state.length) + 14;
+        let lane = ends.findIndex((e) => e + 14 <= x);
+        if (lane < 0 && ends.length < 3) lane = ends.length;
+        const named = lane >= 0;
+        if (!named) lane = ends.reduce((best, e, i) => (e < ends[best] ? i : best), 0);
+        const span = named ? Math.min(Math.max(w, text), mapW - x) : w;
+        ends[lane] = Math.max(ends[lane] ?? 0, x + span);
+        return { ...r, x, w, span, lane, named, state };
+      });
+  });
+  const lanes = $derived(brackets.reduce((n, b) => Math.max(n, b.lane + 1), 0));
+  function mapClick(e: MouseEvent) {
+    const i = Number((e.target as HTMLElement).dataset?.i);
+    const c = inView[i];
+    if (!c) return;
+    endPicks();
+    shut = false;
+    pick(c);
+  }
   const lines = (v: string | null | undefined) =>
     (v ?? "")
       .split("\n")
@@ -947,7 +1005,7 @@
       {#if look.backdrop && backdrop}
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />
       {/if}
-      <LetterHeadline text={headline.title} covers={letterCovers} maxLines={4} />
+      <LetterHeadline text={headline.title} covers={letterCovers} maxLines={4} tallest={250} />
       {#if headline.by}<div class="caption byline">{headline.by}</div>{/if}
     </div>
     <!-- Where it lives and who made it; fetching its details, and more. -->
@@ -965,6 +1023,12 @@
         </span>
       </div>
       <div class="tools">
+        {#if next}
+          <button class="btn next" title={allRead ? `Read ${next.label} again` : `${nextWord} (Enter)`} onclick={readNext}>
+            <span class="nc"><Cover id={next.id} ratio={next.coverRatio} width={26} /></span>
+            <span class="nt"><span class="nw">{nextWord}</span>{#if nextSub}<span class="ns">{nextSub}</span>{/if}</span>
+          </button>
+        {/if}
         <!-- On your Want to read list, or not: filled in when it is. -->
         <button
           class="ico named"
@@ -1033,32 +1097,58 @@
       </div>
     </header>
 
-    <!-- The story arcs the books here are in, each opening its reading order. -->
-    {#if seriesArcs.length}
-      {@const inArc = all.filter((c) => arcOf.has(c.id)).length}
-      <section class="arcs" aria-label="Story arcs">
-        <div class="arcs-h">
-          <h2>Story arcs · {seriesArcs.length}</h2>
-          <span class="fine">{inArc.toLocaleString()} of {all.length.toLocaleString()} {unitWord(data.isManga, all.length)} are in one. Each opens its reading order.</span>
-        </div>
-        <div class="arc-cards">
-          {#each allArcs ? seriesArcs : seriesArcs.slice(0, ARC_CARDS) as a (a.arc)}
-            {@const arc = a.arc!}
-            {@const r = readOf(a.books)}
-            {@const n = a.books.length}
-            <button class="arc-card" class:now={r > 0 && r < n} title="{arcName(arc)}: its reading order" onclick={() => openArc(arc)}>
-              <span class="ac-cover"><Cover id={a.books[0].id} ratio={a.books[0].coverRatio} width={56} /></span>
-              <span class="ac-name">{arcName(arc)}</span>
-              <span class="ac-span">{span(a.books)}</span>
-              <span class="ac-bar"><i style:width="{(r / n) * 100}%"></i></span>
-              <span class="ac-state">{r === n ? "Read" : r ? `Reading · ${r} of ${n}` : `${n} ${unitWord(data.isManga, n)}`}</span>
-            </button>
+    <!-- The run at a glance, its story arcs bracketed under it, each opening its reading order. -->
+    {#if inView.length > 1}
+      {@const read = inView.filter((c) => c.read).length}
+      <div class="runmap" bind:clientWidth={mapW}>
+        <!-- A mouse shortcut: the covers below are the way in by keyboard. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+        <div
+          class="blocks"
+          class:dense={mapGap < 3}
+          style:gap="{mapGap}px"
+          role="img"
+          aria-label="{read} of {inView.length} read{next && !allRead ? `, next ${next.label}` : ''}"
+          onclick={mapClick}
+        >
+          {#each inView as c, i (c.id)}
+            <i
+              class:r={c.read}
+              class:p={!c.read && c.currentPage > 0}
+              class:n={c.id === next?.id && !allRead}
+              style:--w="{!c.read && c.currentPage > 0 && c.numPages ? ((c.currentPage + 1) / c.numPages) * 100 : 0}%"
+              title="{c.label}{storyTitle(c) ? ` · ${storyTitle(c)}` : ''}{c.read ? ' · read' : ''}"
+              data-i={i}
+            ></i>
           {/each}
-          {#if seriesArcs.length > ARC_CARDS && !allArcs}
-            <button class="link more-arcs" onclick={() => (allArcs = true)}>All {seriesArcs.length}</button>
-          {/if}
         </div>
-      </section>
+        <div class="ends"><span>{inView[0].label}</span><span>{inView[inView.length - 1].label}</span></div>
+        {#if brackets.length}
+          <div class="brackets" style:height="{lanes * LANE}px">
+            {#each brackets as b (b.from)}
+              <button
+                class="bracket"
+                style:left="{b.x}px"
+                style:top="{b.lane * LANE}px"
+                style:width="{b.span}px"
+                title="{arcName(b.arc)}, {span(b.books)} · {b.state}: its reading order"
+                onclick={() => openArc(b.arc)}
+              >
+                <span class="bk" style:width="{b.w}px"></span>
+                {#if b.named}<span class="bl">{arcName(b.arc)} <span class="bs">{b.state}</span></span>{/if}
+              </button>
+            {/each}
+          </div>
+        {:else if seriesArcs.length}
+          <!-- Arcs in another format of this series. -->
+          <p class="arc-links">
+            Story {seriesArcs.length === 1 ? "arc" : "arcs"}
+            {#each seriesArcs as a (a.arc)}
+              <button class="link" title="{span(a.books)} · {arcState(a.books)}: its reading order" onclick={() => openArc(a.arc!)}>{arcName(a.arc!)}</button>
+            {/each}
+          </p>
+        {/if}
+      </div>
     {/if}
 
 
@@ -1273,8 +1363,8 @@
   .top {
     position: relative;
     margin: 64px var(--pad) 0;
-    padding: 44px 24px 40px;
-    min-height: 380px;
+    padding: 34px 24px 30px;
+    min-height: 300px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -1676,67 +1766,141 @@
     font-size: 13px;
   }
 
-  /* The series' story arcs: a card each under its name. */
-  .arcs {
-    margin: 30px var(--pad) 8px;
+  /* Read next: the one solid button, a small cover and what it opens. */
+  .btn.next {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-right: 14px;
+    padding: 5px 20px 5px 6px;
+    text-align: left;
   }
-  .arcs-h {
+  .nc {
+    flex: none;
+    width: 26px;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .nt {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+    min-width: 0;
+  }
+  .nw {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .ns {
+    max-width: 200px;
+    font-size: 12px;
+    font-weight: 400;
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The run at a glance: a block a book, its arcs bracketed under it. */
+  .runmap {
+    position: relative;
+    margin: 26px var(--pad) 8px;
+  }
+  .blocks {
+    display: flex;
+    height: 24px;
+    cursor: pointer;
+  }
+  .blocks i {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    border: 1px solid var(--field-edge);
+    border-radius: 2px;
+    overflow: hidden;
+    transition: background var(--quick);
+  }
+  .blocks.dense i {
+    border: 0;
+    border-radius: 0;
+    background: var(--track);
+  }
+  .blocks i:hover {
+    background: rgb(var(--fg) / 0.25);
+  }
+  .blocks i.r {
+    border-color: var(--text-3);
+    background: var(--text-3);
+  }
+  .blocks i.p::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--w);
+    background: var(--text);
+  }
+  .blocks i.n {
+    overflow: visible;
+    border: 2px solid var(--text);
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--text);
+    z-index: 1;
+  }
+  .blocks.dense i.n {
+    min-width: 4px;
+  }
+  .ends {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 7px;
+    font: 12px var(--mono);
+    color: var(--text-3);
+  }
+  .brackets {
+    position: relative;
+    margin-top: 4px;
+  }
+  .bracket {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    padding-top: 4px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .bk {
+    position: relative;
+    height: 7px;
+    border: 2px solid var(--text-2);
+    border-bottom: 0;
+  }
+  .bl {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .bs {
+    margin-left: 4px;
+    color: var(--text-3);
+  }
+  .bracket:hover .bk {
+    border-color: var(--text);
+  }
+  .bracket:hover .bl {
+    text-decoration: underline;
+  }
+  .arc-links {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 6px 16px;
-    margin-bottom: 16px;
+    gap: 4px 14px;
+    margin-top: 6px;
+    font-size: 13px;
     color: var(--text-3);
   }
-  .arcs-h h2 {
-    font: 400 var(--t-sec)/1 var(--display);
-    letter-spacing: 0.04em;
-    color: var(--text);
-  }
-  .arc-cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 14px;
-  }
-  .arc-card {
-    display: grid;
-    grid-template-columns: 56px minmax(0, 1fr);
-    grid-template-rows: auto auto 1fr auto;
-    column-gap: 14px;
-    row-gap: 6px;
-    padding: 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    background: rgb(var(--fg) / 0.03);
-    text-align: left;
-    transition:
-      border-color var(--quick),
-      background var(--quick);
-  }
-  .arc-card:hover {
-    border-color: var(--text-3);
-    background: rgb(var(--fg) / 0.06);
-  }
-  .arc-card.now {
-    border-color: var(--text-2);
-  }
-  .ac-cover {
-    grid-row: 1 / -1;
-  }
-  .ac-name {
-    font-size: 14px;
-    line-height: 1.25;
-    color: var(--text);
-  }
-  .ac-span,
-  .ac-state {
-    font-size: 12px;
-    color: var(--text-3);
-  }
-  .arc-card.now .ac-state {
-    color: var(--text-2);
-  }
-  .ac-bar,
   .ah-bar {
     align-self: end;
     height: 3px;
@@ -1744,17 +1908,10 @@
     background: rgb(var(--fg) / 0.12);
     overflow: hidden;
   }
-  .ac-bar i,
   .ah-bar i {
     display: block;
     height: 100%;
     background: var(--text);
-  }
-  .more-arcs {
-    align-self: center;
-    justify-self: start;
-    padding: 0 10px;
-    font-size: 13px;
   }
   /* Where an arc starts among the covers: its name across the row. */
   .arc-head {

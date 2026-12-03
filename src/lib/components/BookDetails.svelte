@@ -1,7 +1,7 @@
 <script lang="ts">
   // A book's details, under its row on the series page: its number and title, the blurb, the
   // chapters it holds, who made it, who's in it, Comic Vine's extras, your rating and Read.
-  import { STAR_WORDS, api, arcName, chapterList, plainText, storyTitle, type ComicCard, type ComicMeta, type CvBookExtras, type MetaField } from "$lib/api";
+  import { STAR_WORDS, api, arcName, calmCaps, chapterList, plainText, storyTitle, type ComicCard, type ComicMeta, type CvBookExtras, type MetaField } from "$lib/api";
   import { lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import Stars from "$lib/components/Stars.svelte";
@@ -41,7 +41,6 @@
       .split("\n")
       .map((x) => x.trim())
       .filter(Boolean);
-  const synopsis = $derived(plainText(f?.synopsis ?? null));
   // The chapters a manga volume holds, or what a comic collects, listed after its blurb.
   const chapters = $derived(chapterList(f?.synopsis ?? null));
   const numbered = $derived(chapters.some((c) => c.n));
@@ -62,6 +61,10 @@
     for (const [field, role] of ROLES) for (const name of lines(f[field])) people.set(name, [...(people.get(name) ?? []), role]);
     return [...people].map(([name, roles]) => ({ name, roles: roles.join(", ") }));
   });
+  // Shouted openings set in sentence case, keeping the names of the series, its people and its cast.
+  const synopsis = $derived(
+    calmCaps(plainText(f?.synopsis ?? null), [seriesName, ...cast.keys(), ...lines(f?.teams), ...lines(f?.characters), ...credits.map((c) => c.name)]),
+  );
   // Shown before a "+N": a big collection credits dozens of people and a hundred characters.
   const PEOPLE = 6;
   const CHIPS = 8;
