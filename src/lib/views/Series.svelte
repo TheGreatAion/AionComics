@@ -10,6 +10,7 @@
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { bareEnter, nearest } from "$lib/keynav";
+  import { boxOpen } from "$lib/modal";
   import { motionMs } from "$lib/look.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
@@ -977,7 +978,7 @@
 
   // ← → step through the books, ↑ ↓ a row, Enter opens the one picked, Esc closes its details.
   function onkey(e: KeyboardEvent) {
-    if (reader.id !== null || search.open || sheets.editing !== null || sheets.matching || e.defaultPrevented) return;
+    if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
     if (naming && e.key === "Escape") {
       e.preventDefault();
       naming = null;

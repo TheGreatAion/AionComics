@@ -274,7 +274,7 @@
   <div class="steps">
     {#if step === "search"}
       <form class="search" onsubmit={(e) => (e.preventDefault(), search(query))}>
-        <input bind:value={query} placeholder="Series name" spellcheck="false" />
+        <input bind:value={query} placeholder="Series name" aria-label="Series name to look up" spellcheck="false" />
         <button class="ico" title="Search" aria-label="Search" disabled={!!busy}><Icon name="search" size={18} /></button>
       </form>
       {#snippet volume(v: CvVolume)}

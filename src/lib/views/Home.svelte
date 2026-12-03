@@ -5,6 +5,7 @@
   import { libraryMenu, want } from "$lib/manage.svelte";
   import { ago, api, listText, pageUrl, printUrl, progressOf, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
+  import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
   import { hue } from "$lib/color";
   import Cover from "$lib/components/Cover.svelte";
@@ -247,7 +248,7 @@
   // ← and → flip the pile (once a collection's picked, they move between collections instead),
   // Enter resumes the book on top.
   function onkey(e: KeyboardEvent) {
-    if (reader.id !== null || search.open || sheets.editing !== null || sheets.matching || e.defaultPrevented) return;
+    if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if ((e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]")) return;
     if (document.activeElement?.closest("[data-nav]")) return;
@@ -354,6 +355,7 @@
                   class:top={d === 0}
                   use:regUnit={c.id}
                   title={d === 0 ? "Resume" : `${c.seriesName.trim()} ${c.label}`}
+                  aria-label={d === 0 ? `Resume ${c.seriesName.trim()} ${c.label}` : `${c.seriesName.trim()} ${c.label}`}
                   tabindex={d <= BEHIND ? 0 : -1}
                   style:left="{unitLeft(c.id)}px"
                   style:transform={p.transform}

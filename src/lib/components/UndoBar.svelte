@@ -15,7 +15,7 @@
     onpointerleave={() => holdUndo(false)}
   >
     <span class="text">{undo.text}</span>
-    <button class="take" title="Undo (Ctrl+Z)" onclick={takeBack}><Icon name="undo" size={15} stroke={2} />Undo</button>
+    {#if undo.run}<button class="take" title="Undo (Ctrl+Z)" onclick={takeBack}><Icon name="undo" size={15} stroke={2} />Undo</button>{/if}
   </div>
 {/if}
 

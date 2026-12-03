@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { modal } from "$lib/modal";
 
   // An issue's covers, one at a time and big, with all of them in a row under it: ← and → or a
   // click on one move between them, Esc or a click beside it closes.
@@ -23,7 +24,7 @@
 <svelte:window onkeydowncapture={onkey} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="viewer" role="dialog" aria-label="Covers" tabindex="-1" onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="viewer" role="dialog" aria-modal="true" aria-label="Covers" tabindex="-1" use:modal onclick={(e) => e.target === e.currentTarget && onclose()}>
   <button class="ico close" title="Close (Esc)" aria-label="Close" onclick={onclose}><Icon name="close" size={18} /></button>
   <div class="stage">
     <button class="ico turn" title="Previous" aria-label="Previous cover" onclick={() => go(-1)}><Icon name="arrowLeft" size={22} /></button>

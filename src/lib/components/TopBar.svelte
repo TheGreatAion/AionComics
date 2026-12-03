@@ -27,7 +27,7 @@
     </button>
   {/if}
   {#if nav.canGoBack}
-    <button class="back link" onclick={() => nav.back()} title="Back (Alt+←)">&larr;</button>
+    <button class="back link" onclick={() => nav.back()} title="Back (Alt+←)" aria-label="Back">&larr;</button>
   {/if}
   {#if !side.open}
     <button class="mark" onclick={() => nav.root({ name: "home" })}>AionComics</button>
@@ -169,8 +169,11 @@
   .panel {
     margin: 0 -30px 0 -14px;
   }
+  /* Wider to click than the arrow looks; the margins keep it where it was. */
   .back {
-    margin: 0 -28px 0 0;
+    min-width: 24px;
+    padding: 0 5px;
+    margin: 0 -33px 0 -5px;
     font-size: 16px;
   }
   .mark {

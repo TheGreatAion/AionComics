@@ -142,7 +142,7 @@
 
   <label class="find findbar">
     <Icon name="search" size={14} />
-    <input bind:value={filter} placeholder="Find a series" spellcheck="false" />
+    <input bind:value={filter} placeholder="Find a series" aria-label="Find a series" spellcheck="false" />
     {#if filter}
       <button class="clear" aria-label="Clear" onclick={() => (filter = "")}><Icon name="close" size={12} /></button>
     {/if}
@@ -437,8 +437,8 @@
     position: absolute;
     right: 4px;
     top: 4px;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     display: grid;
     place-items: center;
     border-radius: 50%;

@@ -63,9 +63,10 @@
     color: var(--star-off, var(--text-3));
     line-height: 0;
   }
+  /* Room round each star to click it (24px at the smallest), without moving them apart. */
   button.star {
-    padding: 2px;
-    margin: -2px;
+    padding: 5px;
+    margin: -5px;
     border-radius: var(--r-sm);
     transition: transform var(--quick) var(--ease);
   }
