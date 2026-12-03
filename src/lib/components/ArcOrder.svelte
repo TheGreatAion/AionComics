@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { coverUrl, type CvArc, type CvArcPart } from "$lib/api";
+  import { arcName, coverUrl, type CvArc, type CvArcPart } from "$lib/api";
   import { nav, openReader } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
 
@@ -8,7 +8,7 @@
   let { arc }: { arc: CvArc } = $props();
 
   // Comic Vine names some arcs after the event they're part of first ('"Justice League" DC K.O.').
-  const title = $derived(arc.name.replace(/^"[^"]*"\s*/, "") || arc.name);
+  const title = $derived(arcName(arc.name));
   const parts = $derived(arc.parts);
   const own = $derived(parts.filter((p) => p.book));
   const read = $derived(own.filter((p) => p.book!.read));
