@@ -749,7 +749,7 @@
     font-size: 12px;
     letter-spacing: 0;
     text-transform: none;
-    color: var(--paper-gray);
+    color: var(--caption-gray);
     vertical-align: 3px;
   }
   /* Covers leaning out stop at the panel's frame, as art does in a comic. Above and below, they've
