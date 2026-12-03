@@ -1,22 +1,22 @@
 /* AionComics: the art is the interface. Monochrome, one typeface, no accent color. Two themes,
-   each one flat color under every page: a warm charcoal (dark) and Paper, comic-page cream
+   each one flat color under every page: a cool charcoal (dark) and Paper, comic-page cream
    (light). The reader stays dark whichever is chosen, and so do the panels a cover is printed
    behind (.inked, see InkPrint): one deep shade of the cover in either theme. */
 :root,
 .reader,
 .inked {
-  --bg: #1d1b19;
-  --raised: #282623;
-  --menu: #2d2b28;
+  --bg: #1a1b1d;
+  --raised: #25272a;
+  --menu: #2a2c2f;
   --text: #ececec;
-  --text-2: #a8a39b;
-  --text-3: #969189;
+  --text-2: #a2a5aa;
+  --text-3: #91949a;
   --cap: #cfcfcf;
-  --line: #34312d;
-  --track: #3a3733;
+  --line: #313338;
+  --track: #37393d;
   /* The paper backs of books stacked behind a cover. */
-  --edge: #3a3733;
-  --edge-far: #2f2c29;
+  --edge: #37393d;
+  --edge-far: #2c2e31;
   /* Hover and pressed tints, faint borders and empty bars: the text's own channel at low
      strength, as in rgb(var(--fg) / 0.07). */
   --fg: 255 255 255;
@@ -34,7 +34,7 @@
   --paper-ink: #141414;
   --paper-gray: #55504a;
   /* A text box's outline, strong enough to find an empty one at a glance. */
-  --field-edge: #77726a;
+  --field-edge: #73767b;
   color-scheme: dark;
 }
 /* Text in an inked panel takes the panel's light colors, not the page's. Its grays are see-through
@@ -138,7 +138,7 @@
    ink and paper. Set on the page only, so inked panels keep the page's. */
 :root {
   --panel-line: var(--paper);
-  --caption-bg: #2f2c28;
+  --caption-bg: #2c2e32;
   --caption-ink: var(--text);
   --caption-gray: var(--text-2);
   --caption-edge: var(--panel-line);
