@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ACTIONS, keysFor, type Action } from "./actions";
   import { chord, pretty, saveOverrides } from "./keys";
+  import { modal } from "$lib/modal";
 
   let { overrides = $bindable(), onclose }: { overrides: Record<string, string[]>; onclose: () => void } = $props();
 
@@ -76,7 +77,7 @@
 
 <svelte:window onkeydowncapture={capture} />
 
-<div class="sheet" role="dialog" aria-label="Keyboard shortcuts">
+<div class="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:modal>
   <header>
     <h2>Keyboard shortcuts</h2>
     <button class="link" class:on={editing} onclick={() => ((editing = !editing), (listening = null))}>

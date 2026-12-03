@@ -519,7 +519,7 @@
     {#if c.endCard}
       {@const nextTitle = c.info.next ? storyTitle(c.info.next) : null}
       {@const shown = starPreview ?? c.rating}
-      <div class="end" role="dialog">
+      <div class="end" role="dialog" aria-label="Finished">
         <!-- In the next book's color: it's what's waiting. -->
         <Wash color={(c.info.next ?? c.info.comic).coverColor} height="100%" strength={0.3} />
         <div class="end-card">
@@ -970,7 +970,7 @@
   }
   .pageno {
     field-sizing: content;
-    min-width: 2ch;
+    min-width: 24px;
     padding: 3px 5px;
     margin-right: -2px;
     border: 0;

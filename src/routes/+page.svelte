@@ -3,7 +3,8 @@
   import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
   import Door from "$lib/components/Door.svelte";
-  import { lib, menu, nav, openReader, reader, search, sheets, takeBack, undo } from "$lib/state.svelte";
+  import { lib, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
+  import { boxOpen } from "$lib/modal";
   import { arrowNav } from "$lib/keynav";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
   import DropZone from "$lib/components/DropZone.svelte";
@@ -49,6 +50,15 @@
       document.addEventListener("visibilitychange", back);
       addEventListener("error", (e) => report(e.error ?? e.message));
       addEventListener("unhandledrejection", (e) => report(e.reason));
+    }
+    if (!remote) {
+      // An action that failed with nothing to catch it (its reason comes from AionComics itself, as
+      // text) is said in the bar along the bottom instead of nothing happening.
+      addEventListener("unhandledrejection", (e) => {
+        if (typeof e.reason !== "string" || !e.reason.trim()) return;
+        const why = e.reason.trim().replace(/\s+/g, " ");
+        sayTrouble(`That didn't work: ${why.length > 140 ? why.slice(0, 137) + "…" : why}`);
+      });
     }
     startUpdates().catch(() => {});
     startFiles().catch(() => {});
@@ -167,10 +177,10 @@
   });
 
   function onkey(e: KeyboardEvent) {
-    if (reader.id !== null || search.open || e.defaultPrevented) return;
+    if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
     const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]");
     const bare = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
-    if (bare && !typing && !menu.open && sheets.editing === null && !sheets.matching && arrowNav(e, route.name !== "home")) {
+    if (bare && !typing && !menu.open && arrowNav(e, route.name !== "home")) {
       e.preventDefault();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && undo.run && !typing) {
       e.preventDefault();
@@ -199,6 +209,8 @@
   <div class="bare" data-tauri-drag-region><WindowControls /></div>
   <Welcome />
 {:else}
+  <!-- Out of reach of the keyboard and screen readers while a book is open over it. -->
+  <div class="shell" inert={reader.id !== null}>
   <TopBar />
   {#if viewport.narrow && side.open}<button class="scrim" aria-label="Hide the side panel" onclick={toggleSide}></button>{/if}
   <SidePanel />
@@ -227,6 +239,7 @@
       {/if}
     </main>
   {/key}
+  </div>
 {/if}
 
 {#if reader.id !== null}
@@ -253,6 +266,10 @@
 {#if updates.sheet}<UpdateSheet />{/if}
 
 <style>
+  /* Only there to switch the page off under the reader; it adds no box of its own. */
+  .shell {
+    display: contents;
+  }
   /* First run has no top bar, but the window still needs a place to drag from and its buttons. */
   .bare {
     position: fixed;

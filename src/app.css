@@ -117,7 +117,7 @@
   --menu: #f4f0e8;
   --text: #1a1815;
   --text-2: #57524a;
-  --text-3: #645d52;
+  --text-3: #5c554a;
   --cap: #2a2622;
   --line: #d3cab9;
   --track: #cdc4b3;
@@ -232,8 +232,13 @@ img {
   outline: none;
 }
 :focus-visible {
-  outline: 1px solid var(--text);
-  outline-offset: 4px;
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+/* A box takes the focus itself when it opens (see modal.ts); its frame already shows where you are. */
+[role="dialog"]:focus,
+[role="menu"]:focus {
+  outline: none;
 }
 
 ::selection {

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { menu, type MenuItem } from "$lib/state.svelte";
+  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
 
   let el = $state<HTMLDivElement>();
@@ -7,7 +8,15 @@
   let pos = $state({ x: 0, y: 0 });
   // The list open beside an item: which one, and where.
   let sub = $state<{ at: number; items: MenuItem[]; row: DOMRect; x: number; y: number } | null>(null);
-  const close = () => (menu.open = false);
+  // What had the focus before the menu opened: it gets it back when the menu closes.
+  let opener: HTMLElement | null = null;
+  const close = () => {
+    if (!menu.open) return;
+    menu.open = false;
+    if (opener?.isConnected && (!document.activeElement || document.activeElement === document.body || el?.contains(document.activeElement) || subEl?.contains(document.activeElement)))
+      opener.focus({ preventScroll: true });
+    opener = null;
+  };
   const ticked = (items: MenuItem[]) => items.some((i) => i !== "separator" && i.checked !== undefined);
   const iconed = (items: MenuItem[]) => items.some((i) => i !== "separator" && !!i.icon);
   type Row = Exclude<MenuItem, "separator">;
@@ -39,6 +48,19 @@
     if (!menu.open) sub = null;
   });
 
+  // The keyboard goes into the menu as it opens, on its first item.
+  $effect(() => {
+    if (!menu.open || !el) return;
+    if (!el.contains(document.activeElement)) {
+      opener = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+      items(el)[0]?.focus({ preventScroll: true });
+    }
+  });
+
+  const items = (m: HTMLElement | undefined) => (m ? [...m.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')] : []);
+  /** The item a list beside another opened from, to step back to it. */
+  let parentRow: HTMLElement | null = null;
+
   // Beside the menu on the right, or on the left when there's no room; lined up with its item.
   $effect(() => {
     if (!sub || !subEl || !el) return;
@@ -49,16 +71,39 @@
     if (x !== sub.x || y !== sub.y) sub = { ...sub, x, y };
   });
 
-  function openSub(at: number, items: MenuItem[], row: HTMLElement) {
-    if (sub?.at !== at) sub = { at, items, row: row.getBoundingClientRect(), x: -9999, y: 0 };
+  function openSub(at: number, list: MenuItem[], row: HTMLElement) {
+    parentRow = row;
+    if (sub?.at !== at) sub = { at, items: list, row: row.getBoundingClientRect(), x: -9999, y: 0 };
+  }
+
+  async function intoSub() {
+    await tick();
+    items(subEl)[0]?.focus({ preventScroll: true });
   }
 
   function onkey(e: KeyboardEvent) {
-    if (menu.open && e.key === "Escape") {
-      e.stopImmediatePropagation();
-      if (sub) sub = null;
-      else close();
-    }
+    if (!menu.open) return;
+    const at = document.activeElement as HTMLElement | null;
+    const inSub = !!subEl && !!at && subEl.contains(at);
+    const list = items(inSub ? subEl : el);
+    const i = at ? list.indexOf(at as HTMLButtonElement) : -1;
+    const go = (n: number) => list[(n + list.length) % list.length]?.focus({ preventScroll: true });
+    const done = () => (e.preventDefault(), e.stopImmediatePropagation());
+    if (e.key === "Escape" || (e.key === "ArrowLeft" && inSub)) {
+      done();
+      if (sub) {
+        sub = null;
+        if (inSub) parentRow?.focus({ preventScroll: true });
+      } else if (e.key === "Escape") close();
+    } else if (e.key === "ArrowDown") (done(), go(i + 1));
+    else if (e.key === "ArrowUp") (done(), go(i < 0 ? -1 : i - 1));
+    else if (e.key === "Home") (done(), go(0));
+    else if (e.key === "End") (done(), go(-1));
+    else if (e.key === "ArrowRight" && at?.getAttribute("aria-haspopup")) {
+      done();
+      at.click();
+      void intoSub();
+    } else if (e.key === "Tab") (done(), close());
   }
 </script>
 
@@ -80,6 +125,8 @@
       if (item.items) {
         e.stopPropagation();
         if (at !== null) openSub(at, item.items, e.currentTarget);
+        // Opened with Enter or Space: the keyboard goes into the list.
+        if (e.detail === 0) void intoSub();
         return;
       }
       close();
@@ -177,9 +224,14 @@
     color: var(--cap);
   }
   button:hover:not(:disabled),
+  button:focus-visible,
   button.open {
     background: rgb(var(--fg) / 0.08);
     color: var(--text);
+  }
+  /* Inside the row, so the menu's edge doesn't cut it off. */
+  button:focus-visible {
+    outline-offset: -2px;
   }
   button:disabled {
     color: var(--text-3);

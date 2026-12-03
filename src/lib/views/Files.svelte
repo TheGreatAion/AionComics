@@ -206,7 +206,7 @@
     padding: 0 var(--pad) 120px;
   }
   .head {
-    margin-top: 28px;
+    margin-top: 64px;
   }
   h1 {
     margin: 10px 0 0;
@@ -261,13 +261,14 @@
 
   .cols {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(400px, 100%), 1fr));
     gap: 0 56px;
     align-items: start;
     margin-top: 36px;
   }
+  /* Out to the column's edges, but never past the page's own margin. */
   .jobs {
-    margin: -14px -18px 0;
+    margin: -14px calc(-1 * min(18px, var(--pad))) 0;
   }
   .note {
     margin: 10px 0 0;
