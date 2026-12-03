@@ -905,18 +905,21 @@ export const unitWord = (isManga: boolean, n: number) =>
 export const progressOf = (c: ComicCard) =>
   c.read ? 1 : c.numPages && c.currentPage > 0 ? (c.currentPage + 1) / c.numPages : 0;
 
-/** The story title, unless it just repeats the label ("Vol. 1" / "Vol. 1"). */
 /** Titles that only restate the number or the format ("Book 1", "Volume One", "TPB"); the same rule
  *  the library uses when it reads ComicInfo.xml and Comic Vine. */
 const PLACEHOLDER_TITLE =
   /^(?:(?:v|vol\.?|volume|book|issue|no\.?|#|chapter|ch\.?|part)?\s*(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)|tpb|hc|hardcover|trade paperback|one[- ]shot|omnibus|o?gn)$/i;
 
+/** The story title, unless it just repeats the label ("Vol. 1" / "Vol. 1"). */
 export function storyTitle(c: ComicCard): string | null {
   const t = c.title?.trim();
   if (!t || PLACEHOLDER_TITLE.test(t)) return null;
   const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^(vol|volume|issue|no)/, "");
   return norm(t) === norm(c.label) ? null : t;
 }
+
+/** A story arc's name without the quoted series Comic Vine puts in front of some: '"Saga" The War' is "The War". */
+export const arcName = (a: string) => a.replace(/^"[^"]*"\s*/, "") || a;
 
 export const percent = (c: ComicCard) => Math.max(1, Math.round(progressOf(c) * 100));
 
