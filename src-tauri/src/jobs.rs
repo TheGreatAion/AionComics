@@ -953,13 +953,10 @@ fn plain(e: &anyhow::Error) -> String {
     if s.contains("couldn't be read") || s.contains("Unrecognized archive") || s.contains("has no pages") {
         return "The file is damaged or isn't a comic, so nothing was copied for it".into();
     }
-    if s.contains("os error 32") || s.contains("Another program") {
+    if s.contains("Another program") {
         return "Another program has it open".into();
     }
-    if s.contains("os error 112") {
-        return "The drive is full".into();
-    }
-    s
+    crate::plain_os(&s).map(str::to_string).unwrap_or(s)
 }
 
 #[cfg(test)]
@@ -1151,6 +1148,8 @@ mod tests {
         assert_eq!(say("Unrecognized archive format"), "The file is damaged or isn't a comic, so nothing was copied for it");
         assert_eq!(say("Access failed (os error 32)"), "Another program has it open");
         assert_eq!(say("Write failed (os error 112)"), "The drive is full");
+        assert_eq!(say("Couldn't open it: Access is denied. (os error 5)"), "Windows didn't allow it. The file may be read-only, or open in another program");
+        assert_eq!(say("os error 2"), "os error 2");
         assert_eq!(say("Something else"), "Something else");
     }
 }
