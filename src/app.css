@@ -296,6 +296,24 @@ img {
   background: var(--strong);
   transform: translateY(-1px);
 }
+/* Read and Resume: outlined, solid only while the pointer is on it. */
+.btn.play,
+.btn.next {
+  border: 1px solid var(--field-edge);
+  background: rgb(var(--fg) / 0.06);
+  color: var(--text);
+  transition:
+    transform var(--normal) var(--ease),
+    background var(--normal),
+    color var(--normal),
+    border-color var(--normal);
+}
+.btn.play:hover,
+.btn.next:hover {
+  border-color: var(--text);
+  background: var(--text);
+  color: var(--bg);
+}
 
 /* A box's main action, in the row along its bottom: solid, an icon and its words. */
 .pill {
