@@ -136,7 +136,7 @@
   ];
   // The little app in each theme's picture: its page, side panel, a line of text and four covers.
   const PAINT = {
-    dark: { bg: "#1d1b19", side: "#141210", text: "#ececec" },
+    dark: { bg: "#1a1b1d", side: "#121315", text: "#ececec" },
     light: { bg: "#ebe5da", side: "#e0d9cb", text: "#1a1815" },
   };
   const COVERS = ["#8a3b2e", "#c9a23a", "#3d5a8c", "#6c7a3a"];
