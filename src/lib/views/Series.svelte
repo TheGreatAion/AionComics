@@ -1766,27 +1766,14 @@
     font-size: 13px;
   }
 
-  /* Read next: a small cover and what it opens, outlined until the pointer is on it. */
+  /* Read next: a small cover and what it opens (outlined until the pointer is on it, in app.css). */
   .btn.next {
     display: inline-flex;
     align-items: center;
     gap: 12px;
     margin-right: 14px;
     padding: 6px 22px 6px 14px;
-    border: 1px solid var(--field-edge);
-    background: var(--raised);
-    color: var(--text);
     text-align: left;
-    transition:
-      transform var(--normal) var(--ease),
-      background var(--normal),
-      color var(--normal),
-      border-color var(--normal);
-  }
-  .btn.next:hover {
-    border-color: var(--text);
-    background: var(--text);
-    color: var(--bg);
   }
   .nc {
     flex: none;
