@@ -1,0 +1,300 @@
+//! The reader: opening books, panels for Guided View, your place and bookmarks, and saving pages.
+
+use crate::*;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReaderInfo {
+    comic: db::ComicCard,
+    page_count: usize,
+    start_page: usize,
+    prev_id: Option<i64>,
+    next: Option<db::ComicCard>,
+    bookmarks: Vec<i64>,
+    /// Opened from outside the library: progress, bookmarks and panel edits aren't kept.
+    external: bool,
+    /// Reads right to left: manga, unless YACReader says it's left-to-right manga or a webtoon.
+    rtl: bool,
+    /// A webtoon, as YACReader says: one long strip, read scrolling.
+    webtoon: bool,
+    /// The panel the book was left on in Guided View.
+    guided_spot: Option<db::GuidedSpot>,
+    /// Where its chapters start, when its pages say.
+    chapters: Vec<chapters::Chapter>,
+}
+
+/// Open a file or folder picked from disk. Books inside the library open as themselves.
+#[tauri::command]
+pub(crate) fn open_path(state: State<Shared>, path: String) -> CmdResult<i64> {
+    let path = PathBuf::from(path);
+    if let Some(rel) = state.library_rel(&path)
+        && let Some(id) = db::comic_id_by_path(&state.conn.lock().unwrap(), &rel).map_err(err)? {
+        return Ok(id);
+    }
+    archive::list(&path).map_err(err)?;
+    let mut ext = state.external.lock().unwrap();
+    ext.push(path);
+    Ok(-(ext.len() as i64))
+}
+
+pub(crate) fn page_ext(mime: &str) -> &'static str {
+    match mime {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "jpg",
+    }
+}
+
+/// Save one page to a file the user picked.
+#[tauri::command]
+pub(crate) async fn save_page(state: State<'_, Shared>, id: i64, page: usize, dest: String) -> CmdResult<()> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
+        let dest = PathBuf::from(dest);
+        state.guard_outside_library(&dest)?;
+        let (path, _) = state.comic_path(id)?;
+        let (bytes, _) = state.archives.page(id, &path, page)?;
+        std::fs::write(&dest, bytes)?;
+        Ok(())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Save pages `from..=to` (0-based) into a folder. Returns how many were written.
+#[tauri::command]
+pub(crate) async fn extract_pages(state: State<'_, Shared>, id: i64, from: usize, to: usize, dir: String) -> CmdResult<usize> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<usize> {
+        let dir = PathBuf::from(dir);
+        state.guard_outside_library(&dir.join("page"))?;
+        let (path, _) = state.comic_path(id)?;
+        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "page".into());
+        let mut n = 0;
+        for i in from..=to {
+            let (bytes, mime) = state.archives.page(id, &path, i)?;
+            std::fs::write(dir.join(format!("{stem} - {:03}.{}", i + 1, page_ext(mime))), bytes)?;
+            n += 1;
+        }
+        Ok(n)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn toggle_bookmark(state: State<Shared>, id: i64, page: i64) -> CmdResult<bool> {
+    if id < 0 {
+        return Err("Bookmarks are kept for books in your library.".into());
+    }
+    db::toggle_bookmark(&state.conn.lock().unwrap(), id, page, scan::now()).map_err(err)
+}
+
+/// Replace a page's panels with hand-edited ones; `None` goes back to automatic detection.
+#[tauri::command]
+pub(crate) fn set_user_panels(state: State<Shared>, id: i64, page: i64, panels: Option<Vec<panels::Panel>>) -> CmdResult<()> {
+    if id < 0 {
+        return Err("Panel edits are kept for books in your library.".into());
+    }
+    let json = panels.map(|p| serde_json::to_string(&p)).transpose().map_err(err)?;
+    db::set_user_panels(&state.conn.lock().unwrap(), id, page, json.as_deref()).map_err(err)
+}
+
+/// A book opened from disk: named after its file, no series, no progress.
+pub(crate) fn external_card(path: &Path, id: i64, pages: usize) -> db::ComicCard {
+    db::ComicCard {
+        id,
+        label: String::new(),
+        title: None,
+        year: None,
+        series_id: 0,
+        series_name: path
+            .file_stem()
+            .or(path.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        current_page: 0,
+        num_pages: Some(pages as i64),
+        read: false,
+        is_manga: false,
+        cover_ratio: None,
+        last_read_at: None,
+        cover_color: None,
+        edition: None,
+        format: None,
+        collects: None,
+        after: None,
+        rating: None,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option<u32>) -> CmdResult<ReaderInfo> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<ReaderInfo> {
+        let (path, _) = state.comic_path(id)?;
+        let listing = state.archives.listing(id, &path)?;
+        let n = listing.pages.len();
+        anyhow::ensure!(n > 0, "No pages found in this book");
+        let chapters = chapters::find(&listing.pages);
+        if id < 0 {
+            let comic = external_card(&path, id, n);
+            return Ok(ReaderInfo {
+                comic,
+                page_count: n,
+                start_page: 0,
+                prev_id: None,
+                next: None,
+                bookmarks: vec![],
+                external: true,
+                rtl: false,
+                webtoon: false,
+                guided_spot: None,
+                chapters,
+            });
+        }
+        let conn = state.conn.lock().unwrap();
+        let comic = db::card_by_id(&conn, id)?;
+        let (prev_id, next_id) = db::neighbors(&conn, id)?;
+        let next = next_id.map(|n| db::card_by_id(&conn, n)).transpose()?;
+        let start = if comic.read { 0 } else { (comic.current_page.max(0) as usize).min(n - 1) };
+        let bookmarks = db::bookmarks(&conn, id)?;
+        let guided_spot = db::guided_spot(&conn, id)?;
+        let facts = db::reading_facts(&conn, id)?;
+        drop(conn);
+        // Long pages only matter, and are only looked at once, when nothing else has said how it reads.
+        let unsaid = facts.said.is_none();
+        let tall = match facts.tall {
+            Some(tall) => tall,
+            None if unsaid => {
+                let tall = facts.cover_ratio.is_some_and(|r| r >= 2.0) || state.archives.pages_look_tall(id, &path);
+                db::set_tall(&state.conn.lock().unwrap(), id, tall)?;
+                tall
+            }
+            None => false,
+        };
+        let (rtl, webtoon) = db::reads_as(facts.said.as_deref(), tall, comic.is_manga);
+        // The page you open on is asked for next: the background work waits for it (see
+        // warm::YIELD_MS) rather than race it to the drive.
+        state.last_page.store(now_ms(), Ordering::SeqCst);
+        warm::start(&state, id, n, start, screen);
+        let s = state.clone();
+        std::thread::spawn(move || tidy_cache(&s, Some(id)));
+        Ok(ReaderInfo { comic, page_count: n, start_page: start, prev_id, next, bookmarks, external: false, rtl, webtoon, guided_spot, chapters })
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// A book that wouldn't open: what's known about it without opening it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BookTrouble {
+    title: String,
+    file_name: String,
+    /// "drive": the comics folder itself is gone. "missing": the file is. "damaged": it's there, but
+    /// can't be read as a comic.
+    kind: &'static str,
+    /// Whether Explorer has something to show.
+    can_show: bool,
+    next: Option<db::ComicCard>,
+}
+
+#[tauri::command(async)]
+pub(crate) fn book_trouble(state: State<Shared>, id: i64) -> CmdResult<BookTrouble> {
+    let (path, _) = state.comic_path(id).map_err(err)?;
+    let file_name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let there = path.exists();
+    let kind = match (there, id > 0 && state.root().is_none_or(|r| !r.exists())) {
+        (true, _) => "damaged",
+        (false, true) => "drive",
+        (false, false) => "missing",
+    };
+    if id < 0 {
+        return Ok(BookTrouble { title: file_name.clone(), file_name, kind, can_show: there, next: None });
+    }
+    let conn = state.conn.lock().unwrap();
+    let c = db::card_by_id(&conn, id).map_err(err)?;
+    let (_, next) = db::neighbors(&conn, id).map_err(err)?;
+    let next = next.map(|n| db::card_by_id(&conn, n)).transpose().map_err(err)?;
+    let title = [c.series_name.trim(), c.label.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    Ok(BookTrouble { title, file_name, kind, can_show: there, next })
+}
+
+/// In Guided View: work out the book's panels in the background, from page `from` on.
+#[tauri::command]
+pub(crate) fn panels_ahead(state: State<'_, Shared>, id: i64, from: usize, rtl: bool) {
+    warm::panels_ahead(state.inner(), id, rtl, from);
+}
+
+#[tauri::command]
+pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rtl: bool) -> CmdResult<Vec<panels::Panel>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<panels::Panel>> {
+        // Covers are splash pages; guided view just shows them whole.
+        if id > 0
+            && let Some(json) = db::user_panels(&state.conn.lock().unwrap(), id, page)? {
+            return Ok(serde_json::from_str(&json)?);
+        }
+        if page == 0 {
+            return Ok(vec![]);
+        }
+        // The panels of a page are the same whichever way it is read; only their order differs.
+        // So they are found and kept once, as read left to right, and put in order for the other.
+        let turned = |found: Vec<panels::Panel>| if rtl { panels::reorder(found, true) } else { found };
+        if id < 0 {
+            if let Some(found) = state.outside_panels.lock().unwrap().get(&(id, page)) {
+                return Ok(turned(found.clone()));
+            }
+            let (path, _) = state.comic_path(id)?;
+            let (bytes, _) = state.archives.page(id, &path, page as usize)?;
+            let found = panels::detect(&bytes, false)?;
+            let mut kept = state.outside_panels.lock().unwrap();
+            if kept.len() >= 4000 {
+                kept.clear();
+            }
+            kept.insert((id, page), found.clone());
+            return Ok(turned(found));
+        }
+        let cached = db::cached_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION)?;
+        if let Some(json) = cached {
+            return Ok(turned(serde_json::from_str(&json)?));
+        }
+        let (path, _) = state.comic_path(id)?;
+        let (bytes, _) = state.archives.page(id, &path, page as usize)?;
+        let found = panels::detect(&bytes, false)?;
+        let json = serde_json::to_string(&found)?;
+        // Not kept (the database busy with a long scan, say) only means they are found again next
+        // time: no reason to show the page without its panels now.
+        if let Err(e) = db::store_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION, &json) {
+            eprintln!("panels of book {id} page {page} not kept: {e}");
+        }
+        Ok(turned(found))
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn save_progress(state: State<Shared>, id: i64, page: i64, page_count: i64) -> CmdResult<()> {
+    if id < 0 {
+        return Ok(());
+    }
+    let conn = state.conn.lock().unwrap();
+    let now = scan::now();
+    db::set_progress(&conn, id, page, page_count, now).map_err(err)?;
+    stats::record(&conn, id, page, page_count, now).map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn save_guided_spot(state: State<Shared>, id: i64, spot: Option<db::GuidedSpot>) -> CmdResult<()> {
+    if id < 0 {
+        return Ok(());
+    }
+    db::set_guided_spot(&state.conn.lock().unwrap(), id, spot.as_ref()).map_err(err)
+}
