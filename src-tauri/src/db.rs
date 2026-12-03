@@ -70,8 +70,30 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-/// Columns added after the first release of the schema.
+/// Changes to the database after its first shape, in order. Each runs once, and the database
+/// keeps count of how many have (SQLite's user_version), so opening it costs one look. New
+/// changes go at the end as a new step; a step that has shipped is never changed or reordered.
+const STEPS: &[fn(&Connection) -> Result<()>] = &[to_1_4];
+
 fn migrate(conn: &Connection) -> Result<()> {
+    let version = |c: &Connection| -> Result<usize> { Ok(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?.max(0) as usize) };
+    if version(conn)? >= STEPS.len() {
+        return Ok(());
+    }
+    // One window at a time: another may be making the same changes right now.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    // A database from a newer AionComics is left as it is: its later steps only ever add things.
+    for (i, step) in STEPS.iter().enumerate().skip(version(&tx)?) {
+        step(&tx)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Step 1: everything added up to version 1.4, from any earlier version. Every part checks for
+/// itself, since databases from before the steps were counted come here at different points.
+fn to_1_4(conn: &Connection) -> Result<()> {
     // How a series reads when you've said ("comic", "manga", "webtoon"); otherwise it's worked out.
     if !conn.prepare("SELECT 1 FROM pragma_table_info('series') WHERE name='reading'")?.exists([])? {
         conn.execute("ALTER TABLE series ADD COLUMN reading TEXT", [])?;
@@ -233,8 +255,10 @@ fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Every step again, as on a database that has had none.
 #[cfg(test)]
 pub fn migrate_for_tests(conn: &Connection) -> Result<()> {
+    conn.pragma_update(None, "user_version", 0)?;
     migrate(conn)
 }
 
@@ -2646,5 +2670,47 @@ mod real_stories {
                 h.characters.iter().map(|n| (&n.name, n.books)).collect::<Vec<_>>(),
                 h.arcs.iter().map(|n| (&n.name, n.books)).collect::<Vec<_>>());
         }
+    }
+}
+
+#[cfg(test)]
+mod steps {
+    use super::*;
+
+    fn version(conn: &Connection) -> i64 {
+        conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn each_step_runs_once_and_is_counted() {
+        let dir = std::env::temp_dir().join(format!("aion-db-steps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+
+        // A database from before the steps were counted: the first shape, nothing added since.
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(SCHEMA).unwrap();
+            conn.execute("INSERT INTO collections(id, name) VALUES(1, 'Marvel')", []).unwrap();
+        }
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), STEPS.len() as i64);
+        assert!(conn.prepare("SELECT 1 FROM pragma_table_info('comics') WHERE name='cover_color'").unwrap().exists([]).unwrap());
+        assert!(conn.prepare("SELECT 1 FROM sqlite_master WHERE name='jobs'").unwrap().exists([]).unwrap());
+        assert_eq!(conn.query_row("SELECT name FROM collections", [], |r| r.get::<_, String>(0)).unwrap(), "Marvel");
+        drop(conn);
+
+        // Opened again: nothing to do, and nothing lost.
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), STEPS.len() as i64);
+
+        // From a newer AionComics, with steps this one doesn't know: left as it is.
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(conn);
+        let conn = open(&path).unwrap();
+        assert_eq!(version(&conn), 99);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
