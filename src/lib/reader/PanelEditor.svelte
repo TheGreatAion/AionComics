@@ -2,6 +2,7 @@
   import { api, pageUrl, type Panel } from "$lib/api";
   import { untrack } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { modal } from "$lib/modal";
   import type { Ctl } from "./ctl.svelte";
 
   let { c, onsaved }: { c: Ctl; onsaved: () => void } = $props();
@@ -342,7 +343,7 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-<div class="editor" role="dialog" tabindex="-1" aria-label="Edit panels" onpointermove={move} onpointerup={end}>
+<div class="editor" role="dialog" aria-modal="true" tabindex="-1" aria-label="Edit panels" use:modal onpointermove={move} onpointerup={end}>
   <div class="frame-wrap" bind:clientWidth={ww} bind:clientHeight={wh}>
     <div
       class="frame"

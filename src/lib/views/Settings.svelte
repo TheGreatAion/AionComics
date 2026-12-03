@@ -929,7 +929,7 @@
   /* Two columns, each a stack, so a short section leaves no hole beside a long one. */
   .cols {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
     gap: 0 56px;
     margin: 0 var(--pad);
   }
@@ -1218,7 +1218,7 @@
   }
   .keys {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
     gap: 0 40px;
   }
   .k {

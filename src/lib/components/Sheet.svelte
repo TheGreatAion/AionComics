@@ -9,6 +9,7 @@
   // handling (some step back before they close); clicking the dimmed page around it closes it.
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
+  import { modal } from "$lib/modal";
 
   let {
     label,
@@ -49,7 +50,7 @@
 </script>
 
 <div class="scrim" class:top role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
-  <div class="sheet {size}" class:tall role="dialog" aria-modal="true" aria-label={label}>
+  <div class="sheet {size}" class:tall role="dialog" aria-modal="true" aria-label={label} use:modal>
     <div class="caption">{caption}</div>
     <button class="ico x" title="{closeTitle} (Esc)" aria-label={closeTitle} onclick={onclose}><Icon name="close" size={16} /></button>
     {#if head || title}

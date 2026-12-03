@@ -94,6 +94,13 @@ export async function undoableWith<T>(text: string, change: () => Promise<T>, re
   holdUndo(false);
 }
 
+/** Something you did didn't work: said in the same bar, with no Undo. */
+export function sayTrouble(why: string) {
+  undo.text = why;
+  undo.run = null;
+  holdUndo(false);
+}
+
 export function takeBack() {
   const run = undo.run;
   dropUndo();
@@ -109,7 +116,7 @@ export function dropUndo() {
 /** The pointer over the bar keeps it up. */
 export function holdUndo(hold: boolean) {
   clearTimeout(undoTimer);
-  if (!hold && undo.run) undoTimer = setTimeout(dropUndo, UNDO_MS);
+  if (!hold && undo.text) undoTimer = setTimeout(dropUndo, UNDO_MS);
 }
 
 export const reader = $state({
