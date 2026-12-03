@@ -961,3 +961,196 @@ fn plain(e: &anyhow::Error) -> String {
     }
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A comics folder with a few books, scanned into its own database.
+    fn setup(name: &str) -> (PathBuf, PathBuf, Connection) {
+        let base = std::env::temp_dir().join(format!("aion-jobs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Comics");
+        for f in ["Marvel/Thor/Thor 001.cbz", "Marvel/Thor/Thor 002.cbz", "Marvel/Thoroughbred/Thoroughbred 001.cbz", "Saga/Saga 001.cbz"] {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), b"PK").unwrap();
+        }
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap();
+        (base, root, conn)
+    }
+    fn state(c: &Connection, id: i64) -> String {
+        c.query_row("SELECT state FROM jobs WHERE id=?1", [id], |r| r.get(0)).unwrap()
+    }
+    fn set(c: &Connection, id: i64, state: &str) {
+        c.execute("UPDATE jobs SET state=?2 WHERE id=?1", params![id, state]).unwrap();
+    }
+    fn delete_job(c: &Connection) -> i64 {
+        queue(c, "Delete", &Spec::Delete { books: vec![], files: vec!["a".into(), "b".into()], folders: vec![], bytes: 10 }).unwrap()
+    }
+    fn add_items(n: usize) -> Vec<AddItem> {
+        (0..n)
+            .map(|i| AddItem { from: Source::File(format!("C:/in/{i}.cbz").into()), dest: format!("Saga/Saga 00{i}.cbz"), size: 5, replace: false, origin: String::new(), old: None })
+            .collect()
+    }
+
+    #[test]
+    fn a_crash_cleans_up_only_its_own_unfinished_file() {
+        let (base, root, c) = setup("recover");
+        let ours = root.join("Saga/Saga 002.cbz.aion-part");
+        let staged = root.join("Saga/Saga 001.cbz.aion-new");
+        let not_ours = root.join("Saga/Saga 001.cbz");
+        let outside = base.join("elsewhere.aion-part");
+        for p in [&ours, &staged, &outside] {
+            std::fs::write(p, b"half").unwrap();
+        }
+        let jobs: Vec<i64> = [&ours, &staged, &not_ours, &outside]
+            .iter()
+            .map(|p| {
+                let id = delete_job(&c);
+                c.execute("UPDATE jobs SET state='running', part=?2 WHERE id=?1", params![id, p.to_string_lossy()]).unwrap();
+                id
+            })
+            .collect();
+        let finished = delete_job(&c);
+        set(&c, finished, "done");
+
+        assert_eq!(recover(&c, Some(&root)).unwrap(), jobs);
+        assert!(!ours.exists() && !staged.exists(), "the half-written copies are gone");
+        assert!(not_ours.exists(), "a book's own file is never taken for a leftover");
+        assert!(outside.exists(), "nothing outside the comics folder is touched");
+        for id in jobs {
+            assert_eq!(state(&c, id), "stopped");
+        }
+        assert_eq!(state(&c, finished), "done");
+        // Without the comics folder (its drive not answering) nothing is deleted, but jobs still stop.
+        let id = delete_job(&c);
+        std::fs::write(&ours, b"half").unwrap();
+        c.execute("UPDATE jobs SET part=?2 WHERE id=?1", params![id, ours.to_string_lossy()]).unwrap();
+        assert_eq!(recover(&c, None).unwrap(), vec![id]);
+        assert!(ours.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn try_again_takes_only_the_books_that_failed() {
+        let (base, _, c) = setup("retry");
+        let id = queue(&c, "Adding 3", &Spec::Add { items: add_items(3), originals: vec!["C:/in".into()] }).unwrap();
+        let note = |item| Note { name: "x".into(), why: "y".into(), path: None, item: Some(item) };
+        let out = Outcome { added: 1, failed: vec![note(0), note(2)], ..Default::default() };
+        c.execute("UPDATE jobs SET state='done', result=?2 WHERE id=?1", params![id, serde_json::to_string(&out).unwrap()]).unwrap();
+
+        let again = retry(&c, id).unwrap();
+        let (spec, total, bytes): (String, i64, i64) = c.query_row("SELECT spec, total, total_bytes FROM jobs WHERE id=?1", [again], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        let Spec::Add { items, originals } = serde_json::from_str(&spec).unwrap() else { panic!("not an add") };
+        assert_eq!(items.iter().map(|i| i.dest.as_str()).collect::<Vec<_>>(), ["Saga/Saga 000.cbz", "Saga/Saga 002.cbz"]);
+        assert_eq!(originals, ["C:/in"]);
+        assert_eq!((total, bytes), (2, 10));
+        assert_eq!(state(&c, again), "queued");
+        // Nothing failed: nothing to try.
+        assert!(retry(&c, again).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn carry_on_and_let_go_only_from_the_right_states() {
+        let (base, _, c) = setup("states");
+        for (from, resumed, dismissed) in [
+            ("stopped", "queued", "cancelled"),
+            ("paused", "queued", "cancelled"),
+            ("failed", "queued", "failed"),
+            ("waiting", "waiting", "cancelled"),
+            ("running", "running", "running"),
+            ("done", "done", "done"),
+        ] {
+            let id = delete_job(&c);
+            set(&c, id, from);
+            resume(&c, id).unwrap();
+            assert_eq!(state(&c, id), resumed, "carry on from {from}");
+            set(&c, id, from);
+            dismiss(&c, id).unwrap();
+            assert_eq!(state(&c, id), dismissed, "let go from {from}");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn undo_puts_back_bins_and_moves_newest_first_and_only_once() {
+        let (base, root, c) = setup("undo");
+        let job = delete_job(&c);
+        let p = root.join("Saga/Saga 001.cbz");
+        let first = log(&c, job, "binned", &p, None, Some(2), &[1]).unwrap();
+        log(&c, job, "added", &p, None, Some(2), &[]).unwrap();
+        let moved = log(&c, job, "moved", &p, Some(&root.join("Saga 001.cbz")), None, &[]).unwrap();
+        assert_eq!(undoable(&c, job).unwrap(), vec![moved, first]);
+
+        let out = Outcome { binned: 1, log: vec![first, moved], ..Default::default() };
+        c.execute("UPDATE jobs SET state='done', finished=?2, result=?3 WHERE id=?1", params![job, now(), serde_json::to_string(&out).unwrap()]).unwrap();
+        let view = |c: &Connection| views(c).unwrap().into_iter().find(|v| v.id == job).unwrap();
+        assert!(view(&c).can_undo);
+        c.execute("UPDATE file_log SET undone=1 WHERE id=?1", [first]).unwrap();
+        assert!(!view(&c).can_undo, "once part of it is put back, Undo is gone");
+        assert_eq!(undoable(&c, job).unwrap(), vec![moved]);
+        c.execute("UPDATE file_log SET undone=1 WHERE id=?1", [moved]).unwrap();
+        assert!(queue_undo_job(&c, &Control::default(), job, "Undo").is_err(), "nothing left to undo");
+
+        // A job that stopped partway is let go, then undone.
+        let stopped = delete_job(&c);
+        set(&c, stopped, "stopped");
+        let undo = queue_undo_job(&c, &Control::default(), stopped, "Undo").unwrap();
+        assert_eq!(state(&c, stopped), "cancelled");
+        let spec: String = c.query_row("SELECT spec FROM jobs WHERE id=?1", [undo], |r| r.get(0)).unwrap();
+        assert!(matches!(serde_json::from_str(&spec).unwrap(), Spec::Undo { job: Some(j), .. } if j == stopped));
+
+        // An add can't be undone from the panel, and jobs finished over a day ago drop off it.
+        let add = queue(&c, "Adding", &Spec::Add { items: add_items(1), originals: vec![] }).unwrap();
+        c.execute("UPDATE jobs SET state='done', finished=?2, result=?3 WHERE id=?1", params![add, now(), serde_json::to_string(&out).unwrap()]).unwrap();
+        c.execute("UPDATE file_log SET undone=0", []).unwrap();
+        assert!(!views(&c).unwrap().into_iter().find(|v| v.id == add).unwrap().can_undo);
+        c.execute("UPDATE jobs SET finished=?2 WHERE id=?1", params![add, now() - 2 * 86_400]).unwrap();
+        assert!(views(&c).unwrap().iter().all(|v| v.id != add));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_database_follows_a_move() {
+        let (base, _, c) = setup("moved");
+        let rel = |sql: &str, key: &str| -> Vec<String> {
+            let mut st = c.prepare(sql).unwrap();
+            st.query_map([key], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let thor: i64 = c.query_row("SELECT id FROM series WHERE rel_path='Marvel/Thor'", [], |r| r.get(0)).unwrap();
+        moved_in_db(&c, &MoveItem { book: None, series: Some(thor), from: "Marvel/Thor".into(), to: "DC/Thor".into() }).unwrap();
+        assert_eq!(rel("SELECT rel_path FROM series WHERE rel_path LIKE ?1", "DC/%"), ["DC/Thor"]);
+        assert_eq!(rel("SELECT rel_path FROM comics WHERE rel_path LIKE ?1 ORDER BY rel_path", "DC/%"), ["DC/Thor/Thor 001.cbz", "DC/Thor/Thor 002.cbz"]);
+        assert_eq!(
+            rel("SELECT rel_path FROM comics WHERE rel_path LIKE ?1", "Marvel/%"),
+            ["Marvel/Thoroughbred/Thoroughbred 001.cbz"],
+            "a folder whose name only starts the same stays put"
+        );
+        let saga: i64 = c.query_row("SELECT id FROM comics WHERE rel_path='Saga/Saga 001.cbz'", [], |r| r.get(0)).unwrap();
+        moved_in_db(&c, &MoveItem { book: Some(saga), series: None, from: "Saga/Saga 001.cbz".into(), to: "Saga/Saga 1.cbz".into() }).unwrap();
+        assert_eq!(rel("SELECT rel_path FROM comics WHERE id=?1", &saga.to_string()), ["Saga/Saga 1.cbz"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_summary_counts_books_per_series() {
+        let mut out = Outcome::default();
+        for f in ["DC/Saga", "Manga/Kingdom", "DC/Saga"] {
+            out.went(f.into());
+        }
+        assert_eq!(out.folders, ["DC/Saga", "Manga/Kingdom"]);
+        assert_eq!(out.places, ["DC › Saga", "Manga › Kingdom"]);
+        assert_eq!(out.counts, [2, 1]);
+    }
+
+    #[test]
+    fn errors_read_as_sentences() {
+        let say = |s: &str| plain(&anyhow::anyhow!(s.to_string()));
+        assert_eq!(say("Unrecognized archive format"), "The file is damaged or isn't a comic, so nothing was copied for it");
+        assert_eq!(say("Access failed (os error 32)"), "Another program has it open");
+        assert_eq!(say("Write failed (os error 112)"), "The drive is full");
+        assert_eq!(say("Something else"), "Something else");
+    }
+}
