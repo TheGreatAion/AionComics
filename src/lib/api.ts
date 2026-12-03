@@ -946,6 +946,43 @@ export function plainText(html: string | null): string {
   return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
+/** Comic Vine often opens a blurb in capitals ("ABSOLUTE SCARECROW EMERGES FROM…"). A run of
+ *  shouted words is set in sentence case, keeping the capitals of names: those in `names` (the
+ *  series, its people and characters), those written with capitals elsewhere in the text, single
+ *  letters, and abbreviations with no vowel ("GCPD"). */
+export function calmCaps(text: string, names: string[] = []): string {
+  const known = new Map<string, string>();
+  // "The Joker" doesn't make every "the" a name.
+  const small = /^(a|an|and|as|at|but|by|for|from|in|into|of|on|or|the|to|with)$/;
+  for (const n of names) for (const w of n.match(/[A-Z][a-z][\p{L}]*/gu) ?? []) if (!small.test(w.toLowerCase())) known.set(w.toLowerCase(), w);
+  // Mid-sentence only, so a capital that just starts a sentence isn't taken for a name.
+  for (const w of text.match(/(?<=[a-z,;]\s)[A-Z][a-z][\p{L}]*/gu) ?? []) if (!small.test(w.toLowerCase())) known.set(w.toLowerCase(), w);
+  const RUN = /(?:\b[A-Z0-9][A-Z0-9'’-]*\b[\s,.:;!?…"()-]*){4,}/g;
+  // A word in capitals outside the shouting is a name set that way ("the ARK M facility").
+  for (const w of text.replace(RUN, " ").match(/\b[A-Z]{2,}\b/g) ?? []) if (!small.test(w.toLowerCase())) known.set(w.toLowerCase(), w);
+  return text.replace(RUN, (run, at: number) => {
+    if ((run.match(/\b[A-Z]{3,}/g) ?? []).length < 3) return run;
+    let start = at === 0 || /[.!?…]["')\s]*$/.test(text.slice(0, at));
+    return run.replace(/[A-Z0-9][A-Z0-9'’-]*|[.!?…]/g, (w) => {
+      if (/^[.!?…]$/.test(w)) {
+        start = true;
+        return w;
+      }
+      const first = start;
+      start = false;
+      const base = w.replace(/['’]S$/, "");
+      const tail = w.slice(base.length).toLowerCase();
+      let out = known.get(base.toLowerCase());
+      if (!out) {
+        if ((base.length === 1 && base !== "A") || (/^[A-Z]{2,4}$/.test(base) && !/[AEIOUY]/.test(base))) out = base;
+        else out = base.toLowerCase();
+      }
+      if (first) out = out.charAt(0).toUpperCase() + out.slice(1);
+      return out + tail;
+    });
+  });
+}
+
 /** A Comic Vine story or biography as paragraphs of plain text: headings, pictures, tables and
  *  lists left out, at most `most` paragraphs. */
 export function paragraphs(html: string | null, most = 6): string[] {
