@@ -44,7 +44,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// A row as JSON, every column, so it can be put back exactly.
 fn row_json(conn: &Connection, table: &str, id: i64) -> Result<Option<String>> {
     let mut st = conn.prepare(&format!("SELECT * FROM {table} WHERE id=?1"))?;
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(str::to_string).collect();
     let row = st
         .query_row([id], |r| {
             let mut m = serde_json::Map::new();
