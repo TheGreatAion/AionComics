@@ -834,7 +834,7 @@
     position: relative;
     margin: 64px var(--pad) 0;
     padding: 40px 28px 26px;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
     display: flex;
     flex-wrap: wrap;
