@@ -134,10 +134,10 @@
   color-scheme: light;
 }
 /* The frame of a box or page title panel, and the caption boxes on its corner. On the dark theme
-   a dim line and dark captions with light lettering (black would vanish, cream glares); on Paper,
+   a near-white line and dark captions with light lettering (black would vanish); on Paper,
    ink and paper. Set on the page only, so inked panels keep the page's. */
 :root {
-  --panel-line: #6f675d;
+  --panel-line: #d9d4cb;
   --caption-bg: #2f2c28;
   --caption-ink: var(--text);
   --caption-gray: var(--text-2);
