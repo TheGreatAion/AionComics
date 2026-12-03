@@ -134,7 +134,7 @@
 <aside class:open={side.open} inert={!side.open} aria-label="Library">
   <!-- The panel's top is the window's top: where the app's name sits, and where it's dragged from. -->
   <div class="top" data-tauri-drag-region>
-    <button class="ico" title="Hide the side panel (Ctrl B)" aria-label="Hide the side panel" onclick={toggleSide}>
+    <button class="ico" title="Hide the side panel (Ctrl+B)" aria-label="Hide the side panel" onclick={toggleSide}>
       <Icon name="sidebar" size={17} />
     </button>
     <button class="mark" onclick={() => nav.root({ name: "home" })}>AionComics</button>

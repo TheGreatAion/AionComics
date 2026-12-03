@@ -227,7 +227,7 @@
       <input bind:this={input} bind:value={q} onkeydown={onkey} aria-label="Search" placeholder="Series, book, creator, character, arc" spellcheck="false" />
       <span class="fine hint">
         {#if found}{total.toLocaleString()} found<span class="keys"> ·</span>{/if}
-        <span class="keys">↑↓ ↵ esc</span>
+        <span class="keys">↑↓ ↵ Esc</span>
       </span>
       <button class="ico" title="Close (Esc)" aria-label="Close" onclick={() => (search.open = false)}><Icon name="close" /></button>
     </header>

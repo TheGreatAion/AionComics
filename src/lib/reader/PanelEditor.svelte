@@ -310,7 +310,7 @@
       picked = [];
       past = [];
       load();
-      c.say("Back to the detected panels");
+      c.say("Back to the panels AionComics found");
     } catch (e) {
       c.say(String(e));
     }
@@ -445,7 +445,7 @@
       >
         <Icon name="order" size={18} />
       </button>
-      <button class="ico" title="Reset to detected" aria-label="Reset to detected" onclick={reset}><Icon name="undo" size={17} /></button>
+      <button class="ico" title="Start over from the panels AionComics found" aria-label="Start over" onclick={reset}><Icon name="undo" size={17} /></button>
       <button class="ico" title="Cancel (Esc)" aria-label="Cancel" onclick={() => (c.overlay = null)}><Icon name="close" size={16} /></button>
       <button class="btn" onclick={save} disabled={loading}>{dirty ? "Save" : "Done"}</button>
     </div>
