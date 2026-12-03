@@ -108,10 +108,13 @@ const drawerAt = await q(`(() => { const d = document.querySelector(".drawer"); 
 ok("details after the whole row", drawerAt === "0 true", drawerAt);
 await away();
 await c.check("A3 details with ghosts");
-// The series' story arcs: a card under its name, a heading where it starts among the covers.
-const card = await q(`document.querySelector(".arcs .arc-card")?.innerText.replace(/\\s+/g, " ").trim()`);
-ok("a card for the arc", card === "The Zoo #1 to #2 Reading · 1 of 2", card);
-ok("says how many are in one", /2 of 2 issues are in one/.test(await q(`document.querySelector(".arcs-h").textContent`)));
+// The series' story arcs: bracketed under the run, a heading where each starts among the covers.
+const card = await q(`document.querySelector(".runmap .bracket")?.innerText.replace(/\\s+/g, " ").trim()`);
+ok("a bracket for the arc", card === "The Zoo 1 of 2 read", card);
+const blocks = await q(`document.querySelectorAll(".runmap .blocks i").length + " " + document.querySelectorAll(".runmap .blocks i.n").length`);
+ok("a block for each book, the next one ringed", blocks === "2 1", blocks);
+const nextBtn = await q(`document.querySelector(".btn.next")?.innerText.replace(/\\s+/g, " ").trim()`);
+ok("a Read next button", /^(Read|Continue) #2/.test(nextBtn), nextBtn);
 const head = await q(`document.querySelector("nav.gallery .arc-head")?.innerText.replace(/\\s+/g, " ").trim()`);
 ok("a heading where it starts", head === "The Zoo #1 to #2 · 1 of 2 read Reading order ›", head);
 ok("the heading comes after the ghost before it", await q(`(() => { const h = document.querySelector(".arc-head"); return h.previousElementSibling?.classList.contains("ghost") && h.nextElementSibling?.dataset.book === "${sb[0].id}"; })()`));
@@ -126,9 +129,9 @@ await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
 await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
 await wait(500);
 ok("and stays hidden", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
-await q(`document.querySelector(".arcs .arc-card").click(); 1`);
+await q(`document.querySelector(".runmap .bracket").click(); 1`);
 await until(() => q(`!!document.querySelector(".arc .order .part")`), 10000);
-ok("the card opens the arc's reading order", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");
+ok("the bracket opens the arc's reading order", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");
 await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
 await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
 await wait(500);
@@ -151,8 +154,8 @@ await c.clickText('[role=dialog][aria-label="Story arc"] .foot .pill', "Name it"
 await until(() => q(`!document.querySelector('[role=dialog][aria-label="Story arc"]')`), 5000);
 const m2 = await inv("comic_meta", { id: sb[1].id });
 ok("saved as part 2 of 2, by hand", m2.fields.story_arc === "Agent of the Shinigami" && m2.fields.arc_number === "2" && m2.fields.arc_count === "2" && m2.edited.includes("story_arc"), JSON.stringify([m2.fields.story_arc, m2.fields.arc_number, m2.fields.arc_count]));
-await until(() => q(`/Agent of the Shinigami/.test(document.querySelector(".arcs")?.textContent ?? "")`), 5000);
-ok("the series shows it", /Agent of the Shinigami/.test(await q(`document.querySelector(".arcs")?.textContent ?? ""`)));
+await until(() => q(`/Agent of the Shinigami/.test(document.querySelector(".runmap")?.textContent ?? "")`), 5000);
+ok("the series shows it", /Agent of the Shinigami/.test(await q(`document.querySelector(".runmap")?.textContent ?? ""`)));
 ok("the picks are done", !(await q(`!!document.querySelector('[aria-label="Picked books"]')`)));
 // Taken off again from one book's menu.
 await q(`document.querySelector('[data-book="${sb[0].id}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 500, clientY: 400 })); 1`);
