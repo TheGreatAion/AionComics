@@ -87,7 +87,7 @@
     <button class="link close" onclick={onclose}>Close</button>
   </header>
   {#if editing}
-    <p class="hint">{notice || "Click one, press the new key · esc cancels"}</p>
+    <p class="hint">{notice || "Click one, press the new key · Esc cancels"}</p>
   {/if}
   <div class="cols">
     {#each groups as g (g.name)}
