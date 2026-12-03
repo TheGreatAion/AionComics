@@ -296,7 +296,7 @@
     position: relative;
     margin: 64px var(--pad) 0;
     padding: 44px 24px 40px;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
   }
   .top > :global(.headline) {

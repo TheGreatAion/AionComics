@@ -1446,7 +1446,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
   }
   .top > :global(.headline) {

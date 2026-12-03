@@ -1,5 +1,5 @@
-// Each page's title panel on the dark theme, as it is and with its frame drawn in the cream the
-// boxes use (--panel-line). Pictures for looking over; checks nothing, reaches no one.
+// Each page's title panel in both themes: framed like the boxes (--panel-line), cream on dark and
+// ink on Paper. Pictures for looking over; checks nothing, reaches no one.
 import { connect, wait } from "./cdp.mjs";
 import { WORK as S, mine } from "./env.mjs";
 const c = await connect(S + "shots/titles/");
@@ -13,9 +13,6 @@ await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`localStorage.setItem("aion.theme", "dark"); location.reload()`);
-await wait(2500);
-await until(() => q(`!!window.__aionNav`), 10000);
 
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
 const saga = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");
@@ -37,18 +34,6 @@ await c.intercept((cmd, args) => {
   return null;
 });
 
-// Every 4px frame in the page's ink color, redrawn in the boxes' cream.
-const cream = `(() => {
-  const t = document.createElement("i"); t.style.color = "var(--ink)"; document.body.append(t);
-  const ink = getComputedStyle(t).color; t.remove();
-  let n = 0;
-  for (const e of document.querySelectorAll("main *")) {
-    const s = getComputedStyle(e);
-    if (s.borderTopWidth === "4px" && s.borderTopStyle === "solid" && s.borderTopColor === ink) { e.style.borderColor = "var(--panel-line)"; n++; }
-  }
-  return n;
-})()`;
-
 const pages = [
   ["1 home", { name: "home" }],
   ["2 library", { name: "collection", id: dc }],
@@ -57,17 +42,19 @@ const pages = [
   ["5 settings", { name: "settings" }],
   ["6 story arc", { name: "people", kind: "arc", value: "The Zoo" }],
 ];
-for (const [name, route] of pages) {
-  await q(`window.__aionNav.nav.go(${JSON.stringify(route)}); 1`);
-  await wait(2200);
-  await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
-  await q(`document.querySelectorAll("*").forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }); 1`);
-  await wait(500);
-  await c.shot(`${name} a now`);
-  const n = await q(cream);
-  await wait(300);
-  await c.shot(`${name} b cream`);
-  console.log("  pictured", name, "frames:", n);
+for (const theme of ["dark", "light"]) {
+  await q(`localStorage.setItem("aion.theme", "${theme}"); location.reload()`);
+  await wait(2500);
+  await until(() => q(`!!window.__aionNav`), 10000);
+  for (const [name, route] of pages) {
+    await q(`window.__aionNav.nav.go(${JSON.stringify(route)}); 1`);
+    await wait(2200);
+    await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
+    await q(`document.querySelectorAll("*").forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }); 1`);
+    await wait(500);
+    await c.shot(`${name} ${theme}`);
+    console.log("  pictured", name, theme);
+  }
 }
 console.log("errors:", c.errors.length, JSON.stringify(c.errors.slice(0, 3)));
 c.ws.close();

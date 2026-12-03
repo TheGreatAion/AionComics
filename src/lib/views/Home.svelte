@@ -500,7 +500,7 @@
     gap: 48px;
     margin: 76px var(--pad) 20px;
     padding: 40px 48px 16px;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
     align-items: center;
   }
@@ -721,7 +721,7 @@
     flex: 1;
     min-width: 0;
     padding: 52px 0 20px;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
   }
   /* The panel's whole width, so every box is one length: the name, and its counts at the far end. */

@@ -120,7 +120,7 @@
   .band {
     position: relative;
     padding: 44px 30px 28px;
-    border: 4px solid var(--ink);
+    border: 4px solid var(--panel-line);
     background: var(--raised);
     display: grid;
     grid-template-columns: minmax(0, 1fr);
