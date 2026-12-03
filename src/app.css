@@ -33,7 +33,7 @@
   --paper: #e6dfd1;
   --paper-ink: #141414;
   --paper-gray: #55504a;
-  /* A box's frame: ink on Paper, paper on the dark theme, where black would vanish into the page. */
+  /* The frame of a box or page title panel: ink on Paper, paper on the dark theme, where black would vanish into the page. */
   --panel-line: var(--paper);
   /* A text box's outline, strong enough to find an empty one at a glance. */
   --field-edge: #77726a;
