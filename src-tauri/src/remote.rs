@@ -370,7 +370,13 @@ fn asset(app: &AppHandle, path: &str) -> Reply {
         Some(a) => {
             // The app's own code changes only with a new version, and its files are named for what's in them.
             let cache = if path.starts_with("/_app/immutable/") { "public, max-age=31536000, immutable" } else { "no-cache" };
-            reply(200, &a.mime_type, a.bytes).with_header(header("Cache-Control", cache))
+            // The page gets the same safety rules as in the window: what it may load, and from where.
+            let csp = a.csp_header.clone();
+            let r = reply(200, &a.mime_type, a.bytes).with_header(header("Cache-Control", cache)).with_header(header("X-Content-Type-Options", "nosniff"));
+            match csp {
+                Some(csp) => r.with_header(header("Content-Security-Policy", &csp)),
+                None => r,
+            }
         }
         None => reply(404, "text/plain", b"Not found".to_vec()),
     }
