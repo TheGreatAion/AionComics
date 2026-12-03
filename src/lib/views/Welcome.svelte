@@ -141,13 +141,15 @@
     align-items: center;
     gap: 10px;
   }
+  /* The other way in: a fainter outline, and only a tint under the pointer. */
   .btn.quiet {
+    border-color: var(--line);
     background: none;
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--line);
   }
   .btn.quiet:hover {
+    border-color: var(--field-edge);
     background: rgb(var(--fg) / 0.07);
+    color: var(--text);
   }
   .looking {
     display: flex;

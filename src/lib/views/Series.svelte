@@ -1766,7 +1766,7 @@
     font-size: 13px;
   }
 
-  /* Read next: a small cover and what it opens (outlined until the pointer is on it, in app.css). */
+  /* Read next: a small cover and what it opens. */
   .btn.next {
     display: inline-flex;
     align-items: center;
