@@ -178,6 +178,8 @@ cargo test --lib                                   # unit tests
 AION_TEST_ROOT='H:\Comics' cargo test --lib -- --ignored --nocapture
 ```
 
+Before a release, `node scripts/check-libraries.mjs` (from the project folder) checks every outside library the app is built with against OSV's list of known security problems. It fails if one turns up.
+
 The ignored tests run against a real library. They scan it into a temporary database, read CBZ and CBR pages, and write panel-detection overlays to `%TEMP%\aion-panels`. Setting `AION_TEST_HOME` to an empty folder keeps all of the app's data there, for trying a fresh start without touching your own.
 
 ## Layout
