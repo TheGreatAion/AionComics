@@ -12,8 +12,8 @@
     <button
       class="ico"
       class:on={c.bookmarks.includes(c.page)}
-      title={c.bookmarks.includes(c.page) ? "Remove this page (Ctrl M)" : "Bookmark this page (Ctrl M)"}
-      aria-label="Toggle bookmark"
+      title={c.bookmarks.includes(c.page) ? "Remove the bookmark (Ctrl+M)" : "Bookmark this page (Ctrl+M)"}
+      aria-label={c.bookmarks.includes(c.page) ? "Remove the bookmark" : "Bookmark this page"}
       onclick={() => c.toggleBookmark()}
     >
       <Icon name={c.bookmarks.includes(c.page) ? "close" : "plus"} size={16} />

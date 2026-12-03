@@ -22,7 +22,7 @@
      beside it and keeps back, search, stats and settings. -->
 <header class:solid={scrolled} class:beside={side.open && !viewport.narrow} class:remote data-tauri-drag-region>
   {#if !side.open}
-    <button class="ico panel" title="Show the side panel (Ctrl B)" aria-label="Show the side panel" onclick={toggleSide}>
+    <button class="ico panel" title="Show the side panel (Ctrl+B)" aria-label="Show the side panel" onclick={toggleSide}>
       <Icon name="sidebar" size={17} />
     </button>
   {/if}
@@ -74,7 +74,7 @@
         {chipText(job)}
       </button>
     {/if}
-    <button class="ico named" title="Search (Ctrl K)" aria-label="Search" onclick={() => (search.open = true)}>
+    <button class="ico named" title="Search (Ctrl+K)" aria-label="Search" onclick={() => (search.open = true)}>
       <Icon name="search" size={17} /><span class="name">Search</span>
     </button>
     <button class="ico named" class:on={route.name === "stats"} title="Your reading" aria-label="Your reading" onclick={() => nav.root({ name: "stats" })}>
