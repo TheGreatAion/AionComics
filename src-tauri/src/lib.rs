@@ -73,7 +73,25 @@ type Shared = Arc<AppState>;
 type CmdResult<T> = Result<T, String>;
 
 fn err(e: impl std::fmt::Display) -> String {
-    e.to_string()
+    let s = e.to_string();
+    plain_os(&s).map(str::to_string).unwrap_or(s)
+}
+
+/// The usual Windows and database errors in words a person can act on, for anything shown on
+/// screen. Anything else stays as it came.
+pub(crate) fn plain_os(s: &str) -> Option<&'static str> {
+    const SAYS: [(&str, &str); 9] = [
+        ("os error 2)", "The file isn't there anymore"),
+        ("os error 3)", "The folder isn't there anymore"),
+        ("os error 5)", "Windows didn't allow it. The file may be read-only, or open in another program"),
+        ("os error 21)", "The drive isn't answering. Plug it in or wake it, then try again"),
+        ("os error 32)", "Another program has it open"),
+        ("os error 33)", "Another program has it open"),
+        ("os error 112)", "The drive is full"),
+        ("os error 1117)", "The drive couldn't be read"),
+        ("database is locked", "AionComics was busy. Try again in a moment"),
+    ];
+    SAYS.iter().find(|(code, _)| s.contains(code)).map(|(_, say)| *say)
 }
 
 impl AppState {
