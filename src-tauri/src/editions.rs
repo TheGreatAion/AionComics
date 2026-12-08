@@ -69,16 +69,16 @@ pub fn named_file(manga: bool, file_name: &str, series: &str) -> Option<&'static
     BARE_NUMBER.is_match(&rest).then_some(if manga { "chapter" } else { "issue" })
 }
 
+/// The format a book's subfolder puts it in ("Issues", "Deluxe Editions"), if it does.
+pub fn folder_kind(section: &str) -> Option<&'static str> {
+    let folder = section.rsplit('/').next().unwrap_or("").trim().to_lowercase();
+    named_folder(&folder).or_else(|| WORDS.iter().find(|(_, p)| p.is_match(&folder)).map(|(k, _)| *k))
+}
+
 /// The format of one book. `section` is its subfolder within the series ("" for none).
 pub fn kind(manga: bool, section: &str, file_name: &str, pages: i64) -> &'static str {
-    let folder = section.rsplit('/').next().unwrap_or("").trim().to_lowercase();
-    if let Some(k) = named_folder(&folder) {
+    if let Some(k) = folder_kind(section) {
         return k;
-    }
-    for (k, p) in WORDS.iter() {
-        if p.is_match(&folder) {
-            return k;
-        }
     }
     let file = file_name.to_lowercase();
     for (k, p) in WORDS.iter() {
@@ -412,6 +412,61 @@ pub fn story_order(books: &[StoryBook]) -> Option<Vec<Stop>> {
     Some(out)
 }
 
+/// One book as far as `same_run` needs to know: its format, its number, its subfolder, and whether
+/// the format is only a guess from its file name (not yours, and not its folder's).
+pub struct Shelved<'a> {
+    pub kind: &'static str,
+    pub number: Option<f64>,
+    pub section: &'a str,
+    pub guessed: bool,
+}
+
+/// How many whole numbers are missing between the lowest and highest of these.
+fn missing(numbers: &[f64]) -> usize {
+    let mut whole: Vec<i64> = numbers.iter().filter(|n| n.fract() == 0.0).map(|n| *n as i64).collect();
+    whole.sort_unstable();
+    whole.dedup();
+    match (whole.first(), whole.last()) {
+        (Some(lo), Some(hi)) => (hi - lo + 1) as usize - whole.len(),
+        _ => 0,
+    }
+}
+
+/// Books a word in their file name put in a better format ("Volume 1 - Tracksuit + HC", "v3
+/// (Digital HC)") that are really more of the series' volumes: their numbers fill the volumes' run
+/// without repeating any of them. A true deluxe edition or omnibus starts its own count again, so
+/// its numbers repeat the volumes'. Gives the places in `books` that are volumes after all.
+pub fn same_run(books: &[Shelved]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut sections: Vec<&str> = books.iter().map(|b| b.section).collect();
+    sections.sort_unstable();
+    sections.dedup();
+    for section in sections {
+        let here = |k: &str| (0..books.len()).filter(|i| books[*i].section == section && books[*i].kind == k).collect::<Vec<_>>();
+        let volumes: Vec<f64> = here("volume").iter().filter_map(|i| books[*i].number).collect();
+        if volumes.is_empty() {
+            continue;
+        }
+        for k in ["collection", "deluxe", "omnibus"] {
+            let group = here(k);
+            let Some(numbers) = group.iter().map(|i| books[*i].guessed.then_some(books[*i].number).flatten()).collect::<Option<Vec<f64>>>() else {
+                continue;
+            };
+            let mut own = numbers.clone();
+            own.sort_by(f64::total_cmp);
+            own.dedup();
+            let repeats = own.len() < numbers.len() || numbers.iter().any(|n| volumes.contains(n));
+            let all: Vec<f64> = volumes.iter().chain(&numbers).copied().collect();
+            if numbers.is_empty() || repeats || missing(&all) > missing(&volumes) {
+                continue;
+            }
+            out.extend(group);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
 /// The whole numbers missing between a run's first and last issue, when there are only a few.
 pub fn gaps(numbers: &[f64]) -> Vec<i64> {
     let mut whole: Vec<i64> = numbers.iter().filter(|n| n.fract() == 0.0 && **n >= 1.0).map(|n| *n as i64).collect();
@@ -473,6 +528,44 @@ mod tests {
         assert_eq!(story_order(&books), None);
         // Too few books to call a run.
         assert_eq!(story_order(&[issue(1.0, Some("2018")), annual(Some("2017"))]), None);
+    }
+
+    #[test]
+    fn volumes_named_like_another_format_stay_volumes() {
+        let series = "Dragon Ball (Color)";
+        let files: Vec<String> = (1..=42)
+            .map(|n| if n <= 4 { format!("Volume {n} - Tracksuit + HC.cbz") } else { format!("Volume {n} - Horny Council.cbz") })
+            .collect();
+        let kinds: Vec<&str> = files.iter().map(|f| kind(true, "", f, 200)).collect();
+        // The release group's "HC" reads as hardcover...
+        assert_eq!(kinds[0], "deluxe");
+        let books: Vec<Shelved> =
+            files.iter().zip(&kinds).map(|(f, k)| Shelved { kind: *k, number: number(k, f, series), section: "", guessed: true }).collect();
+        // ...but 1-4 only fill in the volumes' run, so they're volumes.
+        assert_eq!(same_run(&books), [0, 1, 2, 3]);
+        // The same with every other book a "(Digital HC)".
+        let hickman = ["v1 (Digital HC)", "v2 (digital)", "v3 (Digital HC)", "v4 (Digital)"].map(|s| format!("New Avengers {s}.cbr"));
+        let books: Vec<Shelved> = hickman
+            .iter()
+            .map(|f| {
+                let k = kind(false, "", f, 150);
+                Shelved { kind: k, number: number(k, f, "New Avengers"), section: "", guessed: true }
+            })
+            .collect();
+        assert_eq!(same_run(&books), [0, 2]);
+        let book = |kind, n: f64, guessed| Shelved { kind, number: Some(n), section: "", guessed };
+        // A real deluxe edition counts again from 1.
+        assert!(same_run(&[book("volume", 1.0, true), book("volume", 2.0, true), book("deluxe", 1.0, true)]).is_empty());
+        // Nor when it leaves a hole, when you or its folder said what it is, or it has no number.
+        assert!(same_run(&[book("volume", 5.0, true), book("volume", 6.0, true), book("deluxe", 1.0, true)]).is_empty());
+        assert!(same_run(&[book("volume", 2.0, true), book("deluxe", 1.0, false)]).is_empty());
+        let unnumbered = Shelved { kind: "omnibus", number: None, section: "", guessed: true };
+        assert!(same_run(&[book("volume", 2.0, true), book("omnibus", 1.0, true), unnumbered]).is_empty());
+        // Each subfolder is a run of its own.
+        let other = Shelved { kind: "deluxe", number: Some(1.0), section: "Part 2", guessed: true };
+        assert!(same_run(&[book("volume", 2.0, true), other]).is_empty());
+        assert_eq!(folder_kind("Deluxe Editions"), Some("deluxe"));
+        assert_eq!(folder_kind(""), None);
     }
 
     #[test]
