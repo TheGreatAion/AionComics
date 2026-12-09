@@ -286,9 +286,11 @@ pub(crate) fn save_progress(state: State<Shared>, id: i64, page: i64, page_count
         return Ok(());
     }
     let conn = state.conn.lock().unwrap();
+    let tx = conn.unchecked_transaction().map_err(err)?;
     let now = scan::now();
-    db::set_progress(&conn, id, page, page_count, now).map_err(err)?;
-    stats::record(&conn, id, page, page_count, now).map_err(err)
+    db::set_progress(&tx, id, page, page_count, now).map_err(err)?;
+    stats::record(&tx, id, page, page_count, now).map_err(err)?;
+    tx.commit().map_err(err)
 }
 
 #[tauri::command]

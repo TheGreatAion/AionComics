@@ -19,9 +19,7 @@
     pages?: number | null;
   } = $props();
 
-  let el = $state<HTMLDivElement>();
   let img = $state<HTMLImageElement>();
-  let measured = $state(0);
   // Which cover has finished loading. Keyed by id rather than reset on change: a cached image can
   // finish before any reset runs, and a reset would then hide it for good.
   let loadedId = $state<number | null>(null);
@@ -29,15 +27,10 @@
   // Odd scans (spines, double-wide covers) fall back to a normal book shape.
   const shape = $derived(ratio && ratio > 0.9 && ratio < 2.1 ? ratio : 1.5);
 
-  // How thick the page edge is: about 1px per 55 pages on a 150px-wide cover, scaled with the
-  // cover, so an omnibus looks heavy beside a single issue at any size.
+  // How thick the page edge is: about 1px per 55 pages on a 150px-wide cover, scaled purely in CSS
+  // with the cover's width so an omnibus looks heavy beside a single issue without ResizeObservers.
   const book = $derived(pages !== undefined);
-  const edge = $derived.by(() => {
-    if (!book) return 0;
-    const w = width ?? measured;
-    const count = pages ?? 60;
-    return Math.round(Math.max(2, Math.min(16, (count / 55) * (w / 150))));
-  });
+  const edge = $derived(book ? `clamp(2px, ${(((pages ?? 60) / 55 / 150) * 100).toFixed(3)}%, 16px)` : null);
 
   // An image can be complete before its load listener is attached.
   $effect(() => {
@@ -48,11 +41,9 @@
 <div
   class="cover"
   class:book
-  bind:this={el}
-  bind:clientWidth={measured}
   style:aspect-ratio="1 / {shape}"
   style:width={width ? `${width}px` : undefined}
-  style:--edge="{edge}px"
+  style:--edge={edge ?? undefined}
 >
   <div class="face">
     {#if id != null}
@@ -70,7 +61,7 @@
       {/key}
     {/if}
   </div>
-  {#if edge}<div class="pages" aria-hidden="true"></div>{/if}
+  {#if book}<div class="pages" aria-hidden="true"></div>{/if}
 </div>
 
 <style>
@@ -116,10 +107,9 @@
     left: 100%;
     width: var(--edge);
     border-radius: 0 var(--r-xs) var(--r-xs) 0;
-    background: repeating-linear-gradient(to right, #ebe6da 0 2px, #d6d0c1 2px 3px);
+    background: repeating-linear-gradient(to right, #cac6bb 0 2px, #b8b3a6 2px 3px);
     box-shadow:
-      inset -1px 0 0 rgba(0, 0, 0, 0.18),
-      inset 0 1px 0 rgba(255, 255, 255, 0.4);
-    filter: brightness(0.86);
+      inset -1px 0 0 rgba(0, 0, 0, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.34);
   }
 </style>

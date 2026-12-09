@@ -17,7 +17,7 @@ use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -447,6 +447,10 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
 type ZipHandle = Arc<Mutex<Vec<Zip>>>;
 
 /// The reader's page requests for one book, newest first.
+/// Requests arriving within this window belong to the same page-turn prefetch burst
+/// (e.g. `[+1..+5, -1, -2]` fired together), so they don't drop or preempt each other.
+const BURST_WINDOW: Duration = Duration::from_millis(20);
+
 #[derive(Default)]
 struct Gate {
     state: Mutex<GateState>,
@@ -457,10 +461,11 @@ struct Gate {
 struct GateState {
     next: u64,
     running: usize,
-    /// (ticket, page) of requests waiting their turn; higher tickets are newer.
-    waiting: Vec<(u64, usize)>,
-    /// The page asked for last.
+    /// (ticket, page, arrived) of requests waiting their turn; higher tickets are newer.
+    waiting: Vec<(u64, usize, Instant)>,
+    /// The page asked for last, and when it arrived.
     latest: usize,
+    latest_at: Option<Instant>,
 }
 
 /// A request's turn at the archive; the next waiting one goes when it's dropped.
@@ -474,23 +479,36 @@ impl Drop for Turn<'_> {
 }
 
 impl Gate {
-    /// Wait for this request's turn: the newest waiting request goes next, and one for a page far
-    /// from the newest gets none (None) — the reader has skipped past it.
+    /// Wait for this request's turn: the newest burst goes next (in arrival order within a burst,
+    /// so forward prefetches run ahead of backward ones), and a request from an earlier turn that
+    /// is STALE pages or more from the newest gets none (None) — the reader has skipped past it.
     fn enter(&self, page: usize) -> Option<Turn<'_>> {
         let mut st = self.state.lock().unwrap();
+        let now = Instant::now();
         let ticket = st.next;
         st.next += 1;
-        st.waiting.push((ticket, page));
+        st.waiting.push((ticket, page, now));
         st.latest = page;
+        st.latest_at = Some(now);
         self.cv.notify_all();
         loop {
-            let newest = st.waiting.iter().map(|w| w.0).max();
-            if st.running < PAGE_READERS && newest == Some(ticket) {
+            let newest_at = st.waiting.iter().map(|w| w.2).max();
+            let pick = newest_at.and_then(|top| {
+                st.waiting
+                    .iter()
+                    .filter(|w| top.saturating_duration_since(w.2) <= BURST_WINDOW)
+                    .map(|w| w.0)
+                    .min()
+            });
+            if st.running < PAGE_READERS && pick == Some(ticket) {
                 st.waiting.retain(|w| w.0 != ticket);
                 st.running += 1;
                 return Some(Turn(self));
             }
-            if page.abs_diff(st.latest) >= STALE {
+            let same_burst = st
+                .latest_at
+                .is_some_and(|la| la.saturating_duration_since(now) <= BURST_WINDOW);
+            if !same_burst && page.abs_diff(st.latest) >= STALE {
                 st.waiting.retain(|w| w.0 != ticket);
                 self.cv.notify_all();
                 return None;
@@ -524,7 +542,7 @@ impl Archives {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('-') {
                 let _ = fs::remove_dir_all(e.path());
-            } else if name.starts_with("one-") {
+            } else if name.starts_with("one-") || name.starts_with("cover-") {
                 let _ = fs::remove_file(e.path());
             }
         }
@@ -647,22 +665,22 @@ impl Archives {
     fn rar_direct(&self, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
         let part = listing.parts.get(index).copied().flatten()?;
-        let data = match part.data {
+        match part.data {
             Some((at, len)) => {
                 let mut f = File::open(path).ok()?;
                 f.seek(SeekFrom::Start(at)).ok()?;
                 let mut buf = vec![0u8; len as usize];
                 f.read_exact(&mut buf).ok()?;
-                buf
+                (crc32fast::hash(&buf) == part.crc).then_some(buf)
             }
             None => {
+                // unrar verifies the entry CRC while unpacking; no need to re-hash the bytes.
                 let n = self.scratch.fetch_add(1, Ordering::Relaxed);
                 let _ = fs::create_dir_all(&self.pages_dir);
                 let tmp = self.pages_dir.join(format!("one-{n}.rar"));
-                crate::rarindex::unpack_alone(path, listing.head, part.block, &tmp).ok()?
+                crate::rarindex::unpack_alone(path, listing.head, part.block, &tmp).ok()
             }
-        };
-        (crc32fast::hash(&data) == part.crc).then_some(data)
+        }
     }
 
     /// First page without kicking off a full RAR extraction (used for covers).
@@ -672,15 +690,20 @@ impl Archives {
     /// the first page by name taken straight out: the same page a listing starts with. (Its first
     /// few headers alone won't do: many CBRs keep their cover further in.)
     pub fn cover_page(&self, id: i64, path: &Path) -> Result<Vec<u8>> {
-        let listed = self.listings.lock().unwrap().get(id).is_some() || self.saved_listing(id, path).is_some();
+        let mut listed = self.listings.lock().unwrap().get(id).is_some();
+        if !listed
+            && let Some(saved) = self.saved_listing(id, path) {
+            self.listings.lock().unwrap().put(id, Arc::new(saved));
+            listed = true;
+        }
         if !listed && detect(path).ok() == Some(Kind::Rar)
-            && let Some(page) = self.rar_cover(path) {
+            && let Some(page) = self.rar_cover(id, path) {
             return Ok(page);
         }
         self.first_page(id, path)
     }
 
-    fn rar_cover(&self, path: &Path) -> Option<Vec<u8>> {
+    fn rar_cover(&self, id: i64, path: &Path) -> Option<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
         let ix = crate::rarindex::entries(path).ok()?;
         let first = ix
@@ -688,7 +711,15 @@ impl Archives {
             .iter()
             .filter(|e| is_image(&e.name))
             .min_by(|a, b| natord::compare_ignore_case(&a.name, &b.name))?;
-        match (first.stored, first.alone) {
+        let (stored, alone, block, head) = (first.stored, first.alone, first.block, ix.head);
+        // Keep the full listing we just parsed so opening the CBR doesn't re-scan its headers.
+        if let Some((pages, solid, parts, lhead)) = rar_listing(ix)
+            && !pages.is_empty() {
+            let listing = Listing { kind: Kind::Rar, solid, pages, parts, head: lhead };
+            self.save_listing(id, path, &listing);
+            self.listings.lock().unwrap().put(id, Arc::new(listing));
+        }
+        match (stored, alone) {
             (Some((at, len)), _) => {
                 let mut f = File::open(path).ok()?;
                 f.seek(SeekFrom::Start(at)).ok()?;
@@ -700,7 +731,7 @@ impl Archives {
                 let n = self.scratch.fetch_add(1, Ordering::Relaxed);
                 let _ = fs::create_dir_all(&self.pages_dir);
                 let tmp = self.pages_dir.join(format!("cover-{n}.rar"));
-                crate::rarindex::unpack_alone(path, ix.head, first.block, &tmp).ok()
+                crate::rarindex::unpack_alone(path, head, block, &tmp).ok()
             }
             // Solid: unpacking means starting from the top anyway.
             (None, false) => None,
@@ -1070,14 +1101,58 @@ fn decode_jpeg_scaled(bytes: &[u8], long_side: u32) -> Result<image::DynamicImag
     let s = (long_side as f64 / w.max(h) as f64).min(1.0);
     let want = |v: u32| ((v as f64 * s).ceil() as u16).max(1);
     let (sw, sh) = d.scale(want(w), want(h))?;
-    let px = d.decode()?;
     let (sw, sh) = (sw as u32, sh as u32);
+    // When IDCT scaling can't shrink the JPEG (8/8 full-size), fall through to SIMD zune-jpeg.
+    if (sw, sh) == (w, h) {
+        bail!("full-size JPEG: use SIMD decoder");
+    }
+    let px = d.decode()?;
     let img = match d.info().map(|i| i.pixel_format) {
         Some(PixelFormat::RGB24) => image::RgbImage::from_raw(sw, sh, px).map(image::DynamicImage::ImageRgb8),
         Some(PixelFormat::L8) => image::GrayImage::from_raw(sw, sh, px).map(image::DynamicImage::ImageLuma8),
         _ => None,
     };
     img.ok_or_else(|| anyhow!("unsupported JPEG pixel format"))
+}
+
+/// Decode directly to grayscale (Y-only for full-res JPEGs via SIMD `zune-jpeg`, or IDCT-scaled
+/// when `long_side` allows `jpeg-decoder` to decode at 1/2, 1/4, or 1/8).
+pub fn decode_luma_at_least(bytes: &[u8], long_side: u32) -> Result<image::GrayImage> {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        if let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
+            return Ok(img.to_luma8());
+        }
+        if let Ok(gray) = decode_jpeg_luma_simd(bytes) {
+            return Ok(gray);
+        }
+    }
+    Ok(image::load_from_memory(bytes)?.to_luma8())
+}
+
+fn decode_jpeg_luma_simd(bytes: &[u8]) -> Result<image::GrayImage> {
+    use zune_core::bytestream::ZCursor;
+    use zune_core::colorspace::ColorSpace;
+    use zune_core::options::DecoderOptions;
+    let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::Luma);
+    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
+    d.decode_headers().map_err(|e| anyhow!("{e:?}"))?;
+    if d.output_colorspace() != Some(ColorSpace::Luma) {
+        bail!("JPEG output not luma");
+    }
+    let px = d.decode().map_err(|e| anyhow!("{e:?}"))?;
+    let info = d.info().ok_or_else(|| anyhow!("no JPEG header"))?;
+    image::GrayImage::from_raw(info.width as u32, info.height as u32, px)
+        .ok_or_else(|| anyhow!("invalid luma buffer"))
+}
+
+/// Dimensions fitted inside `max_w x max_h` preserving aspect ratio (matching `DynamicImage::thumbnail`).
+fn fit_dims(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let (w, h) = (w.max(1), h.max(1));
+    let ratio = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    if ratio >= 1.0 {
+        return (w, h);
+    }
+    (((w as f64 * ratio).round() as u32).max(1), ((h as f64 * ratio).round() as u32).max(1))
 }
 
 /// A page this much taller than the screen, or more, gets a copy at screen height.
@@ -1114,12 +1189,26 @@ fn page_size(bytes: &[u8]) -> Result<(u32, u32)> {
 /// Downscale a page into a JPEG thumbnail for the library grid.
 /// Returns the JPEG and the cover's shape (height / width).
 pub fn make_thumbnail(bytes: &[u8]) -> Result<(Vec<u8>, f64)> {
-    let img = decode_at_least(bytes, 900)?;
+    let (out, ratio, _) = make_thumbnail_with_color(bytes)?;
+    Ok((out, ratio))
+}
+
+/// Downscale a page into a JPEG thumbnail and compute its dominant cover color in one pass
+/// (without re-decoding the freshly encoded JPEG).
+pub fn make_thumbnail_with_color(bytes: &[u8]) -> Result<(Vec<u8>, f64, Option<String>)> {
+    let long_side = page_size(bytes)
+        .map(|(w, h)| {
+            let (tw, th) = fit_dims(w, h, 400, 900);
+            tw.max(th)
+        })
+        .unwrap_or(900);
+    let img = decode_at_least(bytes, long_side)?;
     let ratio = img.height() as f64 / img.width().max(1) as f64;
     let thumb = img.thumbnail(400, 900).to_rgb8();
+    let color = Some(cover_color_from_rgb(&thumb));
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84).encode_image(&thumb)?;
-    Ok((out, ratio))
+    Ok((out, ratio, color))
 }
 
 /// The color a cover reads as at a glance, as "#rrggbb": the strongest hue among its vivid
@@ -1127,6 +1216,16 @@ pub fn make_thumbnail(bytes: &[u8]) -> Result<(Vec<u8>, f64)> {
 /// A cover with next to no color (black and white manga, say) gets its plain average.
 pub fn cover_color(bytes: &[u8]) -> Result<String> {
     let img = image::load_from_memory(bytes)?.thumbnail(48, 72).to_rgb8();
+    Ok(cover_color_from_small(&img))
+}
+
+pub fn cover_color_from_rgb(img: &image::RgbImage) -> String {
+    let (tw, th) = fit_dims(img.width(), img.height(), 48, 72);
+    let small = image::imageops::thumbnail(img, tw, th);
+    cover_color_from_small(&small)
+}
+
+fn cover_color_from_small(img: &image::RgbImage) -> String {
     const BINS: usize = 24;
     let mut weight = [0f64; BINS];
     let mut sums = [[0f64; 3]; BINS];
@@ -1171,14 +1270,21 @@ pub fn cover_color(bytes: &[u8]) -> Result<String> {
         all.map(|c| c / n.max(1.0))
     };
     let [r, g, b] = rgb.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-    Ok(format!("#{r:02x}{g:02x}{b:02x}"))
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 /// A cover blown up behind a collection's name: in gray (the page inks it in the cover's color)
 /// and 1100 pixels across at most, a small fraction of the full page's weight.
 pub fn make_print(bytes: &[u8]) -> Result<Vec<u8>> {
-    let img = decode_at_least(bytes, 1800)?;
-    let print = img.thumbnail(1100, 1800).to_luma8();
+    let long_side = page_size(bytes)
+        .map(|(w, h)| {
+            let (tw, th) = fit_dims(w, h, 1100, 1800);
+            tw.max(th)
+        })
+        .unwrap_or(1800);
+    let gray = decode_luma_at_least(bytes, long_side)?;
+    let (tw, th) = fit_dims(gray.width(), gray.height(), 1100, 1800);
+    let print = image::imageops::thumbnail(&gray, tw, th);
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 72).encode_image(&print)?;
     Ok(out)
@@ -1186,7 +1292,13 @@ pub fn make_print(bytes: &[u8]) -> Result<Vec<u8>> {
 
 /// Small JPEG of a page for the reader's page strip and bookmarks.
 pub fn make_page_thumb(bytes: &[u8]) -> Result<Vec<u8>> {
-    let img = decode_at_least(bytes, 480)?;
+    let long_side = page_size(bytes)
+        .map(|(w, h)| {
+            let (tw, th) = fit_dims(w, h, 320, 480);
+            tw.max(th)
+        })
+        .unwrap_or(480);
+    let img = decode_at_least(bytes, long_side)?;
     let thumb = img.thumbnail(320, 480).to_rgb8();
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&thumb)?;
@@ -1270,6 +1382,27 @@ mod tests {
         drop(a);
         assert!(landed.join().unwrap(), "the newest gets the free reader");
         drop(b);
+    }
+
+    #[test]
+    fn prefetch_burst_does_not_drop_forward_pages() {
+        let gate = Arc::new(Gate::default());
+        let (a, b) = (gate.enter(10).unwrap(), gate.enter(10).unwrap());
+        let deltas: [isize; 7] = [1, 2, 3, 4, 5, -1, -2];
+        let handles: Vec<_> = deltas
+            .into_iter()
+            .map(|d| {
+                let g = gate.clone();
+                std::thread::spawn(move || (d, g.enter((10 + d) as usize).is_some()))
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(15));
+        drop(a);
+        drop(b);
+        for h in handles {
+            let (d, ok) = h.join().unwrap();
+            assert!(ok, "same-turn prefetch delta {d} should not be dropped");
+        }
     }
 
     /// A page well over screen height gets a copy at it, the same shape; one near it gets none.

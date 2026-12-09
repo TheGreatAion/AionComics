@@ -79,9 +79,16 @@
     position: relative;
     display: block;
     transition: transform var(--slow) var(--ease);
-    /* Each cover kept as its own picture on the graphics card: scrolling a page of them then only
-       moves pictures already drawn, instead of drawing the covers again as they come into view. */
-    will-change: transform;
+  }
+  .art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--r-xs);
+    box-shadow: var(--shadow-cover);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--slow) var(--ease);
   }
   /* The books behind the first: plain paper backs, stepping up and to the right. */
   .sheet {
@@ -103,14 +110,11 @@
   .tile:hover .sheet.far {
     transform: translate(14px, -14px);
   }
-  .art :global(.cover) {
-    transition: box-shadow var(--slow) var(--ease);
-  }
   .tile:hover .art {
     transform: translateY(-4px);
   }
-  .tile:hover .art :global(.cover) {
-    box-shadow: var(--shadow-cover);
+  .tile:hover .art::after {
+    opacity: 1;
   }
   /* A paper bookmark, inked round its edge, tucked in over the top of the cover. */
   .ribbon {

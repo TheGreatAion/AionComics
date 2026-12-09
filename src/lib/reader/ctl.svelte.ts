@@ -82,9 +82,10 @@ export class Ctl {
   /** The scrolling element of the current view, for Space to scroll before turning. */
   stage: HTMLElement | null = null;
   private noteTimer: ReturnType<typeof setTimeout> | undefined;
-  private measuring = new Set<number>();
   private previewing = new Set<number>();
-  private warm: { i: number; img: HTMLImageElement }[] = [];
+  private warm = new Map<string, { i: number; img: HTMLImageElement }>();
+  private prefetchQueue: { i: number; url: string; book: number }[] = [];
+  private prefetchInFlight = 0;
 
   constructor(public hooks: { open: (id: number) => void; close: () => void; focusPage?: () => void }) {}
 
@@ -136,8 +137,12 @@ export class Ctl {
     this.dims = {};
     this.hints = {};
     this.previewing.clear();
-    this.measuring.clear();
-    this.warm = [];
+    for (const w of this.warm.values()) {
+      if (!w.img.complete) w.img.src = "";
+    }
+    this.warm.clear();
+    this.prefetchQueue = [];
+    this.prefetchInFlight = 0;
     this.info = info;
     this.bookmarks = info.bookmarks;
     this.rating = info.comic.rating ?? null;
@@ -184,31 +189,67 @@ export class Ctl {
     return !!d && d.w > d.h * 1.05;
   }
 
-  /** Where a page is shown from. Shown whole (fit to the page or its height, not zoomed or
+  /** Where a page is shown from. Shown whole (fit to the page or its height, not zoomed, guided, or
    *  turned), a big page comes as its copy at screen height, which decodes several times faster;
    *  otherwise as it is, every pixel there for zooming in. */
   src(i: number) {
-    const whole = (this.view.fit === "page" || this.view.fit === "height") && this.zoom === 1 && !this.magnifier && this.rotation % 180 === 0;
+    const whole =
+      this.mode !== "guided" &&
+      (this.view.fit === "page" || this.view.fit === "height") &&
+      this.zoom === 1 &&
+      !this.magnifier &&
+      this.rotation % 180 === 0;
     return whole ? screenUrl(this.id, i) : pageUrl(this.id, i);
   }
 
   /** Load and decode a page before it's shown: its size pairs spreads correctly, and the decoded
-   *  pixels make the turn instant instead of decoding a big scan the moment it appears. */
+   *  pixels make the turn instant instead of decoding a big scan the moment it appears.
+   *  Paced to at most two concurrent prefetches so forward pages never contend with each other. */
   measure(i: number) {
-    if (i < 0 || i > this.last || this.measuring.has(i)) return;
-    this.measuring.add(i);
-    const book = this.id;
-    const img = new Image();
-    img.src = this.src(i);
-    img
-      .decode()
-      .then(() => {
-        if (this.id === book && !this.dims[i]) this.dims[i] = { w: img.naturalWidth, h: img.naturalHeight };
-      })
-      .catch(() => this.id === book && this.measuring.delete(i));
-    // Hold on to the last few so their decoded pixels stay cached.
-    this.warm.push({ i, img });
-    if (this.warm.length > 10) this.warm.shift();
+    if (i < 0 || i > this.last) return;
+    const url = this.src(i);
+    const key = `${i}:${url}`;
+    const existing = this.warm.get(key);
+    if (existing) {
+      // Refresh LRU recency.
+      this.warm.delete(key);
+      this.warm.set(key, existing);
+      return;
+    }
+    if (this.prefetchQueue.some((q) => q.i === i && q.url === url)) return;
+    this.prefetchQueue.push({ i, url, book: this.id });
+    this.pumpPrefetch();
+  }
+
+  private pumpPrefetch() {
+    while (this.prefetchInFlight < 2 && this.prefetchQueue.length > 0) {
+      const next = this.prefetchQueue.shift()!;
+      if (next.book !== this.id) continue;
+      const key = `${next.i}:${next.url}`;
+      if (this.warm.has(key)) continue;
+      const img = new Image();
+      this.warm.set(key, { i: next.i, img });
+      while (this.warm.size > 10) {
+        const oldestKey = this.warm.keys().next().value!;
+        const oldest = this.warm.get(oldestKey)!;
+        if (!oldest.img.complete) oldest.img.src = "";
+        this.warm.delete(oldestKey);
+      }
+      this.prefetchInFlight++;
+      img.src = next.url;
+      img
+        .decode()
+        .then(() => {
+          if (this.id === next.book && !this.dims[next.i]) this.dims[next.i] = { w: img.naturalWidth, h: img.naturalHeight };
+        })
+        .catch(() => {
+          if (this.id === next.book && this.warm.get(key)?.img === img) this.warm.delete(key);
+        })
+        .finally(() => {
+          this.prefetchInFlight = Math.max(0, this.prefetchInFlight - 1);
+          this.pumpPrefetch();
+        });
+    }
   }
 
   /** Load a page's small preview to show while the page itself loads: the one made already, or,
@@ -232,12 +273,12 @@ export class Ctl {
 
   /** The reader settled on page p: stop loading pages around where it was before. */
   settleAt(p: number) {
-    this.warm = this.warm.filter((w) => {
-      if (w.img.complete || (w.i - p <= 5 && p - w.i <= 3)) return true;
+    this.prefetchQueue = this.prefetchQueue.filter((q) => q.i - p <= 5 && p - q.i <= 3);
+    for (const [key, w] of this.warm) {
+      if (w.img.complete || (w.i - p <= 5 && p - w.i <= 3)) continue;
       w.img.src = "";
-      this.measuring.delete(w.i);
-      return false;
-    });
+      this.warm.delete(key);
+    }
   }
 
   /** In double page mode, a page that can't share the screen: the last page, a wide page, or one

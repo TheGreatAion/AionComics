@@ -12,6 +12,11 @@
   let row = $state<HTMLDivElement>();
   let hover = $state<{ page: number; x: number } | null>(null);
   let dragging = false;
+  let rowRect: DOMRect | null = null;
+  $effect(() => {
+    void width;
+    rowRect = null;
+  });
 
   const per = $derived(Math.max(1, Math.ceil(c.count / Math.max(1, Math.floor(width / SPACING)))));
   const ticks = $derived.by(() => {
@@ -32,18 +37,22 @@
   });
 
   function pageAt(clientX: number) {
-    const r = row!.getBoundingClientRect();
+    const r = (rowRect ??= row!.getBoundingClientRect());
     let f = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
     if (c.flipped) f = 1 - f;
     return { page: Math.min(c.last, Math.floor(f * c.count)), x: clientX - r.left };
   }
 
+  function enter() {
+    if (row) rowRect = row.getBoundingClientRect();
+  }
   function move(e: PointerEvent) {
     hover = pageAt(e.clientX);
     if (dragging && !c.shown.includes(hover.page)) c.goTo(hover.page);
   }
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
+    if (row) rowRect = row.getBoundingClientRect();
     dragging = true;
     row!.setPointerCapture(e.pointerId);
     move(e);
@@ -74,6 +83,7 @@
   class:flipped={c.flipped}
   bind:this={row}
   bind:clientWidth={width}
+  onpointerenter={enter}
   onpointermove={move}
   onpointerdown={down}
   onpointerup={up}
@@ -86,7 +96,7 @@
   aria-valuenow={c.page + 1}
 >
   <!-- A line under the ticks, filled as far as you've read. -->
-  <i class="rail"><i class="fill" style:width="{c.count > 1 ? (c.page / (c.count - 1)) * 100 : 100}%"></i></i>
+  <i class="rail"><i class="fill" style:transform="scaleX({c.count > 1 ? c.page / (c.count - 1) : 1})"></i></i>
   {#each ticks as t (t.a)}
     {@const hot = spread.some((p) => p >= t.a && p <= t.b)}
     <span class="tick" class:here={t.here} class:read={t.read} class:hot class:chapter={t.chapter}>
@@ -95,9 +105,9 @@
   {/each}
 
   {#if hover}
-    <div class="preview" style:left="{previewX}px" style:width="{previewW}px">
+    <div class="preview" style:transform="translate3d({previewX - previewW / 2}px, 0, 0)" style:width="{previewW}px">
       <div class="pages" class:flipped={c.flipped}>
-        {#each spread as p (p)}<img src={thumbUrl(c.id, p)} alt="" draggable="false" />{/each}
+        {#each spread as p (p)}<img src={thumbUrl(c.id, p)} alt="" draggable="false" decoding="async" />{/each}
       </div>
       <span class="fine">{spread.map((p) => p + 1).join("–")}</span>
       {#if hoverChapter}<span class="fine ch">{hoverChapter}</span>{/if}
@@ -135,9 +145,14 @@
     flex-direction: row-reverse;
   }
   .fill {
+    width: 100%;
     border-radius: inherit;
     background: var(--r-unread);
-    transition: width var(--normal) var(--ease);
+    transform-origin: left center;
+    transition: transform var(--normal) var(--ease);
+  }
+  .flipped .fill {
+    transform-origin: right center;
   }
   .tick {
     position: relative;
@@ -174,8 +189,8 @@
   }
   .preview {
     position: absolute;
+    left: 0;
     bottom: calc(100% + 14px);
-    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
     align-items: center;

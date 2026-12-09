@@ -104,7 +104,7 @@
     if (!quiet || !order.every((i) => painted[i])) return;
     const p = c.page;
     c.settleAt(p);
-    for (const d of [1, 2, 3, 4, 5, -1, -2]) c.measure(p + d);
+    for (const d of [1, 2, -1, 3, 4, -2, 5]) c.measure(p + d);
   });
 
   // New page: back to the top, and to the right-hand edge when reading right to left.
@@ -150,6 +150,19 @@
   };
   let lens = $state<{ x: number; y: number; ax: number; ay: number } | null>(null);
   const R = 130;
+  let areaRect: DOMRect | null = null;
+  let lensRaf = 0;
+  let pendingLens: { x: number; y: number } | null = null;
+  $effect(() => {
+    void vw;
+    void vh;
+    void box;
+    void c.magnifier;
+    areaRect = null;
+  });
+  $effect(() => () => {
+    if (lensRaf) cancelAnimationFrame(lensRaf);
+  });
 
   function down(e: PointerEvent) {
     if (e.button !== 0 || !stage) return;
@@ -185,8 +198,15 @@
       return;
     }
     if (c.magnifier && area) {
-      const r = area.getBoundingClientRect();
-      lens = { x: e.clientX, y: e.clientY, ax: r.left + r.width / 2, ay: r.top + r.height / 2 };
+      pendingLens = { x: e.clientX, y: e.clientY };
+      if (!lensRaf) {
+        lensRaf = requestAnimationFrame(() => {
+          lensRaf = 0;
+          if (!pendingLens || !area || !c.magnifier) return;
+          const r = (areaRect ??= area.getBoundingClientRect());
+          lens = { x: pendingLens.x, y: pendingLens.y, ax: r.left + r.width / 2, ay: r.top + r.height / 2 };
+        });
+      }
     }
     if (!drag || !(e.buttons & 1) || !stage) return;
     const dx = e.clientX - drag.x;
@@ -260,7 +280,11 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={cancel}
-  onpointerleave={() => (lens = null)}
+  onpointerleave={() => {
+    pendingLens = null;
+    lens = null;
+  }}
+  onscroll={() => (areaRect = null)}
   onclick={click}
   ondblclick={dblclick}
   onwheel={wheel}
@@ -297,16 +321,20 @@
 />
 
 {#if c.magnifier && lens && box}
+  {@const px = lens.x - (lens.ax - box.cw / 2)}
+  {@const py = lens.y - (lens.ay - box.ch / 2)}
   <!-- A copy of the spread, scaled up around the cursor and clipped to a circle. -->
-  <div class="lens" style:left="{lens.x - R}px" style:top="{lens.y - R}px" style:width="{R * 2}px" style:height="{R * 2}px">
+  <div
+    class="lens"
+    style:transform="translate3d({lens.x - R}px, {lens.y - R}px, 0)"
+    style:width="{R * 2}px"
+    style:height="{R * 2}px"
+  >
     <div
       class="lens-content"
-      style:left="{lens.ax - box.cw / 2 - (lens.x - R)}px"
-      style:top="{lens.ay - box.ch / 2 - (lens.y - R)}px"
       style:width="{box.cw}px"
       style:height="{box.ch}px"
-      style:transform-origin="{lens.x - (lens.ax - box.cw / 2)}px {lens.y - (lens.ay - box.ch / 2)}px"
-      style:transform="scale({c.lensZoom})"
+      style:transform="translate3d({R - px * c.lensZoom}px, {R - py * c.lensZoom}px, 0) scale({c.lensZoom})"
     >
       <div class="lens-turn" style:transform="rotate({c.rotation}deg)">
         {#each order as i (i)}<img src={pageUrl(c.id, i)} alt="" draggable="false" />{/each}
@@ -369,6 +397,8 @@
   }
   .lens {
     position: fixed;
+    left: 0;
+    top: 0;
     z-index: var(--rz-panel);
     border-radius: 50%;
     overflow: hidden;
@@ -380,6 +410,9 @@
   }
   .lens-content {
     position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
   }
   .lens-turn {
     width: 100%;

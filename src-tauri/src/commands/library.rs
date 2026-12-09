@@ -123,6 +123,8 @@ pub(crate) struct Nav {
     collections: Vec<db::CollectionSummary>,
     /// How many things are on Want to read.
     wanted: i64,
+    /// The most recently added series across all libraries, for the side panel.
+    recently_added: Vec<db::SeriesSummary>,
 }
 
 /// Everything the sidebar needs.
@@ -133,6 +135,7 @@ pub(crate) fn nav(state: State<Shared>) -> CmdResult<Nav> {
         Ok(Nav {
             collections: db::collections(&conn)?,
             wanted: db::want_count(&conn)?,
+            recently_added: db::recently_added_series(&conn, 8)?,
         })
     })()
     .map_err(err)
@@ -178,9 +181,12 @@ pub(crate) fn set_series_read(state: State<Shared>, series_id: i64, read: bool) 
 #[tauri::command(async)]
 pub(crate) fn collection(state: State<Shared>, id: i64) -> CmdResult<db::CollectionView> {
     let mut view = db::collection_view(&state.conn.lock().unwrap(), id).map_err(err)?;
+    state.ensure_ready_sets();
+    let covers = state.ready_covers.read().unwrap();
+    let prints = state.ready_prints.read().unwrap();
     for s in &mut view.series {
-        s.printed = s.cover_id.is_some_and(|c| print_path(&state, c).exists());
-        s.cover_ready = s.cover_id.is_some_and(|c| state.thumbs_dir.join(format!("{c}.jpg")).exists());
+        s.printed = s.cover_id.is_some_and(|c| prints.as_ref().is_some_and(|set| set.contains(&c)));
+        s.cover_ready = s.cover_id.is_some_and(|c| covers.as_ref().is_some_and(|set| set.contains(&c)));
     }
     Ok(view)
 }
@@ -188,7 +194,15 @@ pub(crate) fn collection(state: State<Shared>, id: i64) -> CmdResult<db::Collect
 #[tauri::command(async)]
 pub(crate) fn series(state: State<Shared>, id: i64) -> CmdResult<db::SeriesView> {
     let mut view = db::series_view(&state.conn.lock().unwrap(), id).map_err(err)?;
-    view.printed = view.sections.iter().flat_map(|s| &s.comics).map(|c| c.id).filter(|c| print_path(&state, *c).exists()).collect();
+    state.ensure_ready_sets();
+    let prints = state.ready_prints.read().unwrap();
+    view.printed = view
+        .sections
+        .iter()
+        .flat_map(|s| &s.comics)
+        .map(|c| c.id)
+        .filter(|c| prints.as_ref().is_some_and(|set| set.contains(c)))
+        .collect();
     Ok(view)
 }
 
@@ -196,8 +210,10 @@ pub(crate) fn series(state: State<Shared>, id: i64) -> CmdResult<db::SeriesView>
 #[tauri::command(async)]
 pub(crate) fn want_list(state: State<Shared>) -> CmdResult<db::WantList> {
     let mut list = db::want_list(&state.conn.lock().unwrap()).map_err(err)?;
+    state.ensure_ready_sets();
+    let prints = state.ready_prints.read().unwrap();
     for s in &mut list.series {
-        s.printed = s.cover_id.is_some_and(|c| print_path(&state, c).exists());
+        s.printed = s.cover_id.is_some_and(|c| prints.as_ref().is_some_and(|set| set.contains(&c)));
     }
     Ok(list)
 }

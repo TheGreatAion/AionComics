@@ -40,26 +40,23 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 pub fn record(conn: &Connection, comic_id: i64, page: i64, page_count: i64, now: i64) -> Result<()> {
     let finished = page_count > 0 && page >= page_count - 1;
     let last: Option<(i64, i64, i64)> = conn
-        .query_row(
-            "SELECT id, ended_at, last_page FROM reading_sessions WHERE comic_id=?1 ORDER BY ended_at DESC LIMIT 1",
-            [comic_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
+        .prepare_cached("SELECT id, ended_at, last_page FROM reading_sessions WHERE comic_id=?1 ORDER BY ended_at DESC LIMIT 1")?
+        .query_row([comic_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     match last {
         Some((sid, ended, last_page)) if now - ended <= GAP_SECS => {
             let step = (page - last_page).clamp(0, MAX_STEP);
-            conn.execute(
+            conn.prepare_cached(
                 "UPDATE reading_sessions SET ended_at=?2, last_page=?3, pages=pages+?4, finished=finished OR ?5 WHERE id=?1",
-                params![sid, now, page, step, finished],
-            )?;
+            )?
+            .execute(params![sid, now, page, step, finished])?;
         }
         _ => {
-            conn.execute(
+            conn.prepare_cached(
                 "INSERT INTO reading_sessions(comic_id, started_at, ended_at, first_page, last_page, pages, finished)
                  VALUES(?1, ?2, ?2, ?3, ?3, 1, ?4)",
-                params![comic_id, now, page, finished],
-            )?;
+            )?
+            .execute(params![comic_id, now, page, finished])?;
         }
     }
     Ok(())

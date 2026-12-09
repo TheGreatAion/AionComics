@@ -5,6 +5,7 @@
 <script lang="ts">
   import { coverUrl, printUrl } from "$lib/api";
   import { rgb } from "$lib/color";
+  import { motionMs } from "$lib/look.svelte";
   // A cover blown up to fill its panel and printed in a single ink: the art's shadows to its lights,
   // near-black to a deep shade of `hue`, the same on both themes (its panel takes the dark colors,
   // see .inked in app.css). With no hue (a gray cover, or one the ink would make teal) it prints in
@@ -20,8 +21,18 @@
   // a reset would never be undone and the print would stay hidden.
   let sharpId = $state<number | null>(null);
   let settledId = $state<number | null>(null);
+  let sharpImg = $state<HTMLImageElement>();
   const sharp = $derived(sharpId === id);
   const settled = $derived(settledId === id);
+
+  function markLoaded(forId: number) {
+    sharpId = forId;
+    // With animations off (transition-duration: 0s), transitionend never fires, so drop the blurred placeholder now.
+    if (motionMs(1, 1) === 0) settledId = forId;
+  }
+  $effect(() => {
+    if (sharpImg?.complete && sharpImg.naturalWidth > 0) markLoaded(id);
+  });
 
   const near = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const ink = $derived.by(() => {
@@ -46,13 +57,15 @@
       <img class="soon" src={coverUrl(id)} alt="" style:object-position="50% {at}%" style:filter="url(#{filterId}) blur(3px)" />
     {/if}
     <img
+      bind:this={sharpImg}
       class="sharp"
       class:in={sharp}
       src={printUrl(id)}
       alt=""
+      decoding="async"
       style:object-position="50% {at}%"
       style:filter="url(#{filterId})"
-      onload={() => (sharpId = id)}
+      onload={() => markLoaded(id)}
       ontransitionend={() => (settledId = id)}
     />
   {/key}

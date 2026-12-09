@@ -49,6 +49,8 @@ dependencies = [
  "windows",
  "winreg",
  "zip",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]

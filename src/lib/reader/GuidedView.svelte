@@ -222,17 +222,21 @@
     const k = key;
     const first = camera?.querySelector("img") ?? undefined;
     img = first;
-    const f = requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
+    let f2 = 0;
+    const f1 = requestAnimationFrame(() => {
+      f2 = requestAnimationFrame(() => {
         // Not while a page waits dimmed for its panels: they then come in placed, not glided to.
         if (!c.holding) settledKey = k;
         if (!announced && first) {
           announced = true;
           onready(first);
         }
-      }),
-    );
-    return () => cancelAnimationFrame(f);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(f1);
+      if (f2) cancelAnimationFrame(f2);
+    };
   });
 
   function loaded(i: number, e: Event) {
@@ -307,7 +311,9 @@
     const r = stageEl.getBoundingClientRect();
     const [mx, my] = [e.clientX - r.left, e.clientY - r.top];
     moving = false;
+    crisp = false;
     view = { ...view, s, tx: mx - (mx - view.tx) * f, ty: my - (my - view.ty) * f };
+    settleLater(++token);
   }
 
   // A click waits a moment in case it's the first of a double-click.

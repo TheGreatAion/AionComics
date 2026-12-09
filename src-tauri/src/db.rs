@@ -65,15 +65,21 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.execute_batch(SCHEMA)?;
-    migrate(&conn)?;
+    conn.pragma_update(None, "cache_size", -32000)?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "mmap_size", 134_217_728i64)?;
+    let uv: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if (uv.max(0) as usize) < STEPS.len() {
+        conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
+    }
     Ok(conn)
 }
 
 /// Changes to the database after its first shape, in order. Each runs once, and the database
 /// keeps count of how many have (SQLite's user_version), so opening it costs one look. New
 /// changes go at the end as a new step; a step that has shipped is never changed or reordered.
-const STEPS: &[fn(&Connection) -> Result<()>] = &[to_1_4];
+const STEPS: &[fn(&Connection) -> Result<()>] = &[to_1_4, to_1_5_indexes];
 
 fn migrate(conn: &Connection) -> Result<()> {
     let version = |c: &Connection| -> Result<usize> { Ok(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?.max(0) as usize) };
@@ -255,6 +261,19 @@ fn to_1_4(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Step 2: drop legacy right-to-left panel copies once (instead of scanning on every launch) and
+/// add indexes for home queries, case-insensitive path lookups, and file job undo queries.
+fn to_1_5_indexes(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DELETE FROM panels WHERE rtl=1;
+         CREATE INDEX IF NOT EXISTS comics_in_progress ON comics(last_read_at DESC) WHERE read=0 AND current_page>0;
+         CREATE INDEX IF NOT EXISTS comics_series_read ON comics(series_id, last_read_at DESC) WHERE last_read_at IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS comics_rel_nocase ON comics(rel_path COLLATE NOCASE);
+         CREATE INDEX IF NOT EXISTS file_log_job ON file_log(job, undone);",
+    )?;
+    Ok(())
+}
+
 /// Every step again, as on a database that has had none.
 #[cfg(test)]
 pub fn migrate_for_tests(conn: &Connection) -> Result<()> {
@@ -263,16 +282,15 @@ pub fn migrate_for_tests(conn: &Connection) -> Result<()> {
 }
 
 pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>> {
-    Ok(conn
-        .query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0))
-        .optional()?)
+    let mut st = conn.prepare_cached("SELECT value FROM settings WHERE key=?1")?;
+    Ok(st.query_row([key], |r| r.get(0)).optional()?)
 }
 
 pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
-    conn.execute(
+    let mut st = conn.prepare_cached(
         "INSERT INTO settings(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        params![key, value],
     )?;
+    st.execute(params![key, value])?;
     Ok(())
 }
 
@@ -581,10 +599,10 @@ const BOOK_WANTED: &str = "c.read=0 AND (c.current_page=0 OR c.last_read_at IS N
 const SERIES_SELECT: &str = concat!(
     "SELECT s.id, s.name, COALESCE(COALESCE(s.reading, col.reading)='manga', col.is_manga), COUNT(c.id), COALESCE(SUM(c.read),0),
        COALESCE(MAX(c.read=0 AND c.current_page>0),0),
-       (SELECT c2.id FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1),
-       (SELECT c2.cover_ratio FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1),
+       fc.id,
+       fc.cover_ratio,
        MAX(c.last_read_at), MAX(c.added_at),
-       (SELECT c2.cover_color FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1),
+       fc.cover_color,
        s.reading,
        EXISTS (SELECT 1 FROM want_series w WHERE w.series_id=s.id AND ",
     series_wanted!(),
@@ -592,7 +610,8 @@ const SERIES_SELECT: &str = concat!(
        COALESCE((SELECT sr.stars FROM series_ratings sr WHERE sr.series_id=s.id),
          (SELECT CASE WHEN COUNT(*) >= MIN(2, (SELECT COUNT(*) FROM comics c4 WHERE c4.series_id=s.id)) THEN AVG(r.stars) END
             FROM ratings r JOIN comics c4 ON c4.id=r.comic_id WHERE c4.series_id=s.id))
-     FROM series s JOIN collections col ON col.id=s.collection_id LEFT JOIN comics c ON c.series_id=s.id"
+     FROM series s JOIN collections col ON col.id=s.collection_id LEFT JOIN comics c ON c.series_id=s.id
+     LEFT JOIN comics fc ON fc.id=(SELECT c2.id FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1)"
 );
 
 fn series_summary(r: &Row) -> rusqlite::Result<SeriesSummary> {
@@ -684,11 +703,20 @@ pub fn collection_view(conn: &Connection, id: i64) -> Result<CollectionView> {
         [id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let mut st = conn.prepare(&format!(
+    let mut st = conn.prepare_cached(&format!(
         "{SERIES_SELECT} WHERE s.collection_id=?1 GROUP BY s.id ORDER BY s.name COLLATE NOCASE"
     ))?;
     let series = st.query_map([id], series_summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(CollectionView { id, name, is_manga, series })
+}
+
+/// The most recently added series across all libraries, for the side panel.
+pub fn recently_added_series(conn: &Connection, limit: i64) -> Result<Vec<SeriesSummary>> {
+    let mut st = conn.prepare_cached(&format!(
+        "{SERIES_SELECT} GROUP BY s.id HAVING MAX(c.added_at) IS NOT NULL ORDER BY MAX(c.added_at) DESC LIMIT ?1"
+    ))?;
+    let series = st.query_map([limit], series_summary)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(series)
 }
 
 #[derive(Serialize)]
@@ -1586,17 +1614,13 @@ pub struct ComicFile {
 }
 
 pub fn comic_file(conn: &Connection, id: i64) -> Result<ComicFile> {
-    Ok(conn.query_row(
-        "SELECT rel_path FROM comics WHERE id=?1",
-        [id],
-        |r| Ok(ComicFile { rel_path: r.get(0)? }),
-    )?)
+    let mut st = conn.prepare_cached("SELECT rel_path FROM comics WHERE id=?1")?;
+    Ok(st.query_row([id], |r| Ok(ComicFile { rel_path: r.get(0)? }))?)
 }
 
 pub fn comic_id_by_path(conn: &Connection, rel_path: &str) -> Result<Option<i64>> {
-    Ok(conn
-        .query_row("SELECT id FROM comics WHERE rel_path=?1 COLLATE NOCASE", [rel_path], |r| r.get(0))
-        .optional()?)
+    let mut st = conn.prepare_cached("SELECT id FROM comics WHERE rel_path=?1 COLLATE NOCASE")?;
+    Ok(st.query_row([rel_path], |r| r.get(0)).optional()?)
 }
 
 /// The books before and after this one, for "next issue" in the reader: in the story's order, where
@@ -1652,19 +1676,22 @@ pub fn all_book_paths(conn: &Connection) -> Result<Vec<(i64, String)>> {
 }
 
 pub fn card_by_id(conn: &Connection, id: i64) -> Result<ComicCard> {
-    Ok(conn.query_row(&format!("SELECT {CARD_COLS} FROM comics c {CARD_JOIN} WHERE c.id=?1"), [id], card)?)
+    let mut st = conn.prepare_cached(&format!("SELECT {CARD_COLS} FROM comics c {CARD_JOIN} WHERE c.id=?1"))?;
+    Ok(st.query_row([id], card)?)
 }
 
 /// Reaching the last page finishes a book. Turning past the first page of a finished one starts a
 /// re-read, so it shows as in progress again; only opening it to look leaves it finished.
 pub fn set_progress(conn: &Connection, id: i64, page: i64, pages: i64, now: i64) -> Result<()> {
     let read = pages > 0 && page >= pages - 1;
-    let (series, was_read): (i64, bool) = conn.query_row("SELECT series_id, read FROM comics WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    conn.execute(
+    let (series, was_read): (i64, bool) = conn
+        .prepare_cached("SELECT series_id, read FROM comics WHERE id=?1")?
+        .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    conn.prepare_cached(
         "UPDATE comics SET current_page=?2, num_pages=?3, last_read_at=?4,
            read=CASE WHEN ?5 THEN 1 WHEN ?2>0 THEN 0 ELSE read END WHERE id=?1",
-        params![id, page, pages, now, read],
-    )?;
+    )?
+    .execute(params![id, page, pages, now, read])?;
     if read && !was_read {
         finish_what_they_hold(conn, series, &[id], now)?;
     }
@@ -1730,6 +1757,13 @@ pub fn note_new_root(conn: &Connection) -> Result<()> {
 /// Say how a series reads, or None to have it worked out.
 pub fn set_series_reading(conn: &Connection, id: i64, reading: Option<&str>) -> Result<()> {
     conn.execute("UPDATE series SET reading=?2 WHERE id=?1", params![id, reading])?;
+    let layered: Vec<i64> = conn
+        .prepare("SELECT DISTINCT c.id FROM comics c JOIN meta_layer m ON m.comic_id=c.id WHERE c.series_id=?1")?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !layered.is_empty() {
+        apply_meta(conn, Some(&layered))?;
+    }
     Ok(())
 }
 
@@ -1738,41 +1772,37 @@ pub fn set_series_reading(conn: &Connection, id: i64, reading: Option<&str>) -> 
 pub fn set_library_reading(conn: &Connection, id: i64, reading: Option<&str>) -> Result<()> {
     conn.execute("UPDATE collections SET reading=?2 WHERE id=?1", params![id, reading])?;
     conn.execute("UPDATE series SET reading=NULL WHERE collection_id=?1", [id])?;
+    let layered: Vec<i64> = conn
+        .prepare(
+            "SELECT DISTINCT c.id FROM comics c JOIN series s ON s.id=c.series_id
+             JOIN meta_layer m ON m.comic_id=c.id WHERE s.collection_id=?1",
+        )?
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !layered.is_empty() {
+        apply_meta(conn, Some(&layered))?;
+    }
     Ok(())
 }
 
 pub fn set_cover_color(conn: &Connection, id: i64, color: &str) -> Result<()> {
-    conn.execute("UPDATE comics SET cover_color=?2 WHERE id=?1", params![id, color])?;
+    conn.prepare_cached("UPDATE comics SET cover_color=?2 WHERE id=?1")?.execute(params![id, color])?;
     Ok(())
 }
 
 pub fn set_cover_ratio(conn: &Connection, id: i64, ratio: f64) -> Result<()> {
-    conn.execute("UPDATE comics SET cover_ratio=?2 WHERE id=?1", params![id, ratio])?;
+    conn.prepare_cached("UPDATE comics SET cover_ratio=?2 WHERE id=?1")?.execute(params![id, ratio])?;
     Ok(())
 }
 
 pub fn cached_panels(conn: &Connection, id: i64, page: i64, rtl: bool, version: i64) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT data FROM panels WHERE comic_id=?1 AND page=?2 AND rtl=?3 AND version=?4",
-            params![id, page, rtl, version],
-            |r| r.get(0),
-        )
-        .optional()?)
+    let mut st = conn.prepare_cached("SELECT data FROM panels WHERE comic_id=?1 AND page=?2 AND rtl=?3 AND version=?4")?;
+    Ok(st.query_row(params![id, page, rtl, version], |r| r.get(0)).optional()?)
 }
 
 pub fn store_panels(conn: &Connection, id: i64, page: i64, rtl: bool, version: i64, data: &str) -> Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO panels(comic_id, page, rtl, version, data) VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![id, page, rtl, version, data],
-    )?;
-    Ok(())
-}
-
-/// Panels used to be kept once for each reading direction. Now they are kept once (as read left
-/// to right) and only put in order for the other, so the second copies are dropped.
-pub fn drop_unused_panels(conn: &Connection) -> Result<()> {
-    conn.execute("DELETE FROM panels WHERE rtl=1", [])?;
+    conn.prepare_cached("INSERT OR REPLACE INTO panels(comic_id, page, rtl, version, data) VALUES(?1, ?2, ?3, ?4, ?5)")?
+        .execute(params![id, page, rtl, version, data])?;
     Ok(())
 }
 
@@ -1843,9 +1873,8 @@ pub fn set_guided_spot(conn: &Connection, id: i64, spot: Option<&GuidedSpot>) ->
 // ---------- hand-edited panels (always win over detection) ----------
 
 pub fn user_panels(conn: &Connection, id: i64, page: i64) -> Result<Option<String>> {
-    Ok(conn
-        .query_row("SELECT data FROM user_panels WHERE comic_id=?1 AND page=?2", params![id, page], |r| r.get(0))
-        .optional()?)
+    let mut st = conn.prepare_cached("SELECT data FROM user_panels WHERE comic_id=?1 AND page=?2")?;
+    Ok(st.query_row(params![id, page], |r| r.get(0)).optional()?)
 }
 
 /// `None` forgets the edit, so detection takes over again.

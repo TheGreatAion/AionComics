@@ -479,6 +479,7 @@
 
 <div
   class="reader"
+  class:has-flow={c.overlay === "flow"}
   class:hide-cursor={!chrome && !c.magnifier}
   class:leaving
   style:--fade="{flightMs()}ms"
@@ -1052,7 +1053,7 @@
     transform: translate(-50%, 0);
   }
   /* Above the page strip while it's open, not on top of it. */
-  .reader:has(:global(.flow)) .note {
+  .reader.has-flow .note {
     bottom: 218px;
   }
 

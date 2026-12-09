@@ -4,7 +4,7 @@
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
   import { ago, api, listText, pageUrl, printUrl, progressOf, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
-  import { lib, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
+  import { lib, loadHome, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
   import { hue } from "$lib/color";
@@ -14,13 +14,13 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look, motionMs } from "$lib/look.svelte";
 
-  let data = $state<Home | null>(null);
+  let data = $state.raw<Home | null>(null);
   // From your shelves: series you haven't started, by the people behind books you rated highly.
-  let shelves = $state<Suggestion[]>([]);
+  let shelves = $state.raw<Suggestion[]>([]);
 
   $effect(() => {
     void lib.version;
-    api.home().then((d) => {
+    loadHome().then((d) => {
       data = d;
       nav.restore();
     });
