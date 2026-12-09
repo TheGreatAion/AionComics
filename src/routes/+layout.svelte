@@ -1,7 +1,5 @@
 <script lang="ts">
-  import "@fontsource-variable/geist";
-  import "@fontsource/geist-mono/400.css";
-  import "@fontsource/bebas-neue/400.css";
+  import "../fonts.css";
   import "../app.css";
 
   let { children } = $props();

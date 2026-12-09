@@ -218,6 +218,9 @@ pub fn expire(conn: &Connection, now: i64) -> Result<usize> {
         .prepare("SELECT id FROM missing WHERE since < ?1")?
         .query_map([now - KEEP_SECS], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
+    if old.is_empty() {
+        return Ok(0);
+    }
     forget(conn, &old)?;
     Ok(old.len())
 }

@@ -184,16 +184,35 @@ pub fn parse(xml: &str) -> Meta {
 
 /// Books whose file hasn't been checked for a ComicInfo.xml since it last changed.
 fn pending(conn: &Connection, limit: i64) -> Result<Vec<(i64, String, i64, i64)>> {
-    let mut st = conn.prepare(
+    // ZIPs answer in a couple of reads; big RARs take a lot of seeking, so try non-RARs first
+    // in primary-key order without sorting the whole table every batch.
+    let mut fast = conn.prepare_cached(
         "SELECT c.id, c.rel_path, COALESCE(c.size, 0), COALESCE(c.mtime, 0) FROM comics c
          LEFT JOIN comicinfo_seen s ON s.comic_id=c.id
-         WHERE s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0)
-         -- ZIPs answer in a couple of reads; big RARs take a lot of seeking, so they go last.
-         ORDER BY lower(c.rel_path) LIKE '%.cbr' OR lower(c.rel_path) LIKE '%.rar', c.id
+         WHERE (s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0))
+           AND lower(c.rel_path) NOT LIKE '%.cbr' AND lower(c.rel_path) NOT LIKE '%.rar'
+         ORDER BY c.id
          LIMIT ?1",
     )?;
-    let rows = st.query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<(i64, String, i64, i64)> = fast
+        .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if (out.len() as i64) < limit {
+        let rem = limit - out.len() as i64;
+        let mut slow = conn.prepare_cached(
+            "SELECT c.id, c.rel_path, COALESCE(c.size, 0), COALESCE(c.mtime, 0) FROM comics c
+             LEFT JOIN comicinfo_seen s ON s.comic_id=c.id
+             WHERE (s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0))
+               AND (lower(c.rel_path) LIKE '%.cbr' OR lower(c.rel_path) LIKE '%.rar')
+             ORDER BY c.id
+             LIMIT ?1",
+        )?;
+        let more: Vec<(i64, String, i64, i64)> = slow
+            .query_map([rem], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.extend(more);
+    }
+    Ok(out)
 }
 
 /// Check up to `batch` books; returns the ids whose details changed, or None when all are done.
@@ -212,22 +231,24 @@ pub fn step(conn: &std::sync::Mutex<Connection>, root: &Path, batch: i64) -> Res
         })
         .collect();
     let c = conn.lock().unwrap();
+    let tx = c.unchecked_transaction()?;
     let now = crate::scan::now();
     let mut changed = Vec::new();
     for (id, size, mtime, meta) in found {
-        let had: bool = c.query_row("SELECT COUNT(*) FROM meta_layer WHERE comic_id=?1 AND source='file'", [id], |r| r.get::<_, i64>(0))? > 0;
+        let had: bool = tx.query_row("SELECT COUNT(*) FROM meta_layer WHERE comic_id=?1 AND source='file'", [id], |r| r.get::<_, i64>(0))? > 0;
         if meta.is_some() || had {
-            db::write_layer(&c, id, "file", &meta.unwrap_or_default(), now)?;
+            db::write_layer(&tx, id, "file", &meta.unwrap_or_default(), now)?;
             changed.push(id);
         }
-        c.execute(
+        tx.execute(
             "INSERT OR REPLACE INTO comicinfo_seen(comic_id, size, mtime) VALUES(?1, ?2, ?3)",
             params![id, size, mtime],
         )?;
     }
     if !changed.is_empty() {
-        db::apply_meta(&c, Some(&changed))?;
+        db::apply_meta(&tx, Some(&changed))?;
     }
+    tx.commit()?;
     Ok(Some(changed))
 }
 

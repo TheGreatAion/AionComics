@@ -193,24 +193,62 @@ impl Evidence {
 /// it, except the thinnest band taken, which is what reading at twice the size is for.
 fn marks(px: &[u8], w: usize, h: usize, band: i16, across: bool, scale: usize) -> Vec<bool> {
     let (along, beside, max_band) = (ALONG * scale - (scale - 1), BESIDE * scale, MAX_BAND * scale);
-    // Smooth along the line: a running mean over ALONG pixels across x (lines across) or y.
+    // Smooth along the line: an O(1)-per-pixel running mean over ALONG pixels across x (lines across) or y.
     let mut sm = vec![0i16; w * h];
     let r = along / 2;
     if across {
         for y in 0..h {
-            let row = &px[y * w..(y + 1) * w];
-            for x in 0..w {
-                let (lo, hi) = (x.saturating_sub(r), (x + r).min(w - 1));
-                let sum: u32 = row[lo..=hi].iter().map(|&v| v as u32).sum();
-                sm[y * w + x] = (sum / (hi - lo + 1) as u32) as i16;
+            let base = y * w;
+            let row = &px[base..base + w];
+            let srow = &mut sm[base..base + w];
+            let hi0 = r.min(w - 1);
+            let mut sum: u32 = row[..=hi0].iter().map(|&v| v as u32).sum();
+            srow[0] = (sum / (hi0 + 1) as u32) as i16;
+            for x in 1..w {
+                let lo = x.saturating_sub(r);
+                let hi = (x + r).min(w - 1);
+                if x + r < w {
+                    sum += row[x + r] as u32;
+                }
+                if x > r {
+                    sum -= row[x - 1 - r] as u32;
+                }
+                srow[x] = (sum / (hi - lo + 1) as u32) as i16;
             }
         }
     } else {
+        // Row-major vertical sliding window so every pixel access is sequential in memory.
+        let mut col_sum = vec![0u32; w];
+        let hi0 = r.min(h - 1);
+        for yy in 0..=hi0 {
+            let row = &px[yy * w..(yy + 1) * w];
+            for x in 0..w {
+                col_sum[x] += row[x] as u32;
+            }
+        }
+        let cnt0 = (hi0 + 1) as u32;
         for x in 0..w {
-            for y in 0..h {
-                let (lo, hi) = (y.saturating_sub(r), (y + r).min(h - 1));
-                let sum: u32 = (lo..=hi).map(|yy| px[yy * w + x] as u32).sum();
-                sm[y * w + x] = (sum / (hi - lo + 1) as u32) as i16;
+            sm[x] = (col_sum[x] / cnt0) as i16;
+        }
+        for y in 1..h {
+            if y + r < h {
+                let add = &px[(y + r) * w..(y + r + 1) * w];
+                for x in 0..w {
+                    col_sum[x] += add[x] as u32;
+                }
+            }
+            if y > r {
+                let sub = &px[(y - 1 - r) * w..(y - r) * w];
+                for x in 0..w {
+                    col_sum[x] -= sub[x] as u32;
+                }
+            }
+            let lo = y.saturating_sub(r);
+            let hi = (y + r).min(h - 1);
+            let cnt = (hi - lo + 1) as u32;
+            let srow = &mut sm[y * w..(y + 1) * w];
+            for x in 0..w {
+                srow[x] = (col_sum[x] / cnt) as i16;
             }
         }
     }
@@ -312,11 +350,29 @@ impl Evidence {
         let chunk = leans.len().div_ceil(threads).max(1);
         let runs = |leans: &[i32]| -> Vec<Line> {
             let mut found: Vec<Line> = Vec::new();
+            let depth_f = depth as f32;
+            let depth_i = depth as i32;
             for &lean in leans {
                 let slope = lean as f32 / len as f32;
-                for a in -max_lean..depth as i32 + max_lean {
+                for a in -max_lean..depth_i + max_lean {
+                    // Skip positions of t where the line is strictly outside [0, depth).
+                    let (t_lo, t_hi) = if slope == 0.0 {
+                        if a < 0 || a >= depth_i {
+                            continue;
+                        }
+                        (0usize, len)
+                    } else {
+                        let t0 = (-1.0 - a as f32) / slope;
+                        let t1 = (depth_f - a as f32) / slope;
+                        let lo = t0.min(t1).floor().max(0.0) as usize;
+                        let hi = (t0.max(t1).ceil() as usize + 1).min(len);
+                        if hi <= lo || hi - lo <= min_len {
+                            continue;
+                        }
+                        (lo, hi)
+                    };
                     let (mut start, mut last, mut gap, mut hits) = (None::<usize>, 0usize, 0usize, 0u32);
-                    for t in 0..len {
+                    for t in t_lo..t_hi {
                         let s = (a as f32 + slope * t as f32).round() as i32;
                         if hit(t, s) {
                             if start.is_none() {
@@ -595,7 +651,7 @@ impl Frame {
 
     /// The least-drawn side's drawn share, counting what lies under `over` (frames already taken,
     /// which may be laid across this one) as drawn.
-    fn drawn(&self, ev: &Evidence, over: &[&Frame]) -> f32 {
+    fn drawn(&self, ev: &Evidence, over: &[Frame]) -> f32 {
         // One side may be wholly unseen (black art, a black border and black background in a row,
         // the way a strip's far side goes over a dark page), as long as nothing crosses it; the
         // other three must be drawn.
@@ -634,7 +690,7 @@ impl Frame {
     }
 
     /// Each side's drawn share (see `drawn`), clockwise from the top.
-    fn side_scores(&self, ev: &Evidence, over: &[&Frame]) -> [f32; 4] {
+    fn side_scores(&self, ev: &Evidence, over: &[Frame]) -> [f32; 4] {
         [0, 1, 2, 3].map(|i| {
                 if self.sides[i].open {
                     return 1.0;
@@ -662,7 +718,7 @@ impl Frame {
     }
 
     /// How many sides have gutter-like ground just outside them (see `OUT_FROM`).
-    fn sides_on_ground(&self, ev: &Evidence, over: &[&Frame]) -> usize {
+    fn sides_on_ground(&self, ev: &Evidence, over: &[Frame]) -> usize {
         // A frame mostly bounded by the page edge (art bleeding off two sides or more) has little
         // to show it's a panel: its other sides need real gutter past them, not just different art.
         let strict = self.edges >= 2;
@@ -671,7 +727,7 @@ impl Frame {
 
     /// Each side's share with gutter-like ground (or, unless `strict`, a different picture) just
     /// outside it, clockwise from the top.
-    fn ground(&self, ev: &Evidence, over: &[&Frame], strict: bool) -> [f32; 4] {
+    fn ground(&self, ev: &Evidence, over: &[Frame], strict: bool) -> [f32; 4] {
         [0, 1, 2, 3].map(|i| {
                 if self.sides[i].open {
                     return 1.0;
@@ -697,8 +753,14 @@ impl Frame {
                         || outs.iter().all(|&d| at(d).is_none_or(|v| v >= GROUND_LIGHT || v <= BLACK))
                         || !strict && {
                             let mean = |sign: f32| {
-                                let v: Vec<i16> = outs.iter().filter_map(|&d| at(sign * d)).collect();
-                                (!v.is_empty()).then(|| v.iter().map(|&x| x as f32).sum::<f32>() / v.len() as f32)
+                                let (mut sum, mut cnt) = (0i32, 0u32);
+                                for &d in &outs {
+                                    if let Some(v) = at(sign * d) {
+                                        sum += v as i32;
+                                        cnt += 1;
+                                    }
+                                }
+                                (cnt > 0).then(|| sum as f32 / cnt as f32)
                             };
                             matches!((mean(1.0), mean(-1.0)), (Some(o), Some(i)) if (o - i).abs() >= CHANGE)
                         };
@@ -729,7 +791,8 @@ fn crossings(frames: &[Frame]) -> usize {
     for (i, a) in frames.iter().enumerate() {
         for b in &frames[i + 1..] {
             let (small, big) = if a.area < b.area { (a, b) } else { (b, a) };
-            n += (small.share_in(big) > 0.1 && small.share_in(big) < 0.9) as usize;
+            let share = small.share_in(big);
+            n += (share > 0.1 && share < 0.9) as usize;
         }
     }
     n
@@ -880,14 +943,16 @@ fn all_lines(ev: &Evidence, w: f32, h: f32) -> (Vec<Line>, Vec<Line>) {
 /// pixel or two wide don't survive shrinking the page, so when the page at work size shows few
 /// lines, its borders are read off this instead (see `Evidence::new_fine`). Not otherwise: on a
 /// page full of lines already, the thin ones it adds are hatching, and only slow the search.
-pub fn find(img: &GrayImage, fine: &dyn Fn() -> Option<GrayImage>, log: &mut dyn FnMut(String)) -> Vec<Panel> {
+pub fn find(img: &GrayImage, fine: &dyn Fn() -> Option<GrayImage>, log: &mut Option<&mut dyn FnMut(String)>) -> Vec<Panel> {
     let bg = light_tone(img);
     let mut first = usize::MAX;
     for (k, band) in BANDS.into_iter().enumerate() {
         let (least, sure) = if k == 0 { (MIN_FRAMED, 0.0) } else { (FALLBACK_FRAMED, FALLBACK_DENSE) };
         let (found, lines) = find_at(img, &Evidence::new(img, band), bg, least, sure, log);
         if !found.is_empty() {
-            log(format!("frames: answered with {} panels", found.len()));
+            if let Some(log) = log.as_deref_mut() {
+                log(format!("frames: answered with {} panels", found.len()));
+            }
             return found;
         }
         first = first.min(lines);
@@ -898,9 +963,12 @@ pub fn find(img: &GrayImage, fine: &dyn Fn() -> Option<GrayImage>, log: &mut dyn
         }
     }
     let Some(fine) = (first < FINE_LINES).then(fine).flatten() else { return Vec::new() };
-    log("frames: twice the size".into());
+    if let Some(log) = log.as_deref_mut() {
+        log("frames: twice the size".into());
+    }
     let (found, _) = find_at(img, &Evidence::new_fine(img, &fine, BANDS[0]), bg, MIN_FRAMED, 0.0, log);
-    if !found.is_empty() {
+    if !found.is_empty()
+        && let Some(log) = log.as_deref_mut() {
         log(format!("frames: answered with {} panels", found.len()));
     }
     found
@@ -908,7 +976,7 @@ pub fn find(img: &GrayImage, fine: &dyn Fn() -> Option<GrayImage>, log: &mut dyn
 
 /// `least`: the share of the page the frames must cover; `sure`: how dense every frame's sides
 /// must be (see `Frame::weakest`).
-fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: &mut dyn FnMut(String)) -> (Vec<Panel>, usize) {
+fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: &mut Option<&mut dyn FnMut(String)>) -> (Vec<Panel>, usize) {
     let (w, h) = (img.width() as f32, img.height() as f32);
     let (across, down) = all_lines(ev, w, h);
     let lines = across.len() + down.len();
@@ -916,7 +984,9 @@ fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: 
     for (k, f) in cands.iter_mut().enumerate() {
         f.id = k;
     }
-    log(format!("frames: {} across, {} down, {} candidates", across.len(), down.len(), cands.len()));
+    if let Some(log) = log.as_deref_mut() {
+        log(format!("frames: {} across, {} down, {} candidates", across.len(), down.len(), cands.len()));
+    }
     if cands.len() > MAX_CANDIDATES {
         return (Vec::new(), lines);
     }
@@ -953,7 +1023,8 @@ fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: 
         for (f, &(ruled_out, drawn_alone)) in cands.iter().zip(&alone) {
             let traced = trace.is_some_and(|(x, y)| (f.box_.0 / w - x).abs() < 0.015 && (f.box_.1 / h - y).abs() < 0.015);
             let mut why = |m: &str| {
-                if traced {
+                if traced
+                    && let Some(log) = log.as_deref_mut() {
                     log(format!("trace {:.2},{:.2} {:.2}x{:.2} e{} hidden {hidden}: {m}", f.box_.0 / w, f.box_.1 / h, (f.box_.2 - f.box_.0) / w, (f.box_.3 - f.box_.1) / h, f.edges));
                 }
             };
@@ -965,13 +1036,12 @@ fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: 
                 why(m);
                 continue;
             }
-            let drawn = if hidden { f.drawn(ev, &taken.iter().collect::<Vec<_>>()) } else { drawn_alone };
+            let drawn = if hidden { f.drawn(ev, &taken) } else { drawn_alone };
             if drawn < DRAWN {
                 why("not drawn");
                 continue;
             }
-            let others: Vec<&Frame> = taken.iter().collect();
-            if f.sides_on_ground(ev, &others) < OUT_SIDES {
+            if f.sides_on_ground(ev, &taken) < OUT_SIDES {
                 why("no ground");
                 continue;
             }
@@ -994,18 +1064,25 @@ fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: 
             }
             // Otherwise frames may only overlap a little; except that, the second time round, a
             // panel may lie under one other (and most of it must still show).
-            let big: Vec<f32> = taken
-                .iter()
-                .filter(|t| !t.inside(f, 6.0))
-                .map(|t| t.overlap(f))
-                .filter(|&o| o > 0.0)
-                .zip(taken.iter().filter(|t| !t.inside(f, 6.0)).filter(|t| t.overlap(f) > 0.0))
-                .filter(|(o, t)| *o > MAX_OVERLAP * t.area.min(f.area))
-                .map(|(o, _)| o)
-                .collect();
-            let clash = match big.as_slice() {
-                [] => false,
-                [o] => !hidden || *o >= 0.5 * f.area,
+            let (mut big_count, mut first_big) = (0usize, 0.0f32);
+            for t in &taken {
+                if t.inside(f, 6.0) {
+                    continue;
+                }
+                let o = t.overlap(f);
+                if o > MAX_OVERLAP * t.area.min(f.area) {
+                    if big_count == 0 {
+                        first_big = o;
+                    }
+                    big_count += 1;
+                    if big_count > 1 {
+                        break;
+                    }
+                }
+            }
+            let clash = match big_count {
+                0 => false,
+                1 => !hidden || first_big >= 0.5 * f.area,
                 _ => true,
             };
             if !clash {
@@ -1020,15 +1097,17 @@ fn find_at(img: &GrayImage, ev: &Evidence, bg: i16, least: f32, sure: f32, log: 
     let framed: f32 = taken.iter().map(|f| f.area).sum::<f32>() / page;
     let drawn_frames = taken.iter().filter(|f| f.edges == 0).count();
     let crossings = crossings(&taken);
-    log(format!(
-        "frames: {} taken ({} drawn all round, {} crossing, paper {:?}), {:.2} of the page: {:?}",
-        taken.len(),
-        drawn_frames,
-        crossings,
-        taken.iter().map(|f| (f.paper_sides(ev, bg), (f.weakest() * 100.0) as u32)).collect::<Vec<_>>(),
-        framed,
-        taken.iter().map(|f| format!("{:.2},{:.2} {:.2}x{:.2} e{}", f.box_.0 / w, f.box_.1 / h, (f.box_.2 - f.box_.0) / w, (f.box_.3 - f.box_.1) / h, f.edges)).collect::<Vec<_>>()
-    ));
+    if let Some(log) = log.as_deref_mut() {
+        log(format!(
+            "frames: {} taken ({} drawn all round, {} crossing, paper {:?}), {:.2} of the page: {:?}",
+            taken.len(),
+            drawn_frames,
+            crossings,
+            taken.iter().map(|f| (f.paper_sides(ev, bg), (f.weakest() * 100.0) as u32)).collect::<Vec<_>>(),
+            framed,
+            taken.iter().map(|f| format!("{:.2},{:.2} {:.2}x{:.2} e{}", f.box_.0 / w, f.box_.1 / h, (f.box_.2 - f.box_.0) / w, (f.box_.3 - f.box_.1) / h, f.edges)).collect::<Vec<_>>()
+        ));
+    }
     // Art seen as frames comes anywhere; real ones are laid out on the page, some along its paper.
     // Or, laid over full-bleed art, they are drawn cleanly all round.
     let on_paper = taken.iter().any(|f| f.paper_sides(ev, bg) >= 2) || taken.iter().all(|f| f.weakest() >= CLEAN);
@@ -1224,7 +1303,7 @@ mod tests {
         };
         frame(30, 300, 570, 430);
         frame(30, 470, 570, 600);
-        let found = find(&img, &|| None, &mut |_| {});
+        let found = find(&img, &|| None, &mut None);
         let strips = found.iter().filter(|p| p.w > 0.8 && p.h < 0.2).count();
         assert_eq!(strips, 2, "{found:?}");
         assert!(found.iter().any(|p| p.y < 0.05 && p.h > 0.2), "the page above: {found:?}");
@@ -1248,7 +1327,7 @@ mod tests {
         border(&mut img, 30, 380, 290, 870, 0); // bottom left
         border(&mut img, 310, 380, 570, 870, 0); // bottom right
         border(&mut img, 80, 320, 520, 520, 50); // laid across the tops of both
-        let found = find(&img, &|| None, &mut |_| {});
+        let found = find(&img, &|| None, &mut None);
         assert!(found.len() >= 4, "{found:?}");
         let near = |x: f32, y: f32| found.iter().any(|p| (p.x - x).abs() < 0.04 && (p.y - y).abs() < 0.04);
         assert!(near(0.05, 0.033) && near(0.133, 0.355), "{found:?}");

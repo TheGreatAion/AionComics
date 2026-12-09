@@ -298,9 +298,9 @@ fn bundled_in(p: &Path, shown: &str, depth: usize) -> Vec<Found> {
     let kind = crate::archive::detect(p).ok();
     match kind {
         Some(crate::archive::Kind::Zip) => {
-            let Ok(mut z) = crate::archive::open_zip(p) else { return Vec::new() };
+            let Ok(z) = crate::archive::open_zip(p) else { return Vec::new() };
             for i in 0..z.len() {
-                let Ok(f) = z.by_index(i) else { continue };
+                let Ok(f) = z.by_index_data(i) else { continue };
                 if let Ok(name) = f.name().map(|n| n.replace('\\', "/"))
                     && !f.is_dir() {
                     entries.push((name, f.size()));
@@ -575,6 +575,8 @@ pub fn plan(
     let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut planned = std::collections::HashMap::<PathBuf, u64>::new();
     let mut new_series = std::collections::HashMap::<String, String>::new();
+    // Per-series snapshot cached across dropped books so dropping 100 issues queries each series once.
+    let mut series_cache = std::collections::HashMap::<String, Option<SeriesSnapshot>>::new();
     // Books already paired with a new version in this drop.
     let mut paired = std::collections::HashSet::<i64>::new();
     let mut out = Vec::new();
@@ -668,8 +670,13 @@ pub fn plan(
                 continue;
             };
             // Into the subfolder its kind of book is kept in ("Issues"), in a series that has one.
-            let section = if new { None } else { section_for(conn, &folder, &b.file_name) };
-            let old = if new { None } else { old_version(conn, &folder, &b.file_name, &paired) };
+            let snap = if new {
+                None
+            } else {
+                series_cache.entry(folder.clone()).or_insert_with(|| load_series_snapshot(conn, &folder)).as_ref()
+            };
+            let section = snap.and_then(|s| section_for_snap(s, &folder, &b.file_name));
+            let old = snap.and_then(|s| old_version_snap(s, &b.file_name, &paired));
             let folder = match &section {
                 Some(s) => format!("{folder}/{s}"),
                 None => folder,
@@ -717,37 +724,54 @@ pub fn plan(
     Ok(out)
 }
 
+struct SeriesSnapshot {
+    name: String,
+    manga: bool,
+    rows: Vec<(i64, String, String, String, i64, Option<String>, i64)>,
+}
+
+fn load_series_snapshot(conn: &Connection, folder: &str) -> Option<SeriesSnapshot> {
+    let (id, name): (i64, String) = conn
+        .query_row("SELECT id, name FROM series WHERE rel_path=?1", [folder], |r| Ok((r.get(0)?, r.get(1)?)))
+        .ok()?;
+    let manga = crate::db::series_is_manga(conn, id).ok()?;
+    let mut st = conn
+        .prepare_cached(
+            "SELECT c.id, c.rel_path, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind, COALESCE(c.size, 0)
+             FROM comics c LEFT JOIN edition_override o ON o.comic_id=c.id WHERE c.series_id=?1",
+        )
+        .ok()?;
+    let rows = st
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .collect();
+    Some(SeriesSnapshot { name, manga, rows })
+}
+
 /// The subfolder of the series at `folder` a new book `file_name` belongs in: the one named for its
 /// kind of book ("Issues" for an issue, "Volumes" or "TPB" for a volume), when the series has just
 /// one such folder and none of that kind loose in its own folder. A folder with any other name
 /// ("Variant Covers", "Spider-Man Noir v1 (001-004)") is never picked. None: the series' own
 /// folder, as for any series without subfolders, or when it isn't clear.
 fn section_for(conn: &Connection, folder: &str, file_name: &str) -> Option<String> {
-    let (id, series): (i64, String) = conn.query_row("SELECT id, name FROM series WHERE rel_path=?1", [folder], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
-    let manga = crate::db::series_is_manga(conn, id).ok()?;
+    let snap = load_series_snapshot(conn, folder)?;
+    section_for_snap(&snap, folder, file_name)
+}
+
+fn section_for_snap(snap: &SeriesSnapshot, folder: &str, file_name: &str) -> Option<String> {
     // Only when its name says what it is: a guess from its size (it isn't opened yet) could put a
     // 400-page book in Specials, and the folder would then call it that for good.
-    let want = crate::editions::named_file(manga, file_name, &series)?;
-    let mut st = conn
-        .prepare(
-            "SELECT c.rel_path, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind
-             FROM comics c LEFT JOIN edition_override o ON o.comic_id=c.id WHERE c.series_id=?1",
-        )
-        .ok()?;
-    let rows: Vec<(String, String, String, i64, Option<String>)> = st
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        .ok()?
-        .filter_map(|r| r.ok())
-        .collect();
+    let want = crate::editions::named_file(snap.manga, file_name, &snap.name)?;
     // Each subfolder ("" for the series' own folder): how many of its books are that kind, of how many.
     let mut places: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
     let top = format!("{folder}/");
-    for (rel, section, file, pages, own) in rows {
+    for (_, rel, section, file, pages, own, _) in &snap.rows {
         let Some(inside) = rel.strip_prefix(&top) else { continue };
         let sub = inside.rsplit_once('/').map_or("", |(d, _)| d).to_string();
         // By the format it was given, or the one its name says: books of that kind kept loose, even
         // if you've called them something else, keep the new one loose too.
-        let named = crate::editions::kind(manga, &section, &file, pages);
+        let named = crate::editions::kind(snap.manga, section, file, *pages);
         let kind = own.as_deref().unwrap_or(named);
         let e = places.entry(sub).or_default();
         e.0 += usize::from(kind == want || named == want);
@@ -768,27 +792,21 @@ fn section_for(conn: &Connection, folder: &str, file_name: &str) -> Option<Strin
 /// and number ("v05" and "v05"), only when its name says both for certain and exactly one book has
 /// them. `taken`: books already paired with another new one in this drop.
 fn old_version(conn: &Connection, folder: &str, file_name: &str, taken: &std::collections::HashSet<i64>) -> Option<OldVersion> {
-    let (id, series): (i64, String) = conn.query_row("SELECT id, name FROM series WHERE rel_path=?1", [folder], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
-    let manga = crate::db::series_is_manga(conn, id).ok()?;
-    let want = crate::editions::named_file(manga, file_name, &series)?;
-    let n = crate::editions::number(want, file_name, &series)?;
-    let mut st = conn
-        .prepare(
-            "SELECT c.id, c.section, c.file_name, COALESCE(c.num_pages, 0), o.kind, COALESCE(c.size, 0)
-             FROM comics c LEFT JOIN edition_override o ON o.comic_id=c.id WHERE c.series_id=?1",
-        )
-        .ok()?;
-    let rows: Vec<(i64, String, String, i64, Option<String>, i64)> = st
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
-        .ok()?
-        .filter_map(|r| r.ok())
-        .collect();
-    let mut same = rows.into_iter().filter(|(_, section, file, pages, own, _)| {
-        let k = own.as_deref().unwrap_or_else(|| crate::editions::kind(manga, section, file, *pages));
-        k == want && !file.eq_ignore_ascii_case(file_name) && crate::editions::number(k, file, &series) == Some(n)
+    let snap = load_series_snapshot(conn, folder)?;
+    old_version_snap(&snap, file_name, taken)
+}
+
+fn old_version_snap(snap: &SeriesSnapshot, file_name: &str, taken: &std::collections::HashSet<i64>) -> Option<OldVersion> {
+    let want = crate::editions::named_file(snap.manga, file_name, &snap.name)?;
+    let n = crate::editions::number(want, file_name, &snap.name)?;
+    let mut same = snap.rows.iter().filter(|(_, _, section, file, pages, own, _)| {
+        let k = own.as_deref().unwrap_or_else(|| crate::editions::kind(snap.manga, section, file, *pages));
+        k == want && !file.eq_ignore_ascii_case(file_name) && crate::editions::number(k, file, &snap.name) == Some(n)
     });
     match (same.next(), same.next()) {
-        (Some((id, _, file_name, _, _, size)), None) if !taken.contains(&id) => Some(OldVersion { id, file_name, size: size.max(0) as u64 }),
+        (Some((id, _, _, file_name, _, _, size)), None) if !taken.contains(id) => {
+            Some(OldVersion { id: *id, file_name: file_name.clone(), size: (*size).max(0) as u64 })
+        }
         _ => None,
     }
 }
@@ -965,7 +983,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
         Source::File(p) => {
             let mut w = std::io::BufWriter::new(File::create(part)?);
             pour(File::open(p)?, &mut w, moved)?;
-            w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            w.flush()?;
             // Keep the original's date, as a plain copy would.
             if let Ok(t) = p.metadata().and_then(|m| m.modified()) {
                 let _ = File::options().write(true).open(part).and_then(|f| f.set_modified(t));
@@ -976,7 +994,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
             let f = crate::archive::zip_entry(&mut z, entry)?;
             let mut w = std::io::BufWriter::new(File::create(part)?);
             pour(f, &mut w, moved)?;
-            w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            w.flush()?;
         }
         Source::Rarred { rar, entry } => {
             let mut arc = unrar::Archive::new(rar).open_for_processing()?;
@@ -1013,7 +1031,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
             if !found {
                 bail!("{entry} wasn't in {}", arc.display());
             }
-            w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            w.flush()?;
         }
         Source::Packed { arc, dir } => {
             let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
@@ -1074,7 +1092,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
             if n == 0 {
                 bail!("No pages for {dir} in {}", arc.display());
             }
-            z.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            z.finish()?.flush()?;
         }
         Source::Pages(dir) => {
             let mut pages: Vec<PathBuf> = std::fs::read_dir(dir)?
@@ -1090,7 +1108,7 @@ pub(crate) fn write_book(from: &Source, part: &Path, moved: &mut dyn FnMut(u64))
                 z.start_file(p.file_name().unwrap_or_default().to_string_lossy(), opts)?;
                 pour(File::open(&p)?, &mut z, moved)?;
             }
-            z.finish()?.into_inner().map_err(|e| e.into_error())?.sync_all()?;
+            z.finish()?.flush()?;
         }
     }
     Ok(())

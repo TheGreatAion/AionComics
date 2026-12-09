@@ -31,6 +31,8 @@ anyhow = "1.0.104"
 regex = "1.13.1"
 tauri-plugin-dialog = "2.8.3"
 jpeg-decoder = { version = "0.3", default-features = false }
+zune-jpeg = "0.5"
+zune-core = "0.5"
 ureq = "2"
 notify = "8.2.0"
 tauri-plugin-single-instance = "2.5.4"

@@ -8,7 +8,7 @@
   // Everything in the library by one creator, with one character or team in it, or in one story arc,
   // one row of books per series, the series they're most in first.
   let { kind, value }: { kind: PeopleKind; value: string } = $props();
-  let data = $state<PeopleView | null>(null);
+  let data = $state.raw<PeopleView | null>(null);
 
   $effect(() => {
     void lib.version;

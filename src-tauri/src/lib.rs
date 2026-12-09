@@ -30,9 +30,10 @@ use commands::{comicvine::*, filework::*, library::*, reading::*, settings::*};
 /// Bump when panel detection changes so cached results are recomputed.
 const PANELS_VERSION: i64 = 14;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,13 @@ pub struct AppState {
     outside_panels: Mutex<std::collections::HashMap<(i64, i64), Vec<panels::Panel>>>,
     /// File jobs: adding, deleting, moving (see jobs.rs).
     jobs: jobs::Control,
+    /// Cached `library_root` setting (None = not yet loaded), invalidated on `set_library_root`.
+    root_cache: RwLock<Option<Option<PathBuf>>>,
+    /// Cached `comics.rel_path` by book id, invalidated on scan/move/hide/replace.
+    path_cache: RwLock<HashMap<i64, String>>,
+    /// Book ids whose cover / print JPEGs exist on disk (loaded once from the thumbs folder).
+    ready_covers: RwLock<Option<HashSet<i64>>>,
+    ready_prints: RwLock<Option<HashSet<i64>>>,
 }
 
 type Shared = Arc<AppState>;
@@ -99,8 +107,83 @@ pub(crate) fn plain_os(s: &str) -> Option<&'static str> {
 
 impl AppState {
     fn root(&self) -> Option<PathBuf> {
-        let conn = self.conn.lock().unwrap();
-        db::get_setting(&conn, "library_root").ok().flatten().map(PathBuf::from)
+        if let Some(cached) = self.root_cache.read().unwrap().as_ref() {
+            return cached.clone();
+        }
+        let val = {
+            let conn = self.conn.lock().unwrap();
+            db::get_setting(&conn, "library_root").ok().flatten().map(PathBuf::from)
+        };
+        *self.root_cache.write().unwrap() = Some(val.clone());
+        val
+    }
+
+    pub(crate) fn invalidate_root(&self) {
+        *self.root_cache.write().unwrap() = None;
+        self.path_cache.write().unwrap().clear();
+    }
+
+    pub(crate) fn invalidate_paths(&self) {
+        self.path_cache.write().unwrap().clear();
+    }
+
+    pub(crate) fn invalidate_book(&self, id: i64) {
+        self.path_cache.write().unwrap().remove(&id);
+        if let Some(set) = self.ready_covers.write().unwrap().as_mut() {
+            set.remove(&id);
+        }
+        if let Some(set) = self.ready_prints.write().unwrap().as_mut() {
+            set.remove(&id);
+        }
+    }
+
+    pub(crate) fn invalidate_cover(&self, id: i64) {
+        if let Some(set) = self.ready_covers.write().unwrap().as_mut() {
+            set.remove(&id);
+        }
+    }
+
+    fn note_cover_ready(&self, id: i64) {
+        if let Some(set) = self.ready_covers.write().unwrap().as_mut() {
+            set.insert(id);
+        }
+    }
+
+    fn note_print_ready(&self, id: i64) {
+        if let Some(set) = self.ready_prints.write().unwrap().as_mut() {
+            set.insert(id);
+        }
+    }
+
+    pub(crate) fn ensure_ready_sets(&self) {
+        if self.ready_covers.read().unwrap().is_none() {
+            let mut set = HashSet::new();
+            for e in std::fs::read_dir(&self.thumbs_dir).into_iter().flatten().flatten() {
+                if let Some(id) = e.file_name().to_str().and_then(|s| s.strip_suffix(".jpg")).and_then(|n| n.parse::<i64>().ok()) {
+                    set.insert(id);
+                }
+            }
+            *self.ready_covers.write().unwrap() = Some(set);
+        }
+        if self.ready_prints.read().unwrap().is_none() {
+            let mut set = HashSet::new();
+            for e in std::fs::read_dir(self.thumbs_dir.join("prints")).into_iter().flatten().flatten() {
+                if let Some(id) = e.file_name().to_str().and_then(|s| s.strip_suffix(".jpg")).and_then(|n| n.parse::<i64>().ok()) {
+                    set.insert(id);
+                }
+            }
+            *self.ready_prints.write().unwrap() = Some(set);
+        }
+    }
+
+    pub(crate) fn has_cover(&self, id: i64) -> bool {
+        self.ensure_ready_sets();
+        self.ready_covers.read().unwrap().as_ref().is_some_and(|s| s.contains(&id))
+    }
+
+    pub(crate) fn has_print(&self, id: i64) -> bool {
+        self.ensure_ready_sets();
+        self.ready_prints.read().unwrap().as_ref().is_some_and(|s| s.contains(&id))
     }
 
     /// Where a page's small preview is kept: in the book's cache folder, under PAGES_CAP with the
@@ -117,7 +200,15 @@ impl AppState {
             return Ok((path.clone(), db::ComicFile { rel_path: String::new() }));
         }
         let root = self.root().ok_or_else(|| anyhow::anyhow!("No library folder set"))?;
+        if let Some(rel_path) = self.path_cache.read().unwrap().get(&id).cloned() {
+            return Ok((root.join(&rel_path), db::ComicFile { rel_path }));
+        }
         let f = db::comic_file(&self.conn.lock().unwrap(), id)?;
+        let mut cache = self.path_cache.write().unwrap();
+        if cache.len() >= 16_384 {
+            cache.clear();
+        }
+        cache.insert(id, f.rel_path.clone());
         Ok((root.join(&f.rel_path), f))
     }
 
@@ -243,17 +334,38 @@ fn fill_fingerprints(state: &Shared, conn: &Connection) {
         .prepare("SELECT id, rel_path FROM comics WHERE fp IS NULL")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
         .unwrap_or_default();
+    let mut batch: Vec<(i64, String)> = Vec::with_capacity(50);
+    let flush = |batch: &mut Vec<(i64, String)>| {
+        if batch.is_empty() {
+            return;
+        }
+        if let Ok(tx) = conn.unchecked_transaction() {
+            if let Ok(mut st) = tx.prepare_cached("UPDATE comics SET fp=?2 WHERE id=?1") {
+                for (id, fp) in batch.iter() {
+                    let _ = st.execute(rusqlite::params![id, fp]);
+                }
+            }
+            let _ = tx.commit();
+        }
+        batch.clear();
+    };
     for (id, rel) in rows {
         while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
+            flush(&mut batch);
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
         if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
+            flush(&mut batch);
             return;
         }
         if let Ok(fp) = files::fingerprint(&root.join(&rel)) {
-            let _ = conn.execute("UPDATE comics SET fp=?2 WHERE id=?1", rusqlite::params![id, fp]);
+            batch.push((id, fp));
+            if batch.len() >= 50 {
+                flush(&mut batch);
+            }
         }
     }
+    flush(&mut batch);
 }
 
 fn now_ms() -> i64 {
@@ -273,7 +385,7 @@ fn watch_library(state: &Shared) {
 /// reading, stopped by a scan (which starts this again when it's done).
 fn make_covers(state: &Shared, ids: Vec<i64>) {
     for id in ids {
-        if state.thumbs_dir.join(format!("{id}.jpg")).exists() {
+        if state.has_cover(id) {
             continue;
         }
         while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
@@ -289,7 +401,7 @@ fn make_covers(state: &Shared, ids: Vec<i64>) {
 fn make_prints(state: &Shared, conn: &Connection) {
     let Ok(covers) = db::prints_wanted(conn) else { return };
     for id in covers {
-        if print_path(state, id).exists() {
+        if state.has_print(id) {
             continue;
         }
         while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
@@ -347,6 +459,7 @@ fn start_scan(app: &AppHandle, state: &Shared) {
         state.scanning.store(false, Ordering::SeqCst);
         match result {
             Ok((stats, mut c)) => {
+                state.invalidate_paths();
                 let _ = app.emit("library-changed", stats);
                 // New books in series already matched to Comic Vine can be matched straight away.
                 state.comicvine.wake.notify_all();
@@ -472,12 +585,13 @@ fn make_cover(state: &AppState, id: i64, ahead: bool) -> anyhow::Result<Vec<u8>>
     }
     let (path, _) = state.comic_path(id)?;
     // The quick way to its first page first (see `cover_page`); the full one if that won't do.
-    let (thumb, ratio) = match state.archives.cover_page(id, &path).and_then(|p| archive::make_thumbnail(&p)) {
+    let (thumb, ratio, color) = match state.archives.cover_page(id, &path).and_then(|p| archive::make_thumbnail_with_color(&p)) {
         Ok(t) => t,
-        Err(_) => archive::make_thumbnail(&state.archives.first_page(id, &path)?)?,
+        Err(_) => archive::make_thumbnail_with_color(&state.archives.first_page(id, &path)?)?,
     };
-    let _ = std::fs::write(&cached, &thumb);
-    let color = archive::cover_color(&thumb).ok();
+    if std::fs::write(&cached, &thumb).is_ok() {
+        state.note_cover_ready(id);
+    }
     let conn = state.conn.lock().unwrap();
     let _ = db::set_cover_ratio(&conn, id, ratio);
     if let Some(c) = color {
@@ -502,7 +616,9 @@ fn print(state: &AppState, id: i64) -> anyhow::Result<Vec<u8>> {
     let (path, _) = state.comic_path(id)?;
     let print = archive::make_print(&state.archives.first_page(id, &path)?)?;
     let _ = std::fs::create_dir_all(cached.parent().unwrap());
-    let _ = std::fs::write(&cached, &print);
+    if std::fs::write(&cached, &print).is_ok() {
+        state.note_print_ready(id);
+    }
     Ok(print)
 }
 
@@ -735,11 +851,12 @@ pub fn run() {
                 health: Default::default(),
                 outside_panels: Mutex::new(std::collections::HashMap::new()),
                 jobs: Default::default(),
+                root_cache: RwLock::new(None),
+                path_cache: RwLock::new(HashMap::new()),
+                ready_covers: RwLock::new(None),
+                ready_prints: RwLock::new(None),
             });
             app.manage(state.clone());
-            if let Err(e) = db::drop_unused_panels(&state.conn.lock().unwrap()) {
-                eprintln!("couldn't drop unused panels: {e}");
-            }
             warm::panels_when_idle(&state);
             // File jobs: what the window closed in the middle of waits for you, then the worker starts.
             {
@@ -947,7 +1064,9 @@ pub fn run() {
         .run(|app, event| {
             // The last of your reading goes to YACReader on the way out.
             if let tauri::RunEvent::Exit = event {
-                send_to_yacreader(app.state::<Shared>().inner());
+                let state = app.state::<Shared>();
+                send_to_yacreader(state.inner());
+                let _ = state.conn.lock().unwrap().execute_batch("PRAGMA optimize;");
             }
         });
 }

@@ -354,22 +354,137 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         !hidden.iter().any(|h| rel == *h || rel.starts_with(&format!("{h}/")))
     });
     let found = lay_out(raw, &home, layout);
-    let known: i64 = conn.query_row("SELECT COUNT(*) FROM comics", [], |r| r.get(0))?;
+
+    // Load current library state once in memory so an unchanged rescan performs zero writes
+    // and changed rescans touch only rows that actually differed.
+    let existing_cols: HashMap<String, (i64, bool, bool, Option<String>)> = {
+        let mut st = conn.prepare("SELECT name, id, is_manga, at_top, reading FROM collections")?;
+        st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let existing_series: HashMap<String, (i64, i64, String, Option<String>)> = {
+        let mut st = conn.prepare("SELECT rel_path, id, collection_id, name, reading FROM series")?;
+        st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    struct ExistingComic {
+        id: i64,
+        series_id: i64,
+        section: String,
+        file_name: String,
+        size: Option<i64>,
+        mtime: Option<i64>,
+        sort_key: i64,
+    }
+    let existing_comics: HashMap<String, ExistingComic> = {
+        let mut st = conn.prepare("SELECT rel_path, id, series_id, section, file_name, size, mtime, sort_key FROM comics")?;
+        st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                ExistingComic {
+                    id: r.get(1)?,
+                    series_id: r.get(2)?,
+                    section: r.get(3)?,
+                    file_name: r.get(4)?,
+                    size: r.get(5)?,
+                    mtime: r.get(6)?,
+                    sort_key: r.get(7)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+
+    let known = existing_comics.len() as i64;
     if found.is_empty() && known > 0 && !new_root {
         anyhow::bail!("No comics were found in {}. Nothing was changed.", root.display());
     }
     let mut stats = ScanStats::default();
     let highest: i64 = crate::db::get_setting(conn, HIGHEST_BOOK)?.and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut next_book = highest.max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM comics", [], |r| r.get(0))?) + 1;
+    let max_book_id = existing_comics.values().map(|c| c.id).max().unwrap_or(0);
+    let mut next_book = highest.max(max_book_id) + 1;
     let highest_series: i64 = crate::db::get_setting(conn, HIGHEST_SERIES)?.and_then(|v| v.parse().ok()).unwrap_or(0);
-    let mut next_series = highest_series
-        .max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM series", [], |r| r.get(0))?)
-        .max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM missing_series", [], |r| r.get(0))?)
-        + 1;
+    let max_series_id = existing_series
+        .values()
+        .map(|s| s.0)
+        .max()
+        .unwrap_or(0)
+        .max(conn.query_row("SELECT COALESCE(MAX(id), 0) FROM missing_series", [], |r| r.get(0))?);
+    let mut next_series = highest_series.max(max_series_id) + 1;
+
+    // Fast path: nothing on disk changed since the last scan, so skip the write transaction entirely.
+    if !new_root
+        && found.len() == existing_comics.len()
+        && highest >= max_book_id
+        && highest_series >= max_series_id
+        && (existing_comics.len() <= 1 || existing_comics.values().any(|c| c.sort_key > 0))
+    {
+        let mut used_cols: HashSet<i64> = HashSet::with_capacity(existing_cols.len());
+        let mut used_series: HashSet<i64> = HashSet::with_capacity(existing_series.len());
+        let mut all_match = true;
+        for f in &found {
+            let manga = f.collection.eq_ignore_ascii_case("manga");
+            let Some(&(col_id, c_manga, c_top, _)) = existing_cols.get(&f.collection) else {
+                all_match = false;
+                break;
+            };
+            if c_manga != manga || c_top != f.at_top {
+                all_match = false;
+                break;
+            }
+            let Some(&(series_id, s_col, ref s_name, _)) = existing_series.get(&f.series_rel) else {
+                all_match = false;
+                break;
+            };
+            if s_col != col_id || s_name != &f.series {
+                all_match = false;
+                break;
+            }
+            let Some(ec) = existing_comics.get(&f.rel) else {
+                all_match = false;
+                break;
+            };
+            if ec.series_id != series_id
+                || ec.section != f.section
+                || ec.file_name != f.file_name
+                || ec.size != Some(f.size)
+                || ec.mtime != Some(f.mtime)
+            {
+                all_match = false;
+                break;
+            }
+            used_cols.insert(col_id);
+            used_series.insert(series_id);
+        }
+        if all_match && used_series.len() == existing_series.len() {
+            for name in &empties {
+                match existing_cols.get(name) {
+                    Some(&(col_id, c_manga, c_top, _)) if c_manga == name.eq_ignore_ascii_case("manga") && !c_top => {
+                        used_cols.insert(col_id);
+                    }
+                    _ => {
+                        all_match = false;
+                        break;
+                    }
+                }
+            }
+            if all_match && used_cols.len() == existing_cols.len() {
+                stats.comics = existing_comics.len() as i64;
+                stats.series = existing_series.len() as i64;
+                stats.collections = existing_cols.len() as i64;
+                stats.seconds = started.elapsed().as_secs_f64();
+                stats.finished_at = now();
+                return Ok(stats);
+            }
+        }
+    }
 
     let tx = conn.transaction()?;
-    tx.execute("UPDATE comics SET seen=0", [])?;
-    {
+    let mut seen_ids: HashSet<i64> = HashSet::with_capacity(found.len());
+    let mut touched_meta: Vec<i64> = Vec::new();
+    let mut sort_dirty = false;
+    let mut structure_dirty = new_root;
+    let seen_cols_len = {
         let mut ins_col = tx.prepare(
             "INSERT INTO collections(name, is_manga, at_top) VALUES(?1, ?2, ?3)
              ON CONFLICT(name) DO UPDATE SET is_manga=excluded.is_manga, at_top=excluded.at_top RETURNING id, reading",
@@ -377,9 +492,6 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         let mut ins_series = tx.prepare(
             "INSERT INTO series(id, collection_id, name, rel_path) VALUES(?1, ?2, ?3, ?4)
              ON CONFLICT(rel_path) DO UPDATE SET name=excluded.name, collection_id=excluded.collection_id RETURNING id, reading",
-        )?;
-        let mut existing = tx.prepare(
-            "SELECT id FROM comics WHERE rel_path=?1",
         )?;
         let mut insert = tx.prepare(
             "INSERT INTO comics(id, series_id, section, rel_path, file_name, size, mtime, added_at)
@@ -404,21 +516,14 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         let here: HashSet<&str> = found.iter().map(|f| f.rel.as_str()).collect();
         let mut by_name: HashMap<(String, i64), Option<i64>> = HashMap::new();
         let mut by_date: HashMap<(i64, i64), Option<i64>> = HashMap::new();
-        {
-            let mut st = tx.prepare("SELECT id, rel_path, file_name, size, mtime FROM comics")?;
-            let rows = st.query_map([], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, Option<i64>>(3)?, r.get::<_, Option<i64>>(4)?))
-            })?;
-            for row in rows {
-                let (id, rel, name, size, mtime) = row?;
-                if here.contains(rel.as_str()) {
-                    continue;
-                }
-                let (size, mtime) = (size.unwrap_or(0), mtime.unwrap_or(0));
-                by_name.entry((name, size)).and_modify(|v| *v = None).or_insert(Some(id));
-                if size >= BIG_ENOUGH {
-                    by_date.entry((size, mtime)).and_modify(|v| *v = None).or_insert(Some(id));
-                }
+        for (rel, ec) in &existing_comics {
+            if here.contains(rel.as_str()) {
+                continue;
+            }
+            let (size, mtime) = (ec.size.unwrap_or(0), ec.mtime.unwrap_or(0));
+            by_name.entry((ec.file_name.clone(), size)).and_modify(|v| *v = None).or_insert(Some(ec.id));
+            if size >= BIG_ENOUGH {
+                by_date.entry((size, mtime)).and_modify(|v| *v = None).or_insert(Some(ec.id));
             }
         }
         let mut claimed: HashSet<i64> = HashSet::new();
@@ -435,8 +540,13 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                 Some(v) => *v,
                 None => {
                     let manga = f.collection.eq_ignore_ascii_case("manga");
-                    let (id, reading): (i64, Option<String>) =
-                        ins_col.query_row(params![f.collection, manga, f.at_top], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    let (id, reading) = match existing_cols.get(&f.collection) {
+                        Some((id, c_manga, c_top, reading)) if *c_manga == manga && *c_top == f.at_top => (*id, reading.clone()),
+                        _ => {
+                            structure_dirty = true;
+                            ins_col.query_row(params![f.collection, manga, f.at_top], |r| Ok((r.get(0)?, r.get(1)?)))?
+                        }
+                    };
                     // Your say for the library comes before its name.
                     let manga = reading.map_or(manga, |r| r == "manga");
                     col_ids.insert(f.collection.clone(), (id, manga));
@@ -446,24 +556,43 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
             let (series_id, reading) = match series_ids.get(&f.series_rel) {
                 Some(s) => s.clone(),
                 None => {
-                    // A missing series coming back takes its old row and number.
-                    crate::missing::series_back(&tx, &f.series_rel)?;
-                    let s: (i64, Option<String>) =
-                        ins_series.query_row(params![next_series, col_id, f.series, f.series_rel], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                    if s.0 >= next_series {
-                        next_series = s.0 + 1;
-                    }
+                    let s = match existing_series.get(&f.series_rel) {
+                        Some((id, s_col, s_name, reading)) if *s_col == col_id && s_name == &f.series => (*id, reading.clone()),
+                        _ => {
+                            structure_dirty = true;
+                            // A missing series coming back takes its old row and number.
+                            crate::missing::series_back(&tx, &f.series_rel)?;
+                            let s: (i64, Option<String>) =
+                                ins_series.query_row(params![next_series, col_id, f.series, f.series_rel], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                            if s.0 >= next_series {
+                                next_series = s.0 + 1;
+                            }
+                            s
+                        }
+                    };
                     series_ids.insert(f.series_rel.clone(), s.clone());
                     s
                 }
             };
             // Your say for the series comes before its library's name.
             let is_manga = reading.map_or(is_manga, |r| r == "manga");
-            let prior: Option<i64> = existing.query_row([&f.rel], |r| r.get(0)).optional()?;
-            match prior {
+            match existing_comics.get(&f.rel) {
                 // Known already: it keeps its details as they are.
-                Some(id) => {
-                    update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                Some(ec) => {
+                    seen_ids.insert(ec.id);
+                    if ec.series_id != series_id
+                        || ec.section != f.section
+                        || ec.file_name != f.file_name
+                        || ec.size != Some(f.size)
+                        || ec.mtime != Some(f.mtime)
+                    {
+                        if ec.series_id != series_id || ec.section != f.section || ec.file_name != f.file_name {
+                            sort_dirty = true;
+                            structure_dirty = true;
+                        }
+                        update_file.execute(params![ec.id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                        touched_meta.push(ec.id);
+                    }
                 }
                 // Moved or renamed: the same, at its new place.
                 None if let Some(id) = by_name
@@ -473,8 +602,12 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                     .or_else(|| by_date.get(&(f.size, f.mtime)).copied().flatten())
                     .filter(|id| claimed.insert(*id)) =>
                 {
+                    seen_ids.insert(id);
+                    sort_dirty = true;
+                    structure_dirty = true;
                     move_book.execute(params![id, f.rel])?;
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                    touched_meta.push(id);
                 }
                 // A missing book back: its old row, number and everything kept about it.
                 None if let Some(id) = missing
@@ -482,14 +615,21 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                     .and_then(|c| crate::missing::which(c, &f.file_name, f.mtime, &mut || crate::files::fingerprint(&root.join(&f.rel)).ok()))
                     .filter(|id| back.insert(*id)) =>
                 {
+                    seen_ids.insert(id);
+                    sort_dirty = true;
+                    structure_dirty = true;
                     crate::missing::book_back(&tx, id, &f.rel, series_id)?;
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                    touched_meta.push(id);
                     stats.back += 1;
                 }
                 None => {
                     // Never a number a book has had: covers and details are kept by it.
                     let id = next_book;
                     next_book += 1;
+                    seen_ids.insert(id);
+                    sort_dirty = true;
+                    structure_dirty = true;
                     insert.execute(params![id, series_id, f.section, f.rel, f.file_name, f.size, f.mtime, f.mtime.max(1)])?;
                     stats.added += 1;
                     let label = label_for(&f.file_name, &f.series, is_manga);
@@ -511,41 +651,77 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
             }
         }
         for name in &empties {
-            ins_col.query_row(params![name, name.eq_ignore_ascii_case("manga"), false], |r| r.get::<_, i64>(0))?;
+            let manga = name.eq_ignore_ascii_case("manga");
+            if !matches!(existing_cols.get(name), Some((_, c_manga, false, _)) if *c_manga == manga) {
+                structure_dirty = true;
+                ins_col.query_row(params![name, manga, false], |r| r.get::<_, i64>(0))?;
+            }
         }
+        col_ids.len()
+    };
+    if next_book - 1 != highest {
+        crate::db::set_setting(&tx, HIGHEST_BOOK, &(next_book - 1).to_string())?;
     }
-    crate::db::set_setting(&tx, HIGHEST_BOOK, &(next_book - 1).to_string())?;
-    crate::db::set_setting(&tx, HIGHEST_SERIES, &(next_series - 1).to_string())?;
-    tx.execute("DELETE FROM settings WHERE key=?1", [NEW_ROOT])?;
+    if next_series - 1 != highest_series {
+        crate::db::set_setting(&tx, HIGHEST_SERIES, &(next_series - 1).to_string())?;
+    }
+    if new_root {
+        tx.execute("DELETE FROM settings WHERE key=?1", [NEW_ROOT])?;
+    }
     // Losing more than a third of the library in one scan means a folder or drive dropped out, not
     // that you deleted that much. Keep those books until they're really gone.
-    let missing: i64 = tx.query_row("SELECT COUNT(*) FROM comics WHERE seen=0", [], |r| r.get(0))?;
+    let unseen: Vec<i64> = existing_comics.values().map(|c| c.id).filter(|id| !seen_ids.contains(id)).collect();
+    let missing = unseen.len() as i64;
     if missing > 0 && known > 30 && missing * 3 > known && !new_root {
         stats.kept_missing = missing;
     } else if new_root {
         // Another comics folder altogether: the old one's books aren't missing, they're elsewhere.
         tx.execute_batch("DELETE FROM missing; DELETE FROM missing_series;")?;
-        stats.removed = tx.execute("DELETE FROM comics WHERE seen=0", [])? as i64;
-    } else {
+        let mut del = tx.prepare("DELETE FROM comics WHERE id=?1")?;
+        for &id in &unseen {
+            del.execute([id])?;
+        }
+        stats.removed = missing;
+        if missing > 0 {
+            sort_dirty = true;
+            structure_dirty = true;
+        }
+    } else if !unseen.is_empty() {
         // Set aside rather than forgotten: a file that turns up again brings its book back as it was.
-        let gone: Vec<i64> = tx.prepare("SELECT id FROM comics WHERE seen=0")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-        crate::missing::set_aside(&tx, &gone, "gone", now())?;
-        stats.removed = gone.len() as i64;
+        crate::missing::set_aside(&tx, &unseen, "gone", now())?;
+        stats.removed = missing;
+        sort_dirty = true;
+        structure_dirty = true;
     }
-    crate::removal::clear_leftovers(&tx)?;
-    tx.execute("DELETE FROM series WHERE id NOT IN (SELECT DISTINCT series_id FROM comics)", [])?;
-    let unused: Vec<(i64, String)> = tx
-        .prepare("SELECT id, name FROM collections WHERE id NOT IN (SELECT DISTINCT collection_id FROM series)")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    for (id, name) in unused {
-        if !empties.contains(&name) {
-            tx.execute("DELETE FROM collections WHERE id=?1", [id])?;
+    if !unseen.is_empty() || new_root {
+        crate::removal::clear_leftovers(&tx)?;
+    }
+    if structure_dirty || existing_cols.len() > seen_cols_len + empties.len() {
+        tx.execute("DELETE FROM series WHERE id NOT IN (SELECT DISTINCT series_id FROM comics)", [])?;
+        let unused: Vec<(i64, String)> = tx
+            .prepare("SELECT id, name FROM collections WHERE id NOT IN (SELECT DISTINCT collection_id FROM series)")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, name) in unused {
+            if !empties.contains(&name) {
+                tx.execute("DELETE FROM collections WHERE id=?1", [id])?;
+            }
         }
     }
-    // Put Comic Vine data and hand edits back on top of what was just imported.
-    crate::db::apply_meta(&tx, None)?;
-    assign_sort_keys(&tx)?;
+    // Put Comic Vine data and hand edits back on top of any books that changed and have a layer.
+    if !touched_meta.is_empty() {
+        let mut has_layer = tx.prepare("SELECT 1 FROM meta_layer WHERE comic_id=?1 LIMIT 1")?;
+        let layered: Vec<i64> = touched_meta
+            .into_iter()
+            .filter(|id| has_layer.exists([id]).unwrap_or(false))
+            .collect();
+        if !layered.is_empty() {
+            crate::db::apply_meta(&tx, Some(&layered))?;
+        }
+    }
+    if sort_dirty || (existing_comics.len() > 1 && existing_comics.values().all(|c| c.sort_key == 0)) {
+        assign_sort_keys(&tx)?;
+    }
     tx.commit()?;
 
     stats.comics = conn.query_row("SELECT COUNT(*) FROM comics", [], |r| r.get(0))?;
@@ -584,9 +760,9 @@ pub fn cover_colors(conn: &mut Connection, thumbs: &Path) -> Result<usize> {
 
 /// Natural order within each series: root files first, then each section.
 fn assign_sort_keys(conn: &Connection) -> Result<()> {
-    let mut st = conn.prepare("SELECT id, series_id, section, file_name FROM comics")?;
-    let mut rows: Vec<(i64, i64, String, String)> = st
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+    let mut st = conn.prepare("SELECT id, series_id, section, file_name, sort_key FROM comics")?;
+    let mut rows: Vec<(i64, i64, String, String, i64)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
     rows.sort_by(|a, b| {
         a.1.cmp(&b.1)
@@ -596,7 +772,10 @@ fn assign_sort_keys(conn: &Connection) -> Result<()> {
     });
     let mut up = conn.prepare("UPDATE comics SET sort_key=?2 WHERE id=?1")?;
     for (i, r) in rows.iter().enumerate() {
-        up.execute(params![r.0, i as i64])?;
+        let key = i as i64;
+        if r.4 != key {
+            up.execute(params![r.0, key])?;
+        }
     }
     Ok(())
 }
@@ -742,6 +921,23 @@ mod layouts {
         crate::db::set_library_reading(&conn, shonen, None).unwrap();
         assert_eq!(reads(&conn, "Naruto v01.cbz"), (false, false));
         assert_eq!(reads(&conn, "Bleach 001.cbz"), (false, false));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn noop_rescan_performs_zero_db_writes() {
+        let base = std::env::temp_dir().join(format!("aion-noop-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("Comics");
+        std::fs::create_dir_all(root.join("DC/Batman")).unwrap();
+        std::fs::write(root.join("DC/Batman/Batman 001.cbz"), b"PK1").unwrap();
+        std::fs::write(root.join("DC/Batman/Batman 002.cbz"), b"PK2").unwrap();
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        scan(&mut conn, &root).unwrap();
+        let before = conn.total_changes();
+        let stats = scan(&mut conn, &root).unwrap();
+        assert_eq!(conn.total_changes() - before, 0, "unchanged rescan should do 0 DB writes");
+        assert_eq!((stats.comics, stats.series, stats.collections, stats.added, stats.removed), (2, 1, 1, 0, 0));
         let _ = std::fs::remove_dir_all(&base);
     }
 

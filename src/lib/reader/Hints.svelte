@@ -93,7 +93,7 @@
       opacity 0.3s,
       transform 0.3s;
   }
-  :global(.reader:has(.flow)) .hint {
+  :global(.reader.has-flow) .hint {
     bottom: 218px;
   }
   .hint.on {

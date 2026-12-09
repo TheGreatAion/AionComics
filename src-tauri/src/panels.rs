@@ -16,6 +16,7 @@
 //! different area", which is fine for reading.
 
 use std::collections::VecDeque;
+use std::sync::OnceLock;
 
 use anyhow::Result;
 use image::{imageops::FilterType, GrayImage};
@@ -341,25 +342,50 @@ const LEFT: usize = 2;
 const RIGHT: usize = 3;
 
 /// Distance (capped at 255) from each pixel to the nearest ink pixel looking
-/// up, down, left and right.
+/// up, down, left and right. Row-major passes keep all four scans cache-friendly.
 fn ink_distances(px: &[u8], w: usize, h: usize, ink: impl Fn(u8) -> bool) -> [Vec<u8>; 4] {
-    let mut d: [Vec<u8>; 4] = std::array::from_fn(|_| vec![255; w * h]);
-    let mut walk = |dir: usize, idx: &mut dyn Iterator<Item = usize>| {
-        let mut run = 255u8;
-        for i in idx {
-            run = if ink(px[i]) { 0 } else { run.saturating_add(1) };
-            d[dir][i] = run;
-        }
-    };
-    for x in 0..w {
-        walk(UP, &mut (0..h).map(|y| y * w + x));
-        walk(DOWN, &mut (0..h).rev().map(|y| y * w + x));
+    let n = w * h;
+    let mut up = vec![255u8; n];
+    let mut down = vec![255u8; n];
+    let mut left = vec![255u8; n];
+    let mut right = vec![255u8; n];
+    if w == 0 || h == 0 {
+        return [up, down, left, right];
     }
+    let mut col_run = vec![255u8; w];
     for y in 0..h {
-        walk(LEFT, &mut (0..w).map(|x| y * w + x));
-        walk(RIGHT, &mut (0..w).rev().map(|x| y * w + x));
+        let base = y * w;
+        let row = &px[base..base + w];
+        let urow = &mut up[base..base + w];
+        let lrow = &mut left[base..base + w];
+        let rrow = &mut right[base..base + w];
+        let mut lrun = 255u8;
+        for x in 0..w {
+            let is_ink = ink(row[x]);
+            let u = if is_ink { 0 } else { col_run[x].saturating_add(1) };
+            col_run[x] = u;
+            urow[x] = u;
+            lrun = if is_ink { 0 } else { lrun.saturating_add(1) };
+            lrow[x] = lrun;
+        }
+        let mut rrun = 255u8;
+        for x in (0..w).rev() {
+            rrun = if ink(row[x]) { 0 } else { rrun.saturating_add(1) };
+            rrow[x] = rrun;
+        }
     }
-    d
+    col_run.fill(255);
+    for y in (0..h).rev() {
+        let base = y * w;
+        let row = &px[base..base + w];
+        let drow = &mut down[base..base + w];
+        for x in 0..w {
+            let d = if ink(row[x]) { 0 } else { col_run[x].saturating_add(1) };
+            col_run[x] = d;
+            drow[x] = d;
+        }
+    }
+    [up, down, left, right]
 }
 
 /// Analysis state for splitting blobs.
@@ -371,10 +397,10 @@ struct Splitter {
     paper: Vec<bool>,
     /// Stricter `paper` for cut lines, so light screentone doesn't pass for gutter.
     clear: Vec<bool>,
-    /// Ink distances around light paper (dark ink) and dark paper (light ink).
-    near: [[Vec<u8>; 4]; 2],
-    /// Bleed mode: distances to art beside a line, per band of line level (see `edge_band`).
-    edges: Vec<[Vec<u8>; 4]>,
+    /// Ink distances around light paper (dark ink) and dark paper (light ink); only built in non-bleed mode.
+    near: Option<[[Vec<u8>; 4]; 2]>,
+    /// Bleed mode: distances to art beside a line, lazily computed per band of line level (see `edge_band`).
+    edges: [OnceLock<[Vec<u8>; 4]>; EDGE_BANDS.len()],
     /// `mark[i] == stamp` while `i` belongs to the blob being split.
     mark: Vec<u32>,
     stamp: u32,
@@ -396,24 +422,22 @@ impl Splitter {
             .iter()
             .map(|&v| (v as i16 - bg).abs() <= CLEAR_DELTA || (!bleed || bg > 128) && v >= 255 - CLEAR_DELTA as u8)
             .collect();
-        let near = [ink_distances(&px, w, h, |v| v <= DARK_INK), ink_distances(&px, w, h, |v| v >= LIGHT_INK)];
-        // Art beside a line is whatever is clearly off its level: darker than a light line by
-        // BLEED_EDGE, or lighter than a dark one. One map per band of line levels.
-        let edges = if bleed {
-            EDGE_BANDS
-                .iter()
-                .map(|&(light, level)| {
-                    if light {
-                        ink_distances(&px, w, h, |v| (v as i16) < level as i16 - BLEED_EDGE)
-                    } else {
-                        ink_distances(&px, w, h, |v| v as i16 > level as i16 + BLEED_EDGE)
-                    }
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let near = (!bleed).then(|| {
+            [ink_distances(&px, w, h, |v| v <= DARK_INK), ink_distances(&px, w, h, |v| v >= LIGHT_INK)]
+        });
+        let edges = std::array::from_fn(|_| OnceLock::new());
         Splitter { w, h, px, paper, clear, near, edges, mark: vec![0; w * h], stamp: 0, bleed, bg }
+    }
+
+    fn edge_map(&self, band: usize) -> &[Vec<u8>; 4] {
+        self.edges[band].get_or_init(|| {
+            let (light, level) = EDGE_BANDS[band];
+            if light {
+                ink_distances(&self.px, self.w, self.h, |v| (v as i16) < level as i16 - BLEED_EDGE)
+            } else {
+                ink_distances(&self.px, self.w, self.h, |v| v as i16 > level as i16 + BLEED_EDGE)
+            }
+        })
     }
 
     /// Bounding box of a blob's non-paper pixels.
@@ -486,14 +510,16 @@ impl Splitter {
     /// cut. Two pieces side by side in one row (or one above the other in one column), both with a
     /// ragged side, are one panel when no gutter runs between them, not even a steep one, and
     /// together they're no more ragged than either alone (sides along the page edge don't count).
-    fn mend(&mut self, mut pieces: Vec<Piece>, log: &mut dyn FnMut(String)) -> Vec<Piece> {
+    fn mend(&mut self, mut pieces: Vec<Piece>, log: &mut Option<&mut dyn FnMut(String)>) -> Vec<Piece> {
         loop {
             let found = (0..pieces.len())
                 .flat_map(|i| (i + 1..pieces.len()).map(move |j| (i, j)))
                 .find_map(|(i, j)| self.join(&pieces, i, j).map(|p| (i, j, p)));
             let Some((i, j, joined)) = found else { return pieces };
-            let p = &joined.panel;
-            log(format!("mended {:.2}x{:.2}@{:.2},{:.2} r{}/{}", p.w, p.h, p.x, p.y, joined.ruled_sides, joined.inner_sides));
+            if let Some(log) = log.as_deref_mut() {
+                let p = &joined.panel;
+                log(format!("mended {:.2}x{:.2}@{:.2},{:.2} r{}/{}", p.w, p.h, p.x, p.y, joined.ruled_sides, joined.inner_sides));
+            }
             pieces.swap_remove(j);
             pieces.swap_remove(i);
             pieces.push(joined);
@@ -694,12 +720,14 @@ impl Splitter {
         let paper_share = if self.bleed { BLEED_CUT_PAPER } else { CUT_PAPER };
         let max_bad = ((1.0 - paper_share) * samples as f32) as usize;
         let mut best: Option<(f32, Cut)> = None;
-        let at = |a: i32, lean: i32, t: usize| {
-            let s = (a as f32 + lean as f32 * (t - t0) as f32 / len).round() as usize;
-            if vertical { t * self.w + s } else { s * self.w + t }
-        };
+        let w = self.w;
         let mut levels = Vec::with_capacity(samples);
         for lean in (-max_lean..=max_lean).step_by(STEP) {
+            let slope = lean as f32 / len;
+            let at = |a: i32, t: usize| {
+                let s = (a as f32 + slope * (t - t0) as f32).round() as usize;
+                if vertical { t * w + s } else { s * w + t }
+            };
             for a in (lo..=hi).step_by(STEP) {
                 if !(lo..=hi).contains(&(a + lean)) {
                     continue;
@@ -712,7 +740,7 @@ impl Splitter {
                     // out before the median.
                     let (mut light, mut dark, mut n) = (0usize, 0usize, 0usize);
                     for t in (t0..=t1).step_by(STEP * 4) {
-                        let v = self.px[at(a, lean, t)] as i16;
+                        let v = self.px[at(a, t)] as i16;
                         light += (v >= BLEED_LIGHT_LINE as i16 - BLEED_LINE_DELTA) as usize;
                         dark += (v <= BLEED_DARK_LINE as i16 + BLEED_LINE_DELTA) as usize;
                         n += 1;
@@ -721,7 +749,7 @@ impl Splitter {
                         continue;
                     }
                     levels.clear();
-                    levels.extend((t0..=t1).step_by(STEP).map(|t| self.px[at(a, lean, t)]));
+                    levels.extend((t0..=t1).step_by(STEP).map(|t| self.px[at(a, t)]));
                     let mid = levels.len() / 2;
                     let m = *levels.select_nth_unstable(mid).1;
                     // Most lines cross art: count how much of the line is off its level before walking it.
@@ -756,7 +784,7 @@ impl Splitter {
                 let (lead, trail) = match line {
                     Some(m) if m <= BLEED_DARK_LINE => {
                         let cap = (samples as f32 * BLEED_MARGIN) as usize;
-                        let v = |k: usize| self.px[at(a, lean, t0 + k * STEP)] as i16;
+                        let v = |k: usize| self.px[at(a, t0 + k * STEP)] as i16;
                         let margin = |from: usize, k: usize| (v(k) - v(from)).abs() <= MARGIN_FLAT && v(k) > m as i16 + 2 * BLEED_LINE_DELTA;
                         let lead = (0..samples).take(cap).take_while(|&k| margin(0, k)).count();
                         let trail = (0..samples).rev().take(cap).take_while(|&k| margin(samples - 1, k)).count();
@@ -765,14 +793,16 @@ impl Splitter {
                     _ => (0, 0),
                 };
                 let mut open = [lead > 0, trail > 0];
+                let edge_map = line.map(|m| self.edge_map(edge_band(m)));
+                let near_pair = self.near.as_ref();
                 for (k, t) in (t0..=t1).step_by(STEP).enumerate() {
                     if k < lead || k + trail >= samples {
                         continue;
                     }
-                    let i = at(a, lean, t);
-                    let near = match line {
-                        Some(m) => &self.edges[edge_band(m)],
-                        None => &self.near[(self.px[i] < 128) as usize],
+                    let i = at(a, t);
+                    let near = match edge_map {
+                        Some(em) => em,
+                        None => &near_pair.unwrap()[(self.px[i] < 128) as usize],
                     };
                     let (da, db) = (near[na][i], near[nb][i]);
                     let member = self.mark[i] == self.stamp;
@@ -864,7 +894,7 @@ impl Splitter {
                         }
                         let on = (t0..=t1)
                             .step_by(STEP * 2)
-                            .filter(|&t| (self.px[at(b, lean, t)] as i16 - m as i16).abs() <= BLEED_LINE_DELTA)
+                            .filter(|&t| (self.px[at(b, t)] as i16 - m as i16).abs() <= BLEED_LINE_DELTA)
                             .count();
                         on * 2 * STEP > (t1 - t0) * 3 / 4
                     };
@@ -933,24 +963,31 @@ fn order(mut boxes: Vec<Panel>, rtl: bool, horizontal: bool, tries: u32, out: &m
 }
 
 pub fn detect(bytes: &[u8], rtl: bool) -> Result<Vec<Panel>> {
-    detect_with(bytes, rtl, &mut |_| {})
+    detect_inner(bytes, rtl, &mut None)
 }
 
 /// `detect`, reporting each stage's findings to `log` (for tuning).
+#[cfg(test)]
 fn detect_with(bytes: &[u8], rtl: bool, log: &mut dyn FnMut(String)) -> Result<Vec<Panel>> {
-    // Only a WORK_SIZE copy is analyzed, so decode no bigger than needed.
-    let img = crate::archive::decode_at_least(bytes, WORK_SIZE)?;
-    let scale = WORK_SIZE as f32 / img.width().max(img.height()) as f32;
+    detect_inner(bytes, rtl, &mut Some(log))
+}
+
+fn detect_inner(bytes: &[u8], rtl: bool, log: &mut Option<&mut dyn FnMut(String)>) -> Result<Vec<Panel>> {
+    // Only a WORK_SIZE grayscale copy is analyzed, so decode directly to luma and resize 1-byte pixels.
+    let img = crate::archive::decode_luma_at_least(bytes, WORK_SIZE)?;
+    let (iw, ih) = (img.width(), img.height());
+    let scale = WORK_SIZE as f32 / iw.max(ih) as f32;
     let small = if scale < 1.0 {
-        img.resize(
-            (img.width() as f32 * scale) as u32,
-            (img.height() as f32 * scale) as u32,
+        image::imageops::resize(
+            &img,
+            ((iw as f32 * scale) as u32).max(1),
+            ((ih as f32 * scale) as u32).max(1),
             FilterType::Triangle,
         )
     } else {
         img
-    }
-    .to_luma8();
+    };
+    let (sw, sh) = (small.width(), small.height());
     // A scan's dark rim around the paper would pass for the gutter color and stop the flood from
     // reaching the real gutters: analyze the paper inside it, then put the panels back in place.
     // The page at twice the work size, for reading thin borders (see `frames::find`): only made
@@ -960,21 +997,23 @@ fn detect_with(bytes: &[u8], rtl: bool, log: &mut dyn FnMut(String)) -> Result<V
         if std::env::var("AION_NOFINE").is_ok() {
             return None;
         }
-        let big = crate::archive::decode_at_least(bytes, WORK_SIZE * 2).ok()?;
+        let big = crate::archive::decode_luma_at_least(bytes, WORK_SIZE * 2).ok()?;
         if big.width().max(big.height()) < WORK_SIZE * 3 / 2 {
             return None;
         }
-        let big = big.resize_exact(small.width() * 2, small.height() * 2, FilterType::Triangle).to_luma8();
+        let big = image::imageops::resize(&big, sw * 2, sh * 2, FilterType::Triangle);
         Some(match crop {
             Some((x0, y0, x1, y1)) => image::imageops::crop_imm(&big, x0 * 2, y0 * 2, (x1 - x0) * 2, (y1 - y0) * 2).to_image(),
             None => big,
         })
     };
     let Some((x0, y0, x1, y1)) = rim(&small) else {
-        return detect_in(small.clone(), &|| fine(None), rtl, log);
+        return detect_in(small, &|| fine(None), rtl, log);
     };
-    let (w, h) = (small.width() as f32, small.height() as f32);
-    log(format!("rim cut: {x0},{y0} to {x1},{y1}"));
+    let (w, h) = (sw as f32, sh as f32);
+    if let Some(log) = log.as_deref_mut() {
+        log(format!("rim cut: {x0},{y0} to {x1},{y1}"));
+    }
     let inner = image::imageops::crop_imm(&small, x0, y0, x1 - x0, y1 - y0).to_image();
     let (sx, sy, ox, oy) = ((x1 - x0) as f32 / w, (y1 - y0) as f32 / h, x0 as f32 / w, y0 as f32 / h);
     let mut panels = detect_in(inner, &|| fine(Some((x0, y0, x1, y1))), rtl, log)?;
@@ -1016,16 +1055,18 @@ fn rim(img: &GrayImage) -> Option<(u32, u32, u32, u32)> {
     Some((cut(left), cut(top), w - cut(right), h - cut(bottom)))
 }
 
-fn detect_in(small: GrayImage, fine: &dyn Fn() -> Option<GrayImage>, rtl: bool, log: &mut dyn FnMut(String)) -> Result<Vec<Panel>> {
+fn detect_in(small: GrayImage, fine: &dyn Fn() -> Option<GrayImage>, rtl: bool, log: &mut Option<&mut dyn FnMut(String)>) -> Result<Vec<Panel>> {
     // Gutters around the panels: flood them from the page edge, then split what's enclosed.
     let bg = gutter_color(&small);
     let mut splitter = Splitter::new(&small, bg, false);
     let mut pieces = Vec::new();
     let found = blobs(&small, bg);
-    let area = (small.width() * small.height()) as f32;
-    let mut sizes: Vec<f32> = found.iter().map(|b| b.len() as f32 / area).filter(|a| *a > 0.005).collect();
-    sizes.sort_by(|a, b| b.total_cmp(a));
-    log(format!("bg {bg}, {} blobs, biggest {:.2?}", found.len(), &sizes[..sizes.len().min(6)]));
+    if let Some(log) = log.as_deref_mut() {
+        let area = (small.width() * small.height()) as f32;
+        let mut sizes: Vec<f32> = found.iter().map(|b| b.len() as f32 / area).filter(|a| *a > 0.005).collect();
+        sizes.sort_by(|a, b| b.total_cmp(a));
+        log(format!("bg {bg}, {} blobs, biggest {:.2?}", found.len(), &sizes[..sizes.len().min(6)]));
+    }
     for blob in found {
         splitter.split(blob, 0, &mut pieces);
     }
@@ -1045,7 +1086,9 @@ fn detect_in(small: GrayImage, fine: &dyn Fn() -> Option<GrayImage>, rtl: bool, 
     let mut splitter = Splitter::new(&small, 255, true);
     let mut pieces = Vec::new();
     splitter.split((0..small.width() * small.height()).collect(), 0, &mut pieces);
-    log("bleed:".into());
+    if let Some(log) = log.as_deref_mut() {
+        log("bleed:".into());
+    }
     if let Ok((kept, _)) = judge(pieces, true, log) {
         return Ok(ordered(kept.into_iter().map(|p| p.panel).collect(), rtl, log));
     }
@@ -1059,15 +1102,17 @@ fn detect_in(small: GrayImage, fine: &dyn Fn() -> Option<GrayImage>, rtl: bool, 
 
 /// Keep the pieces that make a paneled page, with their ruled share of the page; Err when the page
 /// is a splash or free-standing art and gets no guided steps.
-fn judge(mut pieces: Vec<Piece>, bleed: bool, log: &mut dyn FnMut(String)) -> Result<(Vec<Piece>, f32), ()> {
+fn judge(mut pieces: Vec<Piece>, bleed: bool, log: &mut Option<&mut dyn FnMut(String)>) -> Result<(Vec<Piece>, f32), ()> {
     pieces.retain(|p| p.panel.big_enough());
-    log(format!(
-        "pieces {:?}",
-        pieces
-            .iter()
-            .map(|p| format!("{:.2}x{:.2}@{:.2},{:.2} r{}/{}", p.panel.w, p.panel.h, p.panel.x, p.panel.y, p.ruled_sides, p.inner_sides))
-            .collect::<Vec<_>>()
-    ));
+    if let Some(log) = log.as_deref_mut() {
+        log(format!(
+            "pieces {:?}",
+            pieces
+                .iter()
+                .map(|p| format!("{:.2}x{:.2}@{:.2},{:.2} r{}/{}", p.panel.w, p.panel.h, p.panel.x, p.panel.y, p.ruled_sides, p.inner_sides))
+                .collect::<Vec<_>>()
+        ));
+    }
     // Drop boxes nested in (or mostly covered by) bigger ones: insets, art
     // fragments, a cover's masthead.
     pieces.sort_by(|a, b| b.panel.area().total_cmp(&a.panel.area()));
@@ -1083,7 +1128,9 @@ fn judge(mut pieces: Vec<Piece>, bleed: bool, log: &mut dyn FnMut(String)) -> Re
     }
     // One region covering most of the page is a splash: no guided steps.
     if kept.len() <= 1 && kept.first().is_none_or(|p| p.panel.area() > 0.6) {
-        log(format!("splash: {} kept", kept.len()));
+        if let Some(log) = log.as_deref_mut() {
+            log(format!("splash: {} kept", kept.len()));
+        }
         return Err(());
     }
     // Covers, title pages and free-standing art break up into blobs with
@@ -1091,7 +1138,9 @@ fn judge(mut pieces: Vec<Piece>, bleed: bool, log: &mut dyn FnMut(String)) -> Re
     // ruled sides.
     let ruled: f32 = kept.iter().filter(|p| p.ruled(bleed)).map(|p| p.panel.area()).sum();
     if ruled < MIN_RULED_AREA {
-        log(format!("art: ruled area {ruled:.2} of {} kept", kept.len()));
+        if let Some(log) = log.as_deref_mut() {
+            log(format!("art: ruled area {ruled:.2} of {} kept", kept.len()));
+        }
         return Err(());
     }
     Ok((kept, ruled))
@@ -1107,16 +1156,19 @@ pub fn reorder(panels: Vec<Panel>, rtl: bool) -> Vec<Panel> {
 
 /// The panels in reading order, slivers folded into their neighbors (see `fold_slivers`). None
 /// when they are a jumble (see `JUMBLE_PAIRS`).
-fn ordered(panels: Vec<Panel>, rtl: bool, log: &mut dyn FnMut(String)) -> Vec<Panel> {
+fn ordered(panels: Vec<Panel>, rtl: bool, log: &mut Option<&mut dyn FnMut(String)>) -> Vec<Panel> {
     let panels = fold_slivers(panels, log);
     let clashes = clashes(&panels);
-    if !clashes.is_empty() {
+    if !clashes.is_empty()
+        && let Some(log) = log.as_deref_mut() {
         log(format!("overlaps {clashes:.2?}"));
     }
     // Stops piled on each other (borderless action pages, mostly) would send the view back and
     // forth over the same art: such a page reads better whole.
     if clashes.len() >= JUMBLE_PAIRS || clashes.iter().filter(|&&c| c >= JUMBLE_DEEP).count() >= 2 {
-        log("jumbled: the stops lie across each other, so the page is shown whole".into());
+        if let Some(log) = log.as_deref_mut() {
+            log("jumbled: the stops lie across each other, so the page is shown whole".into());
+        }
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1172,7 +1224,7 @@ fn clashes(panels: &[Panel]) -> Vec<f32> {
 /// A strip too thin to read as a step of its own, lying against a panel it lines up with end to
 /// end, is part of that panel cut off along a line of art: put it back. (A thin panel of its own,
 /// a caption strip, has a gutter round it; one that isn't against a panel lined up with it stays.)
-fn fold_slivers(mut panels: Vec<Panel>, log: &mut dyn FnMut(String)) -> Vec<Panel> {
+fn fold_slivers(mut panels: Vec<Panel>, log: &mut Option<&mut dyn FnMut(String)>) -> Vec<Panel> {
     loop {
         let thin = |p: &Panel| p.w.min(p.h) < SLIVER;
         // The neighbor a sliver lies against: touching (or overlapping a little) along its thin
@@ -1193,7 +1245,9 @@ fn fold_slivers(mut panels: Vec<Panel>, log: &mut dyn FnMut(String)) -> Vec<Pane
         let (s, n) = (&panels[i], &panels[j]);
         let (x0, y0) = (s.x.min(n.x), s.y.min(n.y));
         let (x1, y1) = ((s.x + s.w).max(n.x + n.w), (s.y + s.h).max(n.y + n.h));
-        log(format!("sliver {:.2}x{:.2}@{:.2},{:.2} folded into {:.2}x{:.2}@{:.2},{:.2}", s.w, s.h, s.x, s.y, n.w, n.h, n.x, n.y));
+        if let Some(log) = log.as_deref_mut() {
+            log(format!("sliver {:.2}x{:.2}@{:.2},{:.2} folded into {:.2}x{:.2}@{:.2},{:.2}", s.w, s.h, s.x, s.y, n.w, n.h, n.x, n.y));
+        }
         panels[j] = Panel { x: x0, y: y0, w: x1 - x0, h: y1 - y0, poly: None };
         panels.swap_remove(i);
     }
@@ -1246,22 +1300,21 @@ mod tests {
     #[test]
     fn jumbled_pages_are_shown_whole() {
         let p = |x: f32, y: f32, w: f32, h: f32| Panel { x, y, w, h, poly: None };
-        let mut quiet = |_: String| {};
         // One panel over its neighbor's edge: a slip the page still reads through.
         let fine = vec![p(0.0, 0.0, 0.58, 0.5), p(0.5, 0.05, 0.5, 0.45), p(0.0, 0.5, 0.5, 0.5), p(0.5, 0.5, 0.5, 0.5)];
         assert_eq!(clashes(&fine).len(), 1);
-        assert_eq!(ordered(fine, false, &mut quiet).len(), 4);
+        assert_eq!(ordered(fine, false, &mut None).len(), 4);
         // A panel inside another is a layout, not a clash.
         let inset = vec![p(0.0, 0.0, 1.0, 0.6), p(0.6, 0.1, 0.3, 0.2), p(0.0, 0.6, 1.0, 0.4)];
         assert!(clashes(&inset).is_empty());
-        assert_eq!(ordered(inset, false, &mut quiet).len(), 3);
+        assert_eq!(ordered(inset, false, &mut None).len(), 3);
         // Slanted neighbors: their boxes overlap, their real outlines don't.
         let left = Panel { x: 0.0, y: 0.0, w: 0.6, h: 1.0, poly: Some(vec![[0.0, 0.0], [0.6, 0.0], [0.4, 1.0], [0.0, 1.0]]) };
         let right = Panel { x: 0.4, y: 0.0, w: 0.6, h: 1.0, poly: Some(vec![[0.6, 0.0], [1.0, 0.0], [1.0, 1.0], [0.4, 1.0]]) };
         assert!(clashes(&[left, right]).is_empty());
         // Boxes piled on each other: the page is shown whole.
         let pile = vec![p(0.0, 0.0, 0.6, 0.6), p(0.3, 0.2, 0.6, 0.6), p(0.1, 0.4, 0.7, 0.5), p(0.0, 0.9, 1.0, 0.1)];
-        assert!(ordered(pile, false, &mut quiet).is_empty());
+        assert!(ordered(pile, false, &mut None).is_empty());
     }
 
     #[test]
@@ -1416,11 +1469,11 @@ mod tests {
     #[test]
     fn slivers_fold_into_their_panel() {
         let p = |x: f32, y: f32, w: f32, h: f32| Panel { x, y, w, h, poly: None };
-        let folded = fold_slivers(vec![p(0.70, 0.36, 0.30, 0.05), p(0.70, 0.42, 0.30, 0.12), p(0.0, 0.32, 0.69, 0.22)], &mut |_| {});
+        let folded = fold_slivers(vec![p(0.70, 0.36, 0.30, 0.05), p(0.70, 0.42, 0.30, 0.12), p(0.0, 0.32, 0.69, 0.22)], &mut None);
         assert_eq!(folded.len(), 2, "{folded:?}");
         assert!(folded.iter().any(|q| (q.y - 0.36).abs() < 1e-4 && (q.h - 0.18).abs() < 1e-4), "{folded:?}");
         // A caption strip under a gutter, and a short strip at one side of a wide panel.
-        let kept = fold_slivers(vec![p(0.09, 0.30, 0.87, 0.30), p(0.09, 0.70, 0.87, 0.06), p(0.05, 0.05, 0.2, 0.04), p(0.05, 0.10, 0.9, 0.15)], &mut |_| {});
+        let kept = fold_slivers(vec![p(0.09, 0.30, 0.87, 0.30), p(0.09, 0.70, 0.87, 0.06), p(0.05, 0.05, 0.2, 0.04), p(0.05, 0.10, 0.9, 0.15)], &mut None);
         assert_eq!(kept.len(), 4, "{kept:?}");
     }
 

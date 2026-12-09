@@ -37,7 +37,7 @@
   })();
 
   let { id }: { id: number } = $props();
-  let data = $state<CollectionView | null>(null);
+  let data = $state.raw<CollectionView | null>(null);
   let filter = $state("");
   let sort = $state<Sort>((localStorage.getItem("aion.collectionSort") as Sort | null) ?? "name");
   let showing = $state<Show | null>(stored === "unread" || stored === "reading" || stored === "liked" ? stored : null);

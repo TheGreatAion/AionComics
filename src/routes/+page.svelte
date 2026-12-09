@@ -33,7 +33,7 @@
   import MoveSheet from "$lib/components/MoveSheet.svelte";
   import ReviewSheet from "$lib/components/ReviewSheet.svelte";
   import StoppedSheet from "$lib/components/StoppedSheet.svelte";
-  import { startFiles } from "$lib/files.svelte";
+  import { exposeTestHooks, startFiles } from "$lib/files.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { startUpdates, updates } from "$lib/updates.svelte";
 
@@ -65,6 +65,7 @@
     api.settings().then((s) => {
       lib.hasRoot = !!s.libraryRoot;
       lib.scanning = s.scanning;
+      exposeTestHooks(s.testHome);
     });
     // A comic opened from Explorer: at launch, or while AionComics is already running.
     const openFile = (path: string) =>
@@ -115,6 +116,7 @@
         .then((n) => {
           lib.collections = n.collections;
           lib.wanted = n.wanted;
+          lib.recentlyAdded = n.recentlyAdded ?? [];
           lib.collectionsLoaded = true;
         })
         .catch((e) => {

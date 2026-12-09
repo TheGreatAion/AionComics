@@ -11,7 +11,7 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -35,6 +35,11 @@ struct Running {
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static WRONG: LazyLock<Mutex<Wrong>> = LazyLock::new(Mutex::default);
+static KEYS_CACHE: LazyLock<RwLock<HashMap<String, Vec<String>>>> = LazyLock::new(|| RwLock::new(HashMap::new()));
+
+fn db_key(conn: &Connection) -> String {
+    conn.path().unwrap_or("").to_string()
+}
 
 /// Wrong codes, kept for each device (by its address) so a stranger guessing doesn't make your
 /// own new phone wait. Every device's wrong codes together are kept too, for whoever changes
@@ -101,11 +106,22 @@ pub fn new_code(conn: &Connection) -> anyhow::Result<String> {
     let c = fresh_code();
     db::set_setting(conn, CODE, &c)?;
     db::set_setting(conn, KEYS, "[]")?;
+    KEYS_CACHE.write().unwrap().insert(db_key(conn), Vec::new());
     Ok(c)
 }
 
 fn keys(conn: &Connection) -> Vec<String> {
-    db::get_setting(conn, KEYS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let id = db_key(conn);
+    if !id.is_empty()
+        && let Some(cached) = KEYS_CACHE.read().unwrap().get(&id) {
+        return cached.clone();
+    }
+    let loaded: Vec<String> =
+        db::get_setting(conn, KEYS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    if !id.is_empty() {
+        KEYS_CACHE.write().unwrap().insert(id, loaded.clone());
+    }
+    loaded
 }
 
 fn give_key(conn: &Connection) -> anyhow::Result<String> {
@@ -114,7 +130,12 @@ fn give_key(conn: &Connection) -> anyhow::Result<String> {
     all.push(key.clone());
     // Plenty for a household; the oldest go first.
     let skip = all.len().saturating_sub(50);
-    db::set_setting(conn, KEYS, &serde_json::to_string(&all[skip..])?)?;
+    let kept = all[skip..].to_vec();
+    db::set_setting(conn, KEYS, &serde_json::to_string(&kept)?)?;
+    let id = db_key(conn);
+    if !id.is_empty() {
+        KEYS_CACHE.write().unwrap().insert(id, kept);
+    }
     Ok(key)
 }
 
@@ -125,6 +146,14 @@ fn same(a: &str, b: &str) -> bool {
 
 fn key_ok(conn: &Connection, key: &str) -> bool {
     keys(conn).iter().fold(false, |ok, k| ok | same(k, key))
+}
+
+fn key_ok_state(state: &crate::AppState, key: &str) -> bool {
+    let id = state.db_path.to_string_lossy();
+    if let Some(cached) = KEYS_CACHE.read().unwrap().get(id.as_ref()) {
+        return cached.iter().fold(false, |ok, k| ok | same(k, key));
+    }
+    key_ok(&state.conn.lock().unwrap(), key)
 }
 
 /// What Settings shows about it.
@@ -293,7 +322,7 @@ fn handle(app: &AppHandle, mut req: tiny_http::Request) {
     let path = url.split(['?', '#']).next().unwrap_or("/").to_string();
     let state = app.state::<crate::Shared>().inner().clone();
     let key = cookie_key(&req);
-    let signed_in = || key.as_deref().is_some_and(|k| key_ok(&state.conn.lock().unwrap(), k));
+    let signed_in = || key.as_deref().is_some_and(|k| key_ok_state(&state, k));
     let post = *req.method() == tiny_http::Method::Post;
     let response = if path == "/api/login" && post {
         let typed = body(&mut req).get("code").and_then(|c| c.as_str()).unwrap_or("").trim().to_string();

@@ -177,6 +177,8 @@ export interface NavInfo {
   collections: CollectionSummary[];
   /** How many things are on Want to read. */
   wanted: number;
+  /** The most recently added series across all libraries, for the side panel. */
+  recentlyAdded: SeriesSummary[];
 }
 
 /** Your Want to read list, the last put on first; `seriesAt` and `booksAt` say when each went on. */
