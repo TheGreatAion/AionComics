@@ -1,6 +1,7 @@
 <script lang="ts">
   import { remote } from "$lib/api";
   import { lib, nav, search } from "$lib/state.svelte";
+  import { warmCollection } from "$lib/preload";
   import Icon from "./Icon.svelte";
   import { shortVersion, updates } from "$lib/updates.svelte";
   import { chipText, files, fraction, headline } from "$lib/files.svelte";
@@ -34,7 +35,13 @@
     <nav data-tauri-drag-region>
       <button class="link" class:on={route.name === "home"} onclick={() => nav.root({ name: "home" })}>Home</button>
       {#each lib.collections as c (c.id)}
-        <button class="link" class:on={active(c.id)} onclick={() => nav.root({ name: "collection", id: c.id })}>
+        <button
+          class="link"
+          class:on={active(c.id)}
+          onpointerenter={() => warmCollection(c.id, lib.version, "high")}
+          onfocus={() => warmCollection(c.id, lib.version, "high")}
+          onclick={() => nav.root({ name: "collection", id: c.id })}
+        >
           {c.name}
         </button>
       {/each}

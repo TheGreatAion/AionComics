@@ -45,6 +45,7 @@
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, seriesMenu } from "$lib/manage.svelte";
   import { api, progressOf, remote, type SeriesSummary } from "$lib/api";
+  import { loadCollection, warmCollection } from "$lib/preload";
   import { lib, loadHome, nav, openReader, showMenu, undoable } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -91,8 +92,7 @@
     if (loadedAt.get(id) === version || loading.has(id)) return;
     loading.add(id);
     loadedAt.set(id, version);
-    api
-      .collection(id)
+    loadCollection(id, version)
       .then((v) => {
         series = { ...series, [id]: [...v.series].sort((a, b) => COLLATOR.compare(a.name, b.name)) };
       })
@@ -239,7 +239,12 @@
           role="group"
           oncontextmenu={(e) => libraryMenu(e, c, here({ name: "collection", id: c.id }))}
         >
-          <button class="row" onclick={() => nav.root({ name: "collection", id: c.id })}>
+          <button
+            class="row"
+            onpointerenter={() => warmCollection(c.id, lib.version, "high")}
+            onfocus={() => warmCollection(c.id, lib.version, "high")}
+            onclick={() => nav.root({ name: "collection", id: c.id })}
+          >
             <span class="name">{c.name}</span>
             <span class="count">{words.length ? list.length : c.seriesCount}</span>
           </button>
