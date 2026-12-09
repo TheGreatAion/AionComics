@@ -35,6 +35,7 @@
   import StoppedSheet from "$lib/components/StoppedSheet.svelte";
   import { exposeTestHooks, startFiles } from "$lib/files.svelte";
   import { motionMs } from "$lib/look.svelte";
+  import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
 
   const route = $derived(nav.current);
@@ -124,6 +125,27 @@
           else report(e);
         });
     load();
+    return () => clearTimeout(timer);
+  });
+
+  // Gently pre-warm publisher tabs (data + next visit's letter covers and inked backdrop) once the
+  // window has settled so tabbing between publishers renders headers on frame 0 even without hover.
+  $effect(() => {
+    if (remote || !lib.collectionsLoaded || !lib.collections.length) return;
+    const version = lib.version;
+    const ids = lib.collections.slice(0, 12).map((c) => c.id);
+    let idx = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const step = () => {
+      if (idx >= ids.length) return;
+      if (reader.id !== null) {
+        timer = setTimeout(step, 1500);
+        return;
+      }
+      warmCollection(ids[idx++], version, "low");
+      timer = setTimeout(step, 140);
+    };
+    timer = setTimeout(step, 1600);
     return () => clearTimeout(timer);
   });
 

@@ -6,6 +6,7 @@
   import { coverUrl, printUrl } from "$lib/api";
   import { rgb } from "$lib/color";
   import { motionMs } from "$lib/look.svelte";
+  import { isDecoded, markDecoded } from "$lib/preload";
   // A cover blown up to fill its panel and printed in a single ink: the art's shadows to its lights,
   // near-black to a deep shade of `hue`, the same on both themes (its panel takes the dark colors,
   // see .inked in app.css). With no hue (a gray cover, or one the ink would make teal) it prints in
@@ -15,23 +16,32 @@
   let { id, hue, at = 50 }: { id: number; hue: number | null; at?: number } = $props();
 
   const filterId = `ink-${++count}`;
+  const sharpSrc = $derived(printUrl(id));
+  // If this print is already decoded in memory (e.g. pre-warmed on tab hover/idle), paint sharp on
+  // frame 0 with no blurred placeholder and no fade delay.
+  const preDecoded = $derived(isDecoded(sharpSrc));
   // Which cover's sharp print has loaded, and which has finished fading in, after which the soft one
   // under it is only more to paint. Kept by cover rather than reset when it changes: the page handing
   // over fresh details of the same book (as it does after a scan) doesn't load the picture again, so
   // a reset would never be undone and the print would stay hidden.
   let sharpId = $state<number | null>(null);
   let settledId = $state<number | null>(null);
+  let instantId = $state<number | null>(null);
   let sharpImg = $state<HTMLImageElement>();
-  const sharp = $derived(sharpId === id);
-  const settled = $derived(settledId === id);
+  const sharp = $derived(preDecoded || sharpId === id);
+  const settled = $derived(preDecoded || settledId === id);
+  const instant = $derived(preDecoded || instantId === id);
 
-  function markLoaded(forId: number) {
+  function markLoaded(forId: number, immediate = false) {
+    markDecoded(printUrl(forId));
     sharpId = forId;
-    // With animations off (transition-duration: 0s), transitionend never fires, so drop the blurred placeholder now.
-    if (motionMs(1, 1) === 0) settledId = forId;
+    if (immediate || motionMs(1, 1) === 0) {
+      instantId = forId;
+      settledId = forId;
+    }
   }
-  $effect(() => {
-    if (sharpImg?.complete && sharpImg.naturalWidth > 0) markLoaded(id);
+  $effect.pre(() => {
+    if (sharpImg?.complete && sharpImg.naturalWidth > 0) markLoaded(id, true);
   });
 
   const near = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -54,15 +64,25 @@
   </svg>
   {#key id}
     {#if !settled}
-      <img class="soon" src={coverUrl(id)} alt="" style:object-position="50% {at}%" style:filter="url(#{filterId}) blur(3px)" />
+      <img
+        class="soon"
+        src={coverUrl(id)}
+        alt=""
+        fetchpriority="high"
+        decoding="sync"
+        style:object-position="50% {at}%"
+        style:filter="url(#{filterId}) blur(3px)"
+      />
     {/if}
     <img
       bind:this={sharpImg}
       class="sharp"
       class:in={sharp}
-      src={printUrl(id)}
+      class:instant
+      src={sharpSrc}
       alt=""
-      decoding="async"
+      fetchpriority="high"
+      decoding="sync"
       style:object-position="50% {at}%"
       style:filter="url(#{filterId})"
       onload={() => markLoaded(id)}
@@ -98,5 +118,9 @@
   }
   .sharp.in {
     opacity: 1;
+  }
+  .sharp.instant {
+    opacity: 1;
+    transition: none;
   }
 </style>
