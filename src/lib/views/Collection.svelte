@@ -4,11 +4,19 @@
   import { libraryMenu, noteLibrary, seriesMenu } from "$lib/manage.svelte";
   import { api, listText, plainText, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
+  import {
+    computeHeaderPick,
+    getCachedCollection,
+    isCollectionFresh,
+    loadCollection,
+    prepareNextHeader,
+    takeHeaderPick,
+    type BackdropPick,
+  } from "$lib/preload";
   import Cover from "$lib/components/Cover.svelte";
   import SeriesTile from "$lib/components/SeriesTile.svelte";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
-  import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
 
@@ -37,26 +45,62 @@
   })();
 
   let { id }: { id: number } = $props();
-  let data = $state.raw<CollectionView | null>(null);
+  // Seed synchronously from the in-memory collection cache + pre-warmed header pick so switching
+  // publisher tabs paints the headline, letter covers, and inked backdrop on frame 0.
+  const initialData = untrack(() => getCachedCollection(id));
+  const initialPick = initialData ? takeHeaderPick(initialData) : null;
+  let data = $state.raw<CollectionView | null>(initialData);
+  let letterCovers = $state.raw<number[]>(initialPick?.letterCovers ?? []);
+  let backdrop = $state.raw<BackdropPick | null>(initialPick?.backdrop ?? null);
   let filter = $state("");
   let sort = $state<Sort>((localStorage.getItem("aion.collectionSort") as Sort | null) ?? "name");
   let showing = $state<Show | null>(stored === "unread" || stored === "reading" || stored === "liked" ? stored : null);
 
-  // A big library is put on screen a screenful first, the rest a moment later: laying out every
-  // cover at once held the page still as it opened. Coming back to a spot further down, all at once.
+  // A big library is put on screen a screenful first, the rest once the header and first screenful
+  // have settled: dumping hundreds of covers on frame 2 competed with header decoding and paint.
   const FIRST = 40;
-  let whole = $state(false);
+  let whole = $state(!!nav.stack[nav.stack.length - 1]?.scroll);
   $effect(() => {
-    void lib.version;
+    const ver = lib.version;
     const cid = id;
-    api.collection(cid).then((d) => {
-      if (cid !== id) return;
+    let wholeTimer: ReturnType<typeof setTimeout> | undefined;
+    let nextTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const settle = (d: CollectionView) => {
       noteLibrary(cid, d.series.map((s) => s.id));
       if (nav.stack[nav.stack.length - 1].scroll) whole = true;
-      data = d;
       nav.restore();
-      if (!whole) requestAnimationFrame(() => requestAnimationFrame(() => (whole = true)));
-    });
+      if (!whole) {
+        wholeTimer = setTimeout(() => {
+          whole = true;
+        }, 120);
+      }
+      // Quietly pre-pick and decode a fresh header for the next visit to this publisher.
+      nextTimer = setTimeout(() => prepareNextHeader(d, "low"), 500);
+    };
+
+    if (data && data.id === cid && isCollectionFresh(cid, ver)) {
+      settle(data);
+    } else {
+      loadCollection(cid, ver).then((d) => {
+        if (cid !== id) return;
+        if (!letterCovers.length && !backdrop) {
+          const pick = takeHeaderPick(d);
+          letterCovers = pick.letterCovers;
+          backdrop = pick.backdrop;
+        } else {
+          const kept = computeHeaderPick(d, backdrop, letterCovers);
+          letterCovers = kept.letterCovers;
+          backdrop = kept.backdrop;
+        }
+        data = d;
+        settle(d);
+      });
+    }
+    return () => {
+      clearTimeout(wholeTimer);
+      clearTimeout(nextTimer);
+    };
   });
   $effect(() => {
     try {
@@ -92,53 +136,6 @@
     nav.go({ name: "series", id: s.id });
   }
 
-  // The headline's letters are cut from covers picked at random, a fresh pick each visit. The pick
-  // holds while you're here, even as a scan refreshes the page. One cover a letter at most; fewer
-  // series than letters and they go round again.
-  const letters = $derived(data ? [...data.name].filter((ch) => ch !== " ").length : 0);
-  const seed = Math.floor(Math.random() * 2 ** 32);
-  const shuffled = (n: number) => Math.imul(n ^ seed, 2654435761) >>> 0;
-  // Covers already made come first, so the letters are filled straight away; the pick is made once
-  // a visit, so letters don't change as more covers are made.
-  let picked: number[] | null = null;
-  const letterCovers = $derived.by(() => {
-    if (picked?.length) return picked;
-    const pick = (data?.series ?? [])
-      .filter((s) => s.coverId != null)
-      .sort((a, b) => Number(b.coverReady) - Number(a.coverReady) || shuffled(a.id) - shuffled(b.id))
-      .slice(0, letters)
-      .map((s) => s.coverId!);
-    if (pick.length) picked = pick;
-    return pick;
-  });
-
-  // Behind the headline, one more cover, blown up and printed in a single ink of its own color: a
-  // fresh one each visit, like the letters, and one the letters aren't using when there's a choice.
-  // Only ever a cover (a page from inside a book could give the story away), and never a teal one.
-  // A cover already printed (made smaller and kept, see `print` in lib.rs; every series' cover gets
-  // one after a scan) comes first, so it's there with the page. The pick then holds while you're
-  // here, even as a refresh brings news of more prints.
-  let backdrop = $state<{ id: number; hue: number | null; at: number } | null>(null);
-  $effect(() => {
-    const pool = (data?.series ?? [])
-      .filter((s) => {
-        const c = hue(s.coverColor);
-        return s.coverId != null && !!c && c.chroma > 0.12 && !(c.h >= 150 && c.h <= 200);
-      })
-      .sort((a, b) => shuffled(a.id) - shuffled(b.id));
-    const free = pool.filter((s) => !letterCovers.includes(s.coverId!));
-    const choice = free.length ? free : pool;
-    const kept = untrack(() => backdrop);
-    if (kept && choice.some((s) => s.coverId === kept.id)) return;
-    const s = choice.find((s) => s.printed) ?? choice[0];
-    if (s) {
-      backdrop = { id: s.coverId!, hue: hue(s.coverColor)!.h, at: 20 + (shuffled(s.id) % 61) };
-      return;
-    }
-    // Nothing here prints in a color: a cover in gray, rather than an empty panel.
-    const any = data?.series.find((s) => s.coverId != null);
-    if (any && !kept) backdrop = { id: any.coverId!, hue: null, at: 20 + (shuffled(any.id) % 61) };
-  });
   // The grid's caption box: what's shown, in what order.
   const section = $derived.by(() => {
     if (filter.trim()) return `Matching “${filter.trim()}”`;

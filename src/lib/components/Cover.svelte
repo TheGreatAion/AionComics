@@ -1,5 +1,6 @@
 <script lang="ts">
   import { coverUrl } from "$lib/api";
+  import { isDecoded, markDecoded } from "$lib/preload";
 
   // ratio = height / width; reserving it up front keeps rows from jumping.
   let {
@@ -20,10 +21,14 @@
   } = $props();
 
   let img = $state<HTMLImageElement>();
+  const url = $derived(id != null ? coverUrl(id) : null);
+  const preDecoded = $derived(isDecoded(url));
   // Which cover has finished loading. Keyed by id rather than reset on change: a cached image can
   // finish before any reset runs, and a reset would then hide it for good.
   let loadedId = $state<number | null>(null);
-  const loaded = $derived(loadedId === id && id != null);
+  let instantId = $state<number | null>(null);
+  const loaded = $derived(preDecoded || (loadedId === id && id != null));
+  const instant = $derived(preDecoded || (instantId === id && id != null));
   // Odd scans (spines, double-wide covers) fall back to a normal book shape.
   const shape = $derived(ratio && ratio > 0.9 && ratio < 2.1 ? ratio : 1.5);
 
@@ -33,8 +38,12 @@
   const edge = $derived(book ? `clamp(2px, ${(((pages ?? 60) / 55 / 150) * 100).toFixed(3)}%, 16px)` : null);
 
   // An image can be complete before its load listener is attached.
-  $effect(() => {
-    if (img?.complete && img.naturalWidth > 0) loadedId = id ?? null;
+  $effect.pre(() => {
+    if (img?.complete && img.naturalWidth > 0 && id != null) {
+      markDecoded(url);
+      instantId = id;
+      loadedId = id;
+    }
   });
 </script>
 
@@ -50,13 +59,17 @@
       {#key id}
         <img
           bind:this={img}
-          src={coverUrl(id)}
+          src={url!}
           alt=""
           loading="lazy"
           decoding="async"
           draggable="false"
           class:loaded
-          onload={() => (loadedId = id)}
+          class:instant
+          onload={() => {
+            markDecoded(url);
+            loadedId = id;
+          }}
         />
       {/key}
     {/if}
@@ -87,6 +100,10 @@
   }
   img.loaded {
     opacity: 1;
+  }
+  img.instant {
+    opacity: 1;
+    transition: none;
   }
   /* The spine: where a real cover folds round, a soft crease down the left. */
   .book .face::after {

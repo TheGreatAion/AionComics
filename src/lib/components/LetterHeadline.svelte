@@ -1,6 +1,30 @@
+<script module lang="ts">
+  let sharedCtx: CanvasRenderingContext2D | null = null;
+  function measureCtx(): CanvasRenderingContext2D {
+    if (!sharedCtx) sharedCtx = document.createElement("canvas").getContext("2d")!;
+    return sharedCtx;
+  }
+
+  let bebasLoaded = typeof document !== "undefined" && document.fonts.check('100px "Bebas Neue"');
+  const bebasPromise: Promise<void> =
+    typeof document !== "undefined"
+      ? document.fonts.load('100px "Bebas Neue"').then(() => {
+          bebasLoaded = true;
+        })
+      : Promise.resolve();
+
+  // Remember the measured headline width per layout slot & viewport state so switching publisher
+  // tabs computes the SVG layout on frame 0 instead of waiting for ResizeObserver.
+  const widthsBySlot = new Map<string, { w: number; winW: number; side: string }>();
+  function sideNow() {
+    return typeof document !== "undefined" ? document.documentElement.style.getPropertyValue("--side-now") : "";
+  }
+</script>
+
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { coverUrl } from "$lib/api";
+  import { warmImage } from "$lib/preload";
 
   // A name set huge, each letter cut out of a cover. Covers take the letters in turn, so with fewer
   // books than letters they repeat, each time cut from a different part of the cover; with none the
@@ -45,11 +69,38 @@
 
   const GAP = 64;
   const uid = $props.id();
-  let width = $state(0);
-  let fontReady = $state(false);
-  document.fonts.load('100px "Bebas Neue"').then(() => (fontReady = true));
+  const slotKey = $derived(`${tallest}:${maxLines}`);
+  const initialW = untrack(() => {
+    const saved = widthsBySlot.get(`${tallest}:${maxLines}`);
+    if (saved && typeof window !== "undefined" && saved.winW === window.innerWidth && saved.side === sideNow()) {
+      return saved.w;
+    }
+    return 0;
+  });
+  let host = $state<HTMLDivElement>();
+  let width = $state(initialW);
+  const initFontReady = bebasLoaded || (typeof document !== "undefined" && document.fonts.check('100px "Bebas Neue"'));
+  let fontReady = $state(initFontReady);
+  if (!initFontReady) {
+    bebasPromise.then(() => (fontReady = true));
+  }
 
-  const ctx = document.createElement("canvas").getContext("2d")!;
+  $effect.pre(() => {
+    if (host && host.clientWidth > 0 && width !== host.clientWidth) {
+      width = host.clientWidth;
+    }
+  });
+  $effect(() => {
+    if (width > 0 && typeof window !== "undefined") {
+      widthsBySlot.set(slotKey, { w: width, winW: window.innerWidth, side: sideNow() });
+    }
+  });
+  // Fetch letter covers at high priority so SVG <image> never queues behind grid thumbnails.
+  $effect.pre(() => {
+    for (const c of covers) warmImage(coverUrl(c), "high");
+  });
+
+  const ctx = measureCtx();
   const word = $derived(text.toUpperCase());
 
   // Words a line never ends on, since they belong with the word after them ("The / Boy Wonder"),
@@ -147,7 +198,7 @@
   });
 </script>
 
-<div class="headline" class:side={layout?.side} bind:clientWidth={width}>
+<div class="headline" class:side={layout?.side} bind:this={host} bind:clientWidth={width}>
   <h1 aria-label={text}>
     {#if layout}
       <svg width={layout.w} height={layout.H} aria-hidden="true">
