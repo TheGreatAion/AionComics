@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings, type Storage } from "$lib/api";
@@ -36,8 +37,21 @@
     void lib.version;
     void lib.scanning;
     api.settings().then((v) => (s = v));
+  });
+  $effect(() => {
+    if (shown !== "details") return;
+    void lib.version;
+    void lib.scanning;
     api.cvStatus().then((v) => (cv = v));
+  });
+  $effect(() => {
+    if (shown !== "backups") return;
+    void lib.version;
     api.backups().then((v) => (backups = v));
+  });
+  $effect(() => {
+    if (shown !== "reading") return;
+    void lib.version;
     api.takenOffReading().then((v) => (taken = v));
   });
 
@@ -64,6 +78,7 @@
   // What you've hidden from the app, with the way back.
   let hiddenItems = $state<{ label: string; at: number }[]>([]);
   $effect(() => {
+    if (shown !== "library") return;
     void lib.version;
     api.hiddenList().then((v) => (hiddenItems = v));
   });
@@ -82,6 +97,7 @@
   let remoteBusy = $state(false);
   let remoteError = $state("");
   $effect(() => {
+    if (shown !== "remote") return;
     api.remoteStatus().then((v) => (remoteSt = v)).catch(() => {});
   });
   async function remoteDo(change: () => Promise<RemoteStatus>) {
@@ -98,9 +114,13 @@
   }
   const deviceCount = (n: number) => (n === 0 ? "No devices in yet" : n === 1 ? "1 device in" : `${n} devices in`);
 
-  $effect(() => {
-    api.storage().then((v) => (storage = v));
+  onMount(() => {
     getVersion().then((v) => (version = v));
+  });
+  $effect(() => {
+    if (shown === "storage") api.storage().then((v) => (storage = v));
+  });
+  $effect(() => {
     // Here to add a Comic Vine key: that section. From the gear's dot: the update.
     if (files.toDetails) {
       files.toDetails = false;

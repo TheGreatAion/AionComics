@@ -1,4 +1,4 @@
-import { api, remote, type CollectionSummary, type ReadState } from "./api";
+import { api, remote, type CollectionSummary, type Home, type ReadState, type SeriesSummary } from "./api";
 import type { IconName } from "./components/Icon.svelte";
 
 export type Route =
@@ -64,11 +64,37 @@ export const lib = $state({
   collectionsLoaded: false,
   /** How many things are on Want to read. */
   wanted: 0,
+  /** Most recently added series across all libraries, for the side panel. */
+  recentlyAdded: [] as SeriesSummary[],
+  /** Shared Home payload so Home and SidePanel never fire duplicate `home` IPCs for the same version. */
+  home: null as Home | null,
   /** Why the last scan changed nothing (drive missing), or what it held back. Shown in the top bar. */
   notice: "",
   /** A few words for the top bar; the full notice is its tooltip and appears in Settings. */
   noticeLabel: "",
 });
+
+let homeVersion = -1;
+let homeReq: Promise<Home> | null = null;
+
+/** Deduplicated `api.home()` fetch shared by Home and SidePanel per `lib.version`. */
+export function loadHome(): Promise<Home> {
+  const version = lib.version;
+  if (homeVersion === version && homeReq) return homeReq;
+  homeVersion = version;
+  const req = api.home().then((h) => {
+    if (homeVersion === version) lib.home = h;
+    return h;
+  });
+  homeReq = req;
+  req.catch(() => {
+    if (homeReq === req) {
+      homeReq = null;
+      homeVersion = -1;
+    }
+  });
+  return req;
+}
 
 /** The last change to what's read, offered back for a few seconds: Undo, or Ctrl+Z. */
 export const undo = $state({ text: "", run: null as null | (() => Promise<void>) });

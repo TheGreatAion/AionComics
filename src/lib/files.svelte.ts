@@ -93,6 +93,17 @@ export function fraction(j: Job): number {
 
 let started = false;
 
+/** Expose test hooks when running under AION_TEST_HOME, reusing the boot `settings()` response. */
+export function exposeTestHooks(testHome: boolean) {
+  if (remote || !testHome) return;
+  const w = window as unknown as Record<string, unknown>;
+  w.__aionFiles = files;
+  import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
+  import("./add.svelte").then((m) => (w.__aionAdding = m.adding));
+  import("./updates.svelte").then((m) => (w.__aionUpdates = m.updates));
+  import("./state.svelte").then((m) => (w.__aionNav = { nav: m.nav, openReader: m.openReader, reader: m.reader, lib: m.lib, sheets: m.sheets }));
+}
+
 /** Once, when the app starts. */
 export async function startFiles() {
   if (remote || started) return;
@@ -107,25 +118,18 @@ export async function startFiles() {
       }
     }
     files.jobs = jobs;
+    files.now = Math.floor(Date.now() / 1000);
     if (jobs.some((j) => j.state === "paused" && j.note === "drive")) checkDrive();
   };
   take(await api.jobs().catch(() => []));
-  // A test copy (AION_TEST_HOME) lets test scripts open the review, Move to and the other boxes without a file dialog.
-  api
-    .settings()
-    .then((s) => {
-      if (!s.testHome) return;
-      const w = window as unknown as Record<string, unknown>;
-      w.__aionFiles = files;
-      import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
-      import("./add.svelte").then((m) => (w.__aionAdding = m.adding));
-      import("./updates.svelte").then((m) => (w.__aionUpdates = m.updates));
-      import("./state.svelte").then((m) => (w.__aionNav = { nav: m.nav, openReader: m.openReader, reader: m.reader, lib: m.lib, sheets: m.sheets }));
-    })
-    .catch(() => {});
   listen<Job[]>("jobs", (e) => take(e.payload));
   listen<JobProgress>("job-progress", (e) => (files.progress = e.payload));
-  setInterval(() => (files.now = Math.floor(Date.now() / 1000)), 5000);
+  setInterval(() => {
+    const now = Math.floor(Date.now() / 1000);
+    if (files.jobs.some((j) => j.finished && now - j.finished < 95 && j.state !== "cancelled")) {
+      files.now = now;
+    }
+  }, 5000);
   // Another AionComics window on the same library may do this one's waiting jobs (or this one
   // its), and only tells its own window: while any job is unfinished, look at the list now and then.
   setInterval(() => {

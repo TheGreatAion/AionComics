@@ -262,15 +262,17 @@
   function slots(cards: ComicCard[], gs: CvMissingIssue[]): Slot[] {
     const out: Slot[] = [];
     const left = gs.filter((g) => !isNaN(numOf(g.number))).sort((a, b) => numOf(a.number) - numOf(b.number));
+    let li = 0;
     for (const c of cards) {
       const n = numOf(c.label);
-      while (!isNaN(n) && left.length && numOf(left[0].number) < n) {
-        const g = left.shift()!;
+      while (!isNaN(n) && li < left.length && numOf(left[li].number) < n) {
+        const g = left[li++];
         out.push({ id: `g${g.issueId}`, g });
       }
       out.push({ id: c.id, c });
     }
-    for (const g of [...left, ...gs.filter((g) => isNaN(numOf(g.number)))]) out.push({ id: `g${g.issueId}`, g });
+    for (let i = li; i < left.length; i++) out.push({ id: `g${left[i].issueId}`, g: left[i] });
+    for (const g of gs) if (isNaN(numOf(g.number))) out.push({ id: `g${g.issueId}`, g });
     return out;
   }
   // The "only what's still unread" filter is gone; one left on from before would hide books with
@@ -572,6 +574,7 @@
     void lib.version;
     const sid = id;
     const ids = all.slice(0, 200).map((c) => c.id);
+    if (!ids.length) return;
     api.casts(ids).then((list) => {
       if (sid !== id) return;
       const seen = new Map<string, number>();
@@ -721,8 +724,9 @@
     endPicks();
     anchor = null;
   });
+  const manySet = $derived(new Set(many));
   function manyMenu(e: MouseEvent) {
-    const books = all.filter((b) => many.includes(b.id));
+    const books = all.filter((b) => manySet.has(b.id));
     const who = `${books.length} books`;
     const each = (list: ComicCard[], fn: (id: number) => ReturnType<typeof api.hideFromReading>) => async () => {
       endPicks();
@@ -935,15 +939,15 @@
       return p;
     });
   }
-  const rowEnd = (items: Slot[]) => {
+  const drawerPlace = (items: Slot[]) => {
     const i = at(items, book);
-    if (i < 0) return -1;
+    if (i < 0) return { end: -1, notch: 0 };
     const ps = places(items);
-    let e = i;
-    while (e + 1 < items.length && ps[e + 1].row === ps[i].row) e++;
-    return e;
+    let end = i;
+    while (end + 1 < items.length && ps[end + 1].row === ps[i].row) end++;
+    const notch = (ps[i]?.col ?? 0) * (trackW + GAP) + trackW / 2;
+    return { end, notch };
   };
-  const notch = (items: Slot[]) => (places(items)[Math.max(0, at(items, book))]?.col ?? 0) * (trackW + GAP) + trackW / 2;
 
   // A fresh visit (not Back) to a long series scrolls the book you're on into view.
   let landed = $state<number | null>(null);
@@ -1112,12 +1116,13 @@
           onclick={mapClick}
         >
           {#each inView as c, i (c.id)}
+            {@const sub = storyTitle(c)}
             <i
               class:r={c.read}
               class:p={!c.read && c.currentPage > 0}
               class:n={c.id === next?.id && !allRead}
               style:--w="{!c.read && c.currentPage > 0 && c.numPages ? ((c.currentPage + 1) / c.numPages) * 100 : 0}%"
-              title="{c.label}{storyTitle(c) ? ` · ${storyTitle(c)}` : ''}{c.read ? ' · read' : ''}"
+              title="{c.label}{sub ? ` · ${sub}` : ''}{c.read ? ' · read' : ''}"
               data-i={i}
             ></i>
           {/each}
@@ -1248,7 +1253,7 @@
       {/if}
       {#each showing as s, si (si)}
         {@const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })))}
-        {@const end = drawer ? rowEnd(list) : -1}
+        {@const place = drawer ? drawerPlace(list) : { end: -1, notch: 0 }}
         {@const titled = s.comics.some((c) => storyTitle(c))}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
         <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
@@ -1279,15 +1284,17 @@
               </div>
             {:else if it.c}
             {@const c = it.c}
+            {@const sub = storyTitle(c)}
+            {@const picked = manySet.has(c.id)}
             <button
               class="card"
               class:on={c.id === book?.id}
               class:open={c.id === book?.id && drawer}
               class:done={c.read}
-              class:sel={many.includes(c.id)}
+              class:sel={picked}
               data-book={c.id}
-              title="{c.label}{storyTitle(c) ? ` · ${storyTitle(c)}` : ''}"
-              aria-pressed={choosing ? many.includes(c.id) : undefined}
+              title="{c.label}{sub ? ` · ${sub}` : ''}"
+              aria-pressed={choosing ? picked : undefined}
               aria-expanded={c.id === book?.id ? drawer : undefined}
               onclick={(e) => clickPick(e, c)}
               ondblclick={() => openReader(c.id, gallery?.querySelector<HTMLImageElement>(`[data-book="${c.id}"] img`) ?? null)}
@@ -1296,7 +1303,7 @@
               <span class="art">
                 <Cover id={c.id} ratio={c.coverRatio} />
                 {#if c.read}<span class="tick"><Icon name="check" size={12} stroke={2.5} /></span>{/if}
-                {#if many.includes(c.id)}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>
+                {#if picked}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>
                 {:else}
                   <!-- Hovered, or while picking: a circle to pick it with a click. -->
                   <span class="pickme" role="presentation" title="Pick" onclick={(e) => (e.stopPropagation(), togglePick(c))} ondblclick={(e) => e.stopPropagation()}></span>
@@ -1307,11 +1314,11 @@
               </span>
               <span class="cap fine">{c.label}{#if c.collects}<span class="holds">{c.collects}</span>{:else if c.after}<span class="holds" title="Comes after {c.after} in the story">after {c.after}</span>{/if}{#if c.rating}<span class="rated"><Stars value={c.rating} size={11} gap={1} /></span>{/if}</span>
               <!-- Where any book in a section has a title, each keeps two lines for one, so covers stay in line. -->
-              {#if titled}<span class="name">{storyTitle(c) ?? ""}</span>{/if}
+              {#if titled}<span class="name">{sub ?? ""}</span>{/if}
             </button>
             {/if}
-            {#if j === end && book}
-              <section class="drawer" style:--notch="{notch(list)}px" in:slide={{ duration: motionMs(200, 320) }} out:slide={{ duration: motionMs(160, 260) }}>
+            {#if j === place.end && book}
+              <section class="drawer" style:--notch="{place.notch}px" in:slide={{ duration: motionMs(200, 320) }} out:slide={{ duration: motionMs(160, 260) }}>
                 <button class="ico close" title="Close (Esc)" aria-label="Close the details" onclick={() => (shut = true)}><Icon name="close" size={16} /></button>
                 <BookDetails {book} seriesName={data.name} {cast} {extras} onread={open} onmenu={(e) => bookMenu(e, book!)} onrate={(n) => rateBook(book!, n)} onviewcover={(at) => (viewing = at)} />
               </section>

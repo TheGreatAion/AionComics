@@ -26,6 +26,7 @@ pub(crate) async fn remove_books(
         removal::hide(&st.conn.lock().unwrap(), &found, &label, scan::now())?;
         for id in &found.books {
             st.archives.release(*id);
+            st.invalidate_book(*id);
             let _ = std::fs::remove_file(st.thumbs_dir.join(format!("{id}.jpg")));
             let _ = std::fs::remove_file(st.thumbs_dir.join("prints").join(format!("{id}.jpg")));
         }

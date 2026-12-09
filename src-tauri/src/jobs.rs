@@ -678,6 +678,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
             };
             crate::missing::set_aside(conn, &gone, "deleted", now())?;
             for b in &gone {
+                state.invalidate_book(*b);
                 let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{b}.jpg")));
             }
             if stopped {
@@ -708,6 +709,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 match r {
                     Ok(()) => {
                         moved_in_db(conn, item)?;
+                        state.invalidate_paths();
                         out.moved += 1;
                         // A whole series' folder, or the folder a book went into.
                         out.went(if item.book.is_none() { item.to.clone() } else { item.to.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() });
@@ -789,6 +791,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                             files::remove_if_empty(&root.join(dir));
                         }
                         moved_in_db(conn, &MoveItem { book: ids.first().copied(), series, from: from_rel, to: to_rel })?;
+                        state.invalidate_paths();
                         out.moved += 1;
                         out.log.push(log(conn, id, "moved", &back, Some(&p), None, &ids)?);
                         Ok(())
@@ -851,6 +854,7 @@ fn take_over(state: &Shared, conn: &Connection, job: i64, root: &Path, old: i64,
     }
     crate::db::apply_meta(conn, Some(&[old]))?;
     state.archives.release(old);
+    state.invalidate_book(old);
     let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{old}.jpg")));
     let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{old}.jpg")));
     Ok(entry)
@@ -909,6 +913,7 @@ fn replace(
             .and_then(|rel| conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten());
         if let Some(b) = book {
             state.archives.release(b);
+            state.invalidate_cover(b);
             // The new file's cover, not the old one's.
             let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{b}.jpg")));
         }

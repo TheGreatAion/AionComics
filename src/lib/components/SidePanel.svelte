@@ -44,15 +44,15 @@
   // it's open it is the app's navigation: the top bar keeps only back, search, stats and settings.
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, seriesMenu } from "$lib/manage.svelte";
-  import { api, progressOf, remote, type ComicCard, type SeriesSummary } from "$lib/api";
-  import { lib, nav, openReader, showMenu, undoable } from "$lib/state.svelte";
+  import { api, progressOf, remote, type SeriesSummary } from "$lib/api";
+  import { lib, loadHome, nav, openReader, showMenu, undoable } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   const READING = 8;
-  const ADDED = 8;
+  const COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
-  let reading = $state<ComicCard[]>([]);
-  let series = $state<Record<number, SeriesSummary[]>>({});
+  const reading = $derived(lib.home ? lib.home.continueReading.slice(0, READING) : []);
+  let series = $state.raw<Record<number, SeriesSummary[]>>({});
   let filter = $state("");
   // Which collections and sections are open, remembered.
   let opened = $state<Record<string, boolean>>(remembered());
@@ -77,15 +77,13 @@
   const here = (r: { name: string; id?: number }) =>
     route.name === r.name && (r.id === undefined || ("id" in route && route.id === r.id));
 
-  // Fresh data whenever the library changes. The lists on screen stay until their fresh ones arrive,
-  // so nothing collapses and jumps back.
+  // Fresh Continue reading data when the side panel is visible (shared with Home per `lib.version`).
   $effect(() => {
     void lib.version;
-    api.home().then((h) => (reading = h.continueReading.slice(0, READING)));
+    if (side.open) loadHome().catch(() => {});
   });
 
-  // Series lists load when needed: a collection opened, or everything for "Recently added" and
-  // the filter.
+  // Series lists load only when the panel is open and a collection is unfolded or the filter is used.
   const loading = new Set<number>();
   const loadedAt = new Map<number, number>();
   function need(id: number) {
@@ -95,28 +93,33 @@
     loadedAt.set(id, version);
     api
       .collection(id)
-      .then((v) => (series[id] = [...v.series].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))))
+      .then((v) => {
+        series = { ...series, [id]: [...v.series].sort((a, b) => COLLATOR.compare(a.name, b.name)) };
+      })
       .finally(() => {
         loading.delete(id);
         // The library changed again while this was on its way.
-        if (lib.version !== version) need(id);
+        if (lib.version !== version && side.open && (opened[`c${id}`] || !!filter)) need(id);
       });
   }
   $effect(() => {
-    for (const c of lib.collections) if (opened[`c${c.id}`] || opened.added || filter) need(c.id);
+    void lib.version;
+    if (!side.open) return;
+    for (const c of lib.collections) if (opened[`c${c.id}`] || filter) need(c.id);
   });
 
-  const added = $derived(
-    lib.collections
-      .flatMap((c) => series[c.id] ?? [])
-      .filter((s) => s.lastAddedAt)
-      .sort((a, b) => b.lastAddedAt! - a.lastAddedAt!)
-      .slice(0, ADDED),
-  );
+  const added = $derived(lib.recentlyAdded);
 
   const words = $derived(filter.trim().toLowerCase().split(/\s+/).filter(Boolean));
-  const matches = (s: SeriesSummary) => words.every((w) => s.name.toLowerCase().includes(w));
-  const shownSeries = (id: number) => (series[id] ?? []).filter((s) => !words.length || matches(s));
+  const shownByCol = $derived.by(() => {
+    const out: Record<number, SeriesSummary[]> = {};
+    for (const c of lib.collections) {
+      const list = series[c.id] ?? [];
+      out[c.id] = words.length ? list.filter((s) => words.every((w) => s.name.toLowerCase().includes(w))) : list;
+    }
+    return out;
+  });
+  const anyFiltered = $derived(lib.collections.some((c) => (shownByCol[c.id]?.length ?? 0) > 0));
 
   // On the series page of this series (or of a book in it).
   const seriesHere = (id: number) => route.name === "series" && route.id === id;
@@ -225,7 +228,7 @@
       </div>
     {/if}
     {#each lib.collections as c (c.id)}
-      {@const list = shownSeries(c.id)}
+      {@const list = shownByCol[c.id] ?? []}
       {@const unfolded = opened[`c${c.id}`] || !!words.length}
       {#if !words.length || list.length}
         <div
@@ -273,7 +276,7 @@
         {/if}
       {/if}
     {/each}
-    {#if words.length && lib.collections.every((c) => !shownSeries(c.id).length)}
+    {#if words.length && !anyFiltered}
       <p class="none">No series called that.</p>
     {/if}
   </div>

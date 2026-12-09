@@ -11,8 +11,8 @@
   let root = $state("");
   let drive = $state<DriveStatus | null>(null);
   let bin = $state<RecycleBin | null>(null);
-  let missingItems = $state<MissingBook[]>([]);
-  let logItems = $state<FileLogEntry[]>([]);
+  let missingItems = $state.raw<MissingBook[]>([]);
+  let logItems = $state.raw<FileLogEntry[]>([]);
   let logFilter = $state<"all" | FileLogEntry["action"]>("all");
   let logAll = $state(false);
   let error = $state("");

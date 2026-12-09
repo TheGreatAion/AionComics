@@ -180,6 +180,7 @@ pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: Strin
         }
         db::set_setting(&conn, "library_root", &path).map_err(err)?;
     }
+    state.invalidate_root();
     watch_library(&state);
     start_scan(&app, &state);
     Ok(())

@@ -27,7 +27,7 @@
   let unfolded = $state<Record<Folding, boolean>>({ who: false, arcs: false });
 
   let q = $state("");
-  let found = $state<SearchHits | null>(null);
+  let found = $state.raw<SearchHits | null>(null);
   let sel = $state(0);
   // Whether the arrow keys are among the results yet: until then ← and → move along what's typed.
   let browsing = $state(false);

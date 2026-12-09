@@ -23,7 +23,8 @@
   /** One thing on the list: a whole series, or one book of one. */
   type Item = { key: string; at: number; name: string; coverId: number | null; color: string | null; series?: SeriesSummary; book?: ComicCard };
 
-  let data = $state<WantList | null>(null);
+  const COLLATOR = new Intl.Collator(undefined, { numeric: true });
+  let data = $state.raw<WantList | null>(null);
   let filter = $state("");
   let sort = $state<Sort>((() => {
     try {
@@ -55,7 +56,7 @@
   const shown = $derived.by(() => {
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = items.filter((it) => words.every((w) => it.name.toLowerCase().includes(w)));
-    return sort === "name" ? [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : list;
+    return sort === "name" ? [...list].sort((a, b) => COLLATOR.compare(a.name, b.name)) : list;
   });
   const bookCount = $derived(data?.books.length ?? 0);
 
