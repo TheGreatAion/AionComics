@@ -1173,17 +1173,41 @@ fn series_books(conn: &Connection, id: i64, manga: bool) -> Result<Vec<SeriesBoo
         .collect::<rusqlite::Result<_>>()?;
     let series: String = conn.query_row("SELECT name FROM series WHERE id=?1", [id], |r| r.get(0))?;
     let rows = cards(conn, "WHERE c.series_id=?1 ORDER BY c.sort_key", [id])?;
+    // Every book's format and number first: whether a book is really one of the volumes depends on
+    // the others (see `editions::same_run`).
+    let mut kinds: Vec<(&'static str, bool)> = extra
+        .iter()
+        .map(|(sec, file, pages, _, own, ..)| match own.as_deref().and_then(|k| editions::KINDS.iter().copied().find(|x| *x == k)) {
+            Some(k) => (k, false),
+            None => (editions::kind(manga, sec, file, *pages), editions::folder_kind(sec).is_none()),
+        })
+        .collect();
+    // A number you typed in wins; then a reading order's place at the front of the file name;
+    // then Comic Vine's; then the file name's; then whatever the book's own details say.
+    let parse = |v: &Option<String>| v.as_deref().and_then(|s| s.trim().trim_start_matches('#').parse::<f64>().ok());
+    let numbers: Vec<Option<f64>> = extra
+        .iter()
+        .zip(&kinds)
+        .map(|((_, file, _, _, _, stored, typed, cv, _), (kind, _))| {
+            parse(typed)
+                .or_else(|| editions::order_number(file, &series))
+                .or_else(|| parse(cv))
+                .or_else(|| editions::number(kind, file, &series))
+                .or_else(|| parse(stored))
+        })
+        .collect();
+    let shelved: Vec<editions::Shelved> = extra
+        .iter()
+        .zip(&kinds)
+        .zip(&numbers)
+        .map(|(((sec, ..), (kind, guessed)), n)| editions::Shelved { kind: *kind, number: *n, section: sec, guessed: *guessed })
+        .collect();
+    for i in editions::same_run(&shelved) {
+        kinds[i].0 = "volume";
+    }
     let mut books: Vec<SeriesBook> = Vec::new();
-    for (mut c, (sec, file, pages, synopsis, own, stored, typed, cv, when)) in rows.into_iter().zip(extra) {
-        let kind = own
-            .as_deref()
-            .and_then(|k| editions::KINDS.iter().copied().find(|x| *x == k))
-            .unwrap_or_else(|| editions::kind(manga, &sec, &file, pages));
-        // A number you typed in wins; then a reading order's place at the front of the file name;
-        // then Comic Vine's; then the file name's; then whatever the book's own details say.
-        let parse = |v: Option<String>| v.and_then(|s| s.trim().trim_start_matches('#').parse::<f64>().ok());
+    for (((mut c, (sec, file, _, synopsis, _, _, _, _, when)), (kind, _)), n) in rows.into_iter().zip(extra).zip(kinds).zip(numbers) {
         let place = editions::order_number(&file, &series);
-        let n = parse(typed).or(place).or_else(|| parse(cv)).or_else(|| editions::number(kind, &file, &series)).or_else(|| parse(stored));
         c.label = editions::label(kind, n, &c.label);
         if matches!(kind, "volume" | "collection" | "deluxe" | "omnibus") {
             c.collects = editions::collects(&synopsis).or_else(|| editions::chapters(&synopsis));
