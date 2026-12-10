@@ -1,6 +1,6 @@
 [package]
 name = "aion"
-version = "1.5.1"
+version = "1.5.2"
 description = "A comic and manga reader"
 edition = "2024"
 
