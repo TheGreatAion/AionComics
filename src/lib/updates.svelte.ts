@@ -48,9 +48,17 @@ const store = (k: string, v: string) => {
   }
 };
 
-/** The release notes bundled with this copy, by version. */
-const NOTES = import.meta.glob("/release-notes/*.md", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-export const notesFor = (version: string) => NOTES[`/release-notes/v${version}.md`] ?? "";
+/** The release notes bundled with this copy, loaded on demand by version. */
+const NOTE_LOADERS = import.meta.glob("/release-notes/*.md", { query: "?raw", import: "default" }) as Record<string, () => Promise<string>>;
+const loadedNotes = $state<Record<string, string>>({});
+export const notesFor = (version: string) => loadedNotes[version] ?? "";
+export async function loadNotesFor(version: string): Promise<string> {
+  if (loadedNotes[version] !== undefined) return loadedNotes[version];
+  const load = NOTE_LOADERS[`/release-notes/v${version}.md`];
+  const md = load ? await load() : "";
+  loadedNotes[version] = md;
+  return md;
+}
 
 /** Once, when the app starts. */
 export async function startUpdates() {
@@ -62,7 +70,7 @@ export async function startUpdates() {
   updates.elsewhere = kind === "elsewhere";
   // The first start after an update: what changed.
   const seen = stored(SEEN);
-  if (seen && seen !== updates.current && notesFor(updates.current)) updates.sheet = "after";
+  if (seen && seen !== updates.current && (await loadNotesFor(updates.current))) updates.sheet = "after";
   store(SEEN, updates.current);
   if (updates.auto) {
     // A little after starting, then twice a day while it's open.

@@ -113,6 +113,7 @@
       <div class="lists">
         {#each [["Creators", "creator", data.creators], ["Characters", "character", data.characters]] as const as [title, kind, list] (kind)}
           {#if list.length}
+            {@const max = top(list)}
             <section>
               <h2>{title}</h2>
               <ol>
@@ -120,7 +121,7 @@
                   <li>
                     <button onclick={() => nav.go({ name: "people", kind, value: p.name })}>
                       <span class="who">{p.name}</span>
-                      <span class="bar"><i style:width="{(p.pages / top(list)) * 100}%"></i></span>
+                      <span class="bar"><i style:width="{(p.pages / max) * 100}%"></i></span>
                       <span class="fine dim">{p.pages.toLocaleString()}</span>
                     </button>
                   </li>

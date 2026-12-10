@@ -2,7 +2,8 @@
   // Somewhere for books to go: a library on the left, and on the right one of its series or a new
   // one by name. With `whole`, only a library is picked (for moving a whole series). Used by Move to
   // and by Change on the review before adding.
-  import { api, coverUrl, type SeriesSummary } from "$lib/api";
+  import { coverUrl, type SeriesSummary } from "$lib/api";
+  import { loadCollection } from "$lib/preload";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 
@@ -28,13 +29,14 @@
     say?: string;
   } = $props();
 
-  let series = $state<SeriesSummary[]>([]);
+  let series = $state.raw<SeriesSummary[]>([]);
   let query = $state("");
   $effect(() => {
     const id = libraryId;
+    const ver = lib.version;
     series = [];
     if (id == null || whole) return;
-    api.collection(id).then((v) => libraryId === id && (series = v.series));
+    loadCollection(id, ver).then((v) => libraryId === id && (series = v.series));
   });
   const shown = $derived(
     series
@@ -63,7 +65,7 @@
       <label class="search findbar"><Icon name="search" size={15} /><input bind:value={query} use:focus spellcheck="false" placeholder="Find a series, or type a new one" /></label>
       {#each shown as s (s.id)}
         <button class="opt" class:on={picked?.id === s.id} onclick={() => ((picked = s), (newName = null))}>
-          <span class="cov">{#if s.coverId}<img src={coverUrl(s.coverId)} alt="" />{/if}</span>
+          <span class="cov">{#if s.coverId}<img src={coverUrl(s.coverId)} alt="" loading="lazy" decoding="async" />{/if}</span>
           <span class="nm">{s.name}</span>
           <span class="n">{s.count} {s.count === 1 ? "book" : "books"}{s.id === here ? " · where they are now" : ""}</span>
         </button>

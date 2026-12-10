@@ -55,6 +55,18 @@
   const reading = $derived(lib.home ? lib.home.continueReading.slice(0, READING) : []);
   let series = $state.raw<Record<number, SeriesSummary[]>>({});
   let filter = $state("");
+  let filterQuery = $state("");
+  $effect(() => {
+    const q = filter.trim();
+    if (!q) {
+      filterQuery = "";
+      return;
+    }
+    const t = setTimeout(() => {
+      filterQuery = q;
+    }, 140);
+    return () => clearTimeout(t);
+  });
   // Which collections and sections are open, remembered.
   let opened = $state<Record<string, boolean>>(remembered());
 
@@ -99,18 +111,18 @@
       .finally(() => {
         loading.delete(id);
         // The library changed again while this was on its way.
-        if (lib.version !== version && side.open && (opened[`c${id}`] || !!filter)) need(id);
+        if (lib.version !== version && side.open && (opened[`c${id}`] || !!filterQuery)) need(id);
       });
   }
   $effect(() => {
     void lib.version;
     if (!side.open) return;
-    for (const c of lib.collections) if (opened[`c${c.id}`] || filter) need(c.id);
+    for (const c of lib.collections) if (opened[`c${c.id}`] || filterQuery) need(c.id);
   });
 
   const added = $derived(lib.recentlyAdded);
 
-  const words = $derived(filter.trim().toLowerCase().split(/\s+/).filter(Boolean));
+  const words = $derived(filterQuery.toLowerCase().split(/\s+/).filter(Boolean));
   const shownByCol = $derived.by(() => {
     const out: Record<number, SeriesSummary[]> = {};
     for (const c of lib.collections) {
@@ -299,13 +311,20 @@
     display: flex;
     flex-direction: column;
     background: var(--side-bg);
-    backdrop-filter: blur(28px);
     box-shadow: inset -1px 0 0 rgb(var(--fg) / 0.04);
     transform: translateX(-100%);
-    transition: transform var(--slow) var(--ease);
+    visibility: hidden;
+    transition:
+      transform var(--slow) var(--ease),
+      visibility 0s linear var(--slow);
   }
   aside.open {
     transform: none;
+    visibility: visible;
+    backdrop-filter: blur(28px);
+    transition:
+      transform var(--slow) var(--ease),
+      visibility 0s;
   }
   .top {
     flex: none;

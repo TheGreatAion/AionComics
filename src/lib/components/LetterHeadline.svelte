@@ -136,12 +136,21 @@
     // where its lines break: after a dash, colon or comma is a natural pause and counts for a lot,
     // before a word that starts a phrase ("of", "by") for some, and in the middle of a phrase
     // ("Cosmic Ghost / Rider") against it. Each extra line costs a little, so fewer lines win a tie.
+    const widthCache = new Map<string, number>();
+    const rowWidth = (r: string) => {
+      let w = widthCache.get(r);
+      if (w === undefined) {
+        w = ctx.measureText(r).width;
+        widthCache.set(r, w);
+      }
+      return w;
+    };
     let best: { rows: string[]; fs: number; side: boolean; score: number } | null = null;
     for (let n = 1; n <= Math.min(maxLines, words.length); n++) {
       for (const rows of breaks(words, n)) {
         if (rows.slice(0, -1).some((r) => CLINGS.test(r.split(" ").pop()!))) continue;
         const pause = rows.map((r, i) => i < n - 1 && /[-–—:,]$/.test(r));
-        const widths = rows.map((r) => ctx.measureText(r).width);
+        const widths = rows.map(rowWidth);
         const widest = Math.max(...widths);
         // No line much shorter than the longest, so no word is left on its own; a line ending in a
         // pause may be shorter ("Batman – / The Killing Joke").
@@ -157,7 +166,6 @@
         const score = fs * (1 + 0.25 * pauses + 0.12 * opens - 0.1 * mid - 0.08 * (n - 1));
         if (!best || score > best.score * 1.001) best = { rows, fs, side, score };
       }
-      ctx.font = `100px ${DISPLAY_FONT}`;
     }
     const { rows, fs, side } = best!;
     ctx.font = `${fs}px ${DISPLAY_FONT}`;

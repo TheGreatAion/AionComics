@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, paragraphs, shortDate, unitWord, type CvIssue, type CvOtherBook, type CvProposal, type CvVolume } from "$lib/api";
   import { lib, nav, sheets } from "$lib/state.svelte";
-  import { untrack } from "svelte";
+  import { flushSync, untrack } from "svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
@@ -159,11 +159,25 @@
 
   /** "Spanish publication." says no more than the tag: not a summary. */
   const said = (t: string) => /^\s*[a-z]+\s+(language\s+)?(publication|edition|translation|reprint|version)\.?\s*$/i.test(t);
+  const summaryCache = new Map<string, string>();
   /** A line or two about a series for the list: its one-line summary, else its description's first paragraph. */
   function summary(v: CvVolume) {
-    if (v.deck?.trim()) return v.deck.trim();
-    const p = paragraphs(v.description, 1)[0];
-    return p && !said(p) ? p : "";
+    const cached = summaryCache.get(v.id);
+    if (cached !== undefined) return cached;
+    let out = "";
+    if (v.deck?.trim()) {
+      out = v.deck.trim();
+    } else {
+      const p = paragraphs(v.description, 1)[0];
+      out = p && !said(p) ? p : "";
+    }
+    summaryCache.set(v.id, out);
+    return out;
+  }
+  /** Populate full `<option>` list only for the single `<select>` actively opened/focused. */
+  let openPick = $state<number | null>(null);
+  function expandPick(comicId: number) {
+    if (openPick !== comicId) flushSync(() => (openPick = comicId));
   }
   /** Comic Vine's bigger picture of the same cover. */
   const bigger = (url: string | null) => url?.replace(/\/uploads\/[a-z_]+\//, "/uploads/scale_medium/") ?? null;
@@ -442,10 +456,21 @@
               {r.label}{#if r.section}<span class="section">{r.section}</span>{/if}
             </span>
             <span class="arrow">→</span>
-            {#if issue?.image}<img src={issue.image} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
-            <select class="field" value={r.issueId ?? ""} onchange={(e) => pick(r, (e.currentTarget as HTMLSelectElement).value)}>
+            {#if issue?.image}<img src={issue.image} alt="" loading="lazy" decoding="async" />{:else}<span class="noimg small"></span>{/if}
+            <select
+              class="field"
+              value={r.issueId ?? ""}
+              onpointerdown={() => expandPick(r.comicId)}
+              onfocus={() => expandPick(r.comicId)}
+              onblur={() => openPick === r.comicId && (openPick = null)}
+              onchange={(e) => pick(r, (e.currentTarget as HTMLSelectElement).value)}
+            >
               <option value="">—</option>
-              {#each issues as i (i.id)}<option value={i.id}>{issueLabel(i)}</option>{/each}
+              {#if openPick === r.comicId}
+                {#each issues as i (i.id)}<option value={i.id}>{issueLabel(i)}</option>{/each}
+              {:else if issue}
+                <option value={issue.id}>{issueLabel(issue)}</option>
+              {/if}
             </select>
             <span class="state" title={r.confidence === "sure" ? "Number and year agree" : r.confidence === "check" ? "Worth a check" : "Not matched"}>
               {#if r.confidence === "sure"}<Icon name="check" size={14} />{:else if r.confidence === "check"}<Icon name="alert" size={14} />{/if}

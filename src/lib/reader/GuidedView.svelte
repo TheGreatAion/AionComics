@@ -69,8 +69,16 @@
     return { W: x, H, pages };
   });
 
+  let painted = $state<Record<number, boolean>>({});
   $effect(() => {
-    for (const d of [0, 1, 2, 3, -1, -2]) c.measure(c.page + d);
+    void c.id;
+    painted = {};
+  });
+  $effect(() => {
+    if (!order.every((i) => painted[i])) return;
+    const p = c.page;
+    c.settleAt(p);
+    for (const d of [1, 2, -1, 3, -2]) c.measure(p + d);
   });
 
   // Which way the pages last turned, for the slide between them.
@@ -242,6 +250,10 @@
   function loaded(i: number, e: Event) {
     const el = e.currentTarget as HTMLImageElement;
     if (!c.dims[i]) c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+    el.decode().then(
+      () => requestAnimationFrame(() => (painted[i] = true)),
+      () => (painted[i] = true),
+    );
   }
 
   // ---------- pointer: tap zones, double-click a panel, drag and Ctrl+wheel to look around ----------

@@ -10,12 +10,24 @@
 
   let width = $state(0);
   let row = $state<HTMLDivElement>();
-  let hover = $state<{ page: number; x: number } | null>(null);
+  let hoverPage = $state<number | null>(null);
+  let hoverX = $state(0);
+  // Debounced page for the preview image so fast scrubbing across dozens of ticks doesn't queue
+  // dozens of on-demand thumbnail extractions.
+  let thumbPage = $state<number | null>(null);
+  let thumbTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastHoverAt = 0;
+  let moveRaf = 0;
+  let pendingX = 0;
   let dragging = false;
   let rowRect: DOMRect | null = null;
   $effect(() => {
     void width;
     rowRect = null;
+  });
+  $effect(() => () => {
+    clearTimeout(thumbTimer);
+    if (moveRaf) cancelAnimationFrame(moveRaf);
   });
 
   const per = $derived(Math.max(1, Math.ceil(c.count / Math.max(1, Math.floor(width / SPACING)))));
@@ -43,20 +55,50 @@
     return { page: Math.min(c.last, Math.floor(f * c.count)), x: clientX - r.left };
   }
 
+  function setHoverPage(page: number | null) {
+    if (hoverPage === page) return;
+    hoverPage = page;
+    clearTimeout(thumbTimer);
+    if (page === null) {
+      thumbPage = null;
+      return;
+    }
+    const now = performance.now();
+    const fast = now - lastHoverAt < 90 && thumbPage !== null;
+    lastHoverAt = now;
+    if (!fast) {
+      thumbPage = page;
+    } else {
+      thumbTimer = setTimeout(() => {
+        thumbPage = page;
+      }, 75);
+    }
+  }
+
   function enter() {
     if (row) rowRect = row.getBoundingClientRect();
   }
   function move(e: PointerEvent) {
-    hover = pageAt(e.clientX);
-    if (dragging && !c.shown.includes(hover.page)) c.goTo(hover.page);
+    const at = pageAt(e.clientX);
+    setHoverPage(at.page);
+    pendingX = at.x;
+    if (!moveRaf) {
+      moveRaf = requestAnimationFrame(() => {
+        moveRaf = 0;
+        hoverX = pendingX;
+      });
+    }
+    if (dragging && !c.shown.includes(at.page)) c.goTo(at.page);
   }
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     if (row) rowRect = row.getBoundingClientRect();
     dragging = true;
     row!.setPointerCapture(e.pointerId);
-    move(e);
-    c.goTo(hover!.page);
+    const at = pageAt(e.clientX);
+    hoverX = at.x;
+    setHoverPage(at.page);
+    c.goTo(at.page);
   }
   function up(e: PointerEvent) {
     dragging = false;
@@ -64,18 +106,19 @@
   }
 
   // The preview shows what a click would put on screen: in double page mode, the whole spread.
-  const spread = $derived(hover ? c.spreadAt(hover.page) : []);
+  const spread = $derived(hoverPage !== null ? c.spreadAt(hoverPage) : []);
+  const thumbSpread = $derived(thumbPage !== null ? c.spreadAt(thumbPage) : spread);
   const PAGE_W = 87; // one page in the preview
   // Which chapter the hovered page is in.
   const hoverChapter = $derived.by(() => {
-    if (!hover) return null;
-    const h = hover.page;
+    if (hoverPage === null) return null;
+    const h = hoverPage;
     const ch = c.chapters.findLast((x) => x.page <= h);
     return ch ? (ch.title ? `Ch. ${ch.number} · ${ch.title}` : `Ch. ${ch.number}`) : null;
   });
   const previewW = $derived(spread.length * PAGE_W + (spread.length - 1) * 2 + 8);
   // The preview stays inside the row, however near the ends the pointer is.
-  const previewX = $derived(hover ? Math.min(width - previewW / 2, Math.max(previewW / 2, hover.x)) : 0);
+  const previewX = $derived(hoverPage !== null ? Math.min(width - previewW / 2, Math.max(previewW / 2, hoverX)) : 0);
 </script>
 
 <div
@@ -87,7 +130,7 @@
   onpointermove={move}
   onpointerdown={down}
   onpointerup={up}
-  onpointerleave={() => !dragging && (hover = null)}
+  onpointerleave={() => !dragging && setHoverPage(null)}
   role="slider"
   tabindex="-1"
   aria-label="Page"
@@ -104,10 +147,10 @@
     </span>
   {/each}
 
-  {#if hover}
+  {#if hoverPage !== null}
     <div class="preview" style:transform="translate3d({previewX - previewW / 2}px, 0, 0)" style:width="{previewW}px">
       <div class="pages" class:flipped={c.flipped}>
-        {#each spread as p (p)}<img src={thumbUrl(c.id, p)} alt="" draggable="false" decoding="async" />{/each}
+        {#each thumbSpread as p (p)}<img src={thumbUrl(c.id, p)} alt="" draggable="false" decoding="async" />{/each}
       </div>
       <span class="fine">{spread.map((p) => p + 1).join("–")}</span>
       {#if hoverChapter}<span class="fine ch">{hoverChapter}</span>{/if}
