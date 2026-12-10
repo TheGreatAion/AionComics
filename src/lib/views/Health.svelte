@@ -58,6 +58,7 @@
 </script>
 
 <div class="page">
+  <div class="eyebrow">Library</div>
   <h1>Library check</h1>
   <p class="lede">Goes through every book and lists the ones that wouldn't open: files that are missing, damaged or empty, and covers that won't load. Nothing is changed or deleted. A big library takes a while the first time (about half an hour for several thousand books on a hard drive), and it waits whenever you're reading.</p>
 
@@ -111,6 +112,7 @@
     max-width: 1180px;
   }
   h1 {
+    margin-top: 8px;
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);

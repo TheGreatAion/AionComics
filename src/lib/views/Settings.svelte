@@ -1075,10 +1075,10 @@
 
   .tog {
     flex: none;
-    width: 38px;
-    height: 22px;
+    width: 34px;
+    height: 19px;
     border-radius: var(--r-full);
-    background: rgb(var(--fg) / 0.14);
+    background: rgb(var(--fg) / 0.16);
     position: relative;
     transition: background var(--normal);
   }
@@ -1086,19 +1086,19 @@
     position: absolute;
     left: 3px;
     top: 3px;
-    width: 16px;
-    height: 16px;
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     background: var(--text-2);
     transition:
-      left var(--normal) var(--ease),
+      transform var(--normal) var(--ease),
       background var(--normal);
   }
   .tog.on {
     background: var(--text);
   }
   .tog.on i {
-    left: 19px;
+    transform: translateX(15px);
     background: var(--bg);
   }
 
