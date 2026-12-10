@@ -118,10 +118,13 @@
     return out;
   }
 
+  const DISPLAY_FONT = '"Bebas Neue", "Geist Variable", system-ui, sans-serif';
+
   const layout = $derived.by(() => {
     if (!fontReady || !width || !word.trim()) return null;
-    ctx.font = '100px "Bebas Neue"';
-    const capAt100 = ctx.measureText(word).actualBoundingBoxAscent;
+    ctx.font = `100px ${DISPLAY_FONT}`;
+    const m100 = ctx.measureText(word);
+    const capAt100 = m100.actualBoundingBoxAscent + Math.max(0, m100.actualBoundingBoxDescent);
     // A lone dash stays with the word before it, so no line starts with one.
     const words = word
       .split(" ")
@@ -154,12 +157,15 @@
         const score = fs * (1 + 0.25 * pauses + 0.12 * opens - 0.1 * mid - 0.08 * (n - 1));
         if (!best || score > best.score * 1.001) best = { rows, fs, side, score };
       }
-      ctx.font = '100px "Bebas Neue"';
+      ctx.font = `100px ${DISPLAY_FONT}`;
     }
     const { rows, fs, side } = best!;
-    ctx.font = `${fs}px "Bebas Neue"`;
-    const cap = ctx.measureText(word).actualBoundingBoxAscent;
-    const lineH = Math.ceil(cap) + 4;
+    ctx.font = `${fs}px ${DISPLAY_FONT}`;
+    const m = ctx.measureText(word);
+    const asc = Math.ceil(m.actualBoundingBoxAscent);
+    const desc = Math.max(0, Math.ceil(m.actualBoundingBoxDescent));
+    const cap = asc + desc;
+    const lineH = cap + 4;
     const gap = Math.round(cap * LEAD);
     const w = Math.ceil(Math.max(...rows.map((r) => ctx.measureText(r).width)));
     // Each letter starts where its line up to it ends, so kerning is kept; each line is centered.
@@ -184,7 +190,7 @@
           // From the right, so a wraparound cover (back and front side by side) shows its front.
           crop = { x: x - spot(k, 0.382) * (w - cw), y: top - (0.3 + 0.7 * spot(k, 0.754)) * (h - lineH), w, h, fit: "xMaxYMid slice" };
         }
-        return [{ ch, x, top, base: top + lineH - 2, crop, cover: covers.length ? covers[k++ % covers.length] : null }];
+        return [{ ch, x, top, base: top + asc + 2, crop, cover: covers.length ? covers[k++ % covers.length] : null }];
       });
     });
     // How far the second print sits off the first, and how heavy the ink line round each letter

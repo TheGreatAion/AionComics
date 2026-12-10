@@ -767,7 +767,7 @@
                 {#if a.url}
                   <div class="row addr">
                     <div class="qr">{@html a.qr}</div>
-                    <div class="lbl">{a.name}<small>{a.note}</small><span class="url">{a.url}</span></div>
+                    <div class="lbl">{a.name}<small>{a.note}</small><span class="addr-url">{a.url}</span></div>
                   </div>
                 {/if}
               {/each}
@@ -870,7 +870,7 @@
   }
   h1 {
     margin-top: 26px;
-    font: 400 var(--t-hero)/0.82 var(--display);
+    font: 400 var(--t-page)/0.88 var(--display);
     letter-spacing: 0.01em;
   }
   /* The sections down the left; the one picked fills the right. */
@@ -1475,7 +1475,7 @@
     width: 100%;
     height: 100%;
   }
-  .url {
+  .addr-url {
     display: block;
     margin-top: 10px;
     font: 400 14px/1.3 var(--mono);

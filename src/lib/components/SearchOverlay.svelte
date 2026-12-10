@@ -514,7 +514,7 @@
       display: none;
     }
     input {
-      font-size: 40px;
+      font-size: var(--t-mid);
     }
   }
 </style>

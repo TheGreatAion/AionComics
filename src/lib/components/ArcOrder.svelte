@@ -137,7 +137,7 @@
   }
   h1 {
     margin: 8px 0 0;
-    font: 400 var(--t-page) / 0.9 var(--display);
+    font: 400 var(--t-page) / 0.94 var(--display);
     letter-spacing: 0.01em;
     overflow-wrap: anywhere;
   }
