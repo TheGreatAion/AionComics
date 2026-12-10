@@ -3,8 +3,8 @@
   import { fade, fly } from "svelte/transition";
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
-  import { ago, api, listText, pageUrl, printUrl, progressOf, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
-  import { lib, loadHome, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
+  import { ago, api, listText, printUrl, progressOf, screenUrl, storyTitle, thumbUrl, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
+  import { dropSuggestion, lib, loadHome, loadSuggestions, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
   import { hue } from "$lib/color";
@@ -24,10 +24,11 @@
       data = d;
       nav.restore();
     });
-    api.suggestions().then((v) => (shelves = v)).catch(() => (shelves = []));
+    loadSuggestions().then((v) => (shelves = v)).catch(() => (shelves = []));
   });
   async function notInterested(s: Suggestion) {
     shelves = shelves.filter((x) => x.seriesId !== s.seriesId);
+    dropSuggestion(s.seriesId);
     await api.skipSuggestion(s.seriesId);
   }
 
@@ -371,8 +372,9 @@
                     {#if d <= BEHIND + 1 || flying.includes(c.id)}
                       <img
                         use:regPage={c.id}
-                        src={pageUrl(c.id, c.currentPage)}
+                        src={d === 0 ? screenUrl(c.id, c.currentPage) : thumbUrl(c.id, c.currentPage)}
                         alt=""
+                        decoding="async"
                         draggable="false"
                         onload={(e) => {
                           const im = e.currentTarget as HTMLImageElement;

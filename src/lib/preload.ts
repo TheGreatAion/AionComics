@@ -3,7 +3,7 @@ import { hue } from "./color";
 
 /** Bounding cap for remembered decoded URLs and pinned Image objects so RAM stays tiny. */
 const MAX_DECODED = 2000;
-const MAX_PINNED = 48;
+const MAX_PINNED = 64;
 
 /** URLs known to have finished decoding in this session: components skip blur/opacity fades for these. */
 const decodedUrls = new Set<string>();

@@ -7,7 +7,7 @@
   // A check of every book: is the file there, does it open, does it have pages, does its cover read.
   // It finds what would fail to open before you try to read it. Nothing is changed or fixed here:
   // each book found can be shown in Explorer to deal with there, then checked again.
-  let status = $state<HealthStatus | null>(null);
+  let status = $state.raw<HealthStatus | null>(null);
   let rechecking = $state<number | null>(null);
 
   const WHAT: Record<HealthKind, { name: string; why: string }> = {

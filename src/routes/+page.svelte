@@ -7,36 +7,38 @@
   import { boxOpen } from "$lib/modal";
   import { arrowNav } from "$lib/keynav";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
-  import DropZone from "$lib/components/DropZone.svelte";
+  import Lazy from "$lib/components/Lazy.svelte";
   import UndoBar from "$lib/components/UndoBar.svelte";
-  import Matcher from "$lib/components/Matcher.svelte";
-  import MetaEditor from "$lib/components/MetaEditor.svelte";
   import RemoveBox from "$lib/components/RemoveBox.svelte";
   import SearchOverlay from "$lib/components/SearchOverlay.svelte";
   import TopBar from "$lib/components/TopBar.svelte";
   import SidePanel, { viewport, side, toggleSide } from "$lib/components/SidePanel.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
-  import Reader from "$lib/reader/Reader.svelte";
   import Collection from "$lib/views/Collection.svelte";
   import Home from "$lib/views/Home.svelte";
-  import Series from "$lib/views/Series.svelte";
-  import People from "$lib/views/People.svelte";
-  import Stats from "$lib/views/Stats.svelte";
-  import Duplicates from "$lib/views/Duplicates.svelte";
-  import Health from "$lib/views/Health.svelte";
-  import Settings from "$lib/views/Settings.svelte";
-  import WantToRead from "$lib/views/WantToRead.svelte";
-  import Files from "$lib/views/Files.svelte";
-  import Welcome from "$lib/views/Welcome.svelte";
-  import UpdateSheet from "$lib/components/UpdateSheet.svelte";
-  import ActivityPanel from "$lib/components/ActivityPanel.svelte";
-  import MoveSheet from "$lib/components/MoveSheet.svelte";
-  import ReviewSheet from "$lib/components/ReviewSheet.svelte";
-  import StoppedSheet from "$lib/components/StoppedSheet.svelte";
   import { exposeTestHooks, startFiles } from "$lib/files.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
+
+  const loadReader = () => import("$lib/reader/Reader.svelte");
+  const loadSeries = () => import("$lib/views/Series.svelte");
+  const loadPeople = () => import("$lib/views/People.svelte");
+  const loadDuplicates = () => import("$lib/views/Duplicates.svelte");
+  const loadHealth = () => import("$lib/views/Health.svelte");
+  const loadStats = () => import("$lib/views/Stats.svelte");
+  const loadSettings = () => import("$lib/views/Settings.svelte");
+  const loadWantToRead = () => import("$lib/views/WantToRead.svelte");
+  const loadFiles = () => import("$lib/views/Files.svelte");
+  const loadWelcome = () => import("$lib/views/Welcome.svelte");
+  const loadMetaEditor = () => import("$lib/components/MetaEditor.svelte");
+  const loadMatcher = () => import("$lib/components/Matcher.svelte");
+  const loadUpdateSheet = () => import("$lib/components/UpdateSheet.svelte");
+  const loadDropZone = () => import("$lib/components/DropZone.svelte");
+  const loadReviewSheet = () => import("$lib/components/ReviewSheet.svelte");
+  const loadMoveSheet = () => import("$lib/components/MoveSheet.svelte");
+  const loadActivityPanel = () => import("$lib/components/ActivityPanel.svelte");
+  const loadStoppedSheet = () => import("$lib/components/StoppedSheet.svelte");
 
   const route = $derived(nav.current);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -128,12 +130,12 @@
     return () => clearTimeout(timer);
   });
 
-  // Gently pre-warm publisher tabs (data + next visit's letter covers and inked backdrop) once the
-  // window has settled so tabbing between publishers renders headers on frame 0 even without hover.
+  // Gently pre-warm the first few publisher tabs (fitting inside MAX_PINNED) once the window has
+  // settled so tabbing between publishers renders headers on frame 0 without evicting earlier picks.
   $effect(() => {
     if (remote || !lib.collectionsLoaded || !lib.collections.length) return;
     const version = lib.version;
-    const ids = lib.collections.slice(0, 12).map((c) => c.id);
+    const ids = lib.collections.slice(0, 5).map((c) => c.id);
     let idx = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const step = () => {
@@ -231,7 +233,7 @@
   <Door empty />
 {:else if lib.hasRoot === false || lib.welcoming}
   <div class="bare" data-tauri-drag-region><WindowControls /></div>
-  <Welcome />
+  <Lazy load={loadWelcome} />
 {:else}
   <!-- Out of reach of the keyboard and screen readers while a book is open over it. -->
   <div class="shell" inert={reader.id !== null}>
@@ -245,21 +247,21 @@
       {:else if route.name === "collection"}
         <Collection id={route.id} />
       {:else if route.name === "series"}
-        <Series id={route.id} book={route.book} />
+        <Lazy load={loadSeries} props={{ id: route.id, book: route.book }} />
       {:else if route.name === "people"}
-        <People kind={route.kind} value={route.value} />
+        <Lazy load={loadPeople} props={{ kind: route.kind, value: route.value }} />
       {:else if route.name === "duplicates"}
-        <Duplicates />
+        <Lazy load={loadDuplicates} />
       {:else if route.name === "health"}
-        <Health />
+        <Lazy load={loadHealth} />
       {:else if route.name === "stats"}
-        <Stats />
+        <Lazy load={loadStats} />
       {:else if route.name === "settings"}
-        <Settings />
+        <Lazy load={loadSettings} />
       {:else if route.name === "wanted"}
-        <WantToRead />
+        <Lazy load={loadWantToRead} />
       {:else if route.name === "files"}
-        <Files />
+        <Lazy load={loadFiles} />
       {/if}
     </main>
   {/key}
@@ -267,27 +269,30 @@
 {/if}
 
 {#if reader.id !== null}
-  <Reader
-    id={reader.id}
-    onopen={(id) => {
-      reader.from = null;
-      reader.id = id;
-    }}
-    onclose={() => {
-      reader.id = null;
-      reader.from = null;
+  <Lazy
+    load={loadReader}
+    props={{
+      id: reader.id,
+      onopen: (id: number) => {
+        reader.from = null;
+        reader.id = id;
+      },
+      onclose: () => {
+        reader.id = null;
+        reader.from = null;
+      },
     }}
   />
 {/if}
 
 <SearchOverlay />
-{#if sheets.editing !== null}{#key sheets.editing}<MetaEditor id={sheets.editing} />{/key}{/if}
-{#if sheets.matching}<Matcher seriesId={sheets.matching.seriesId} isManga={sheets.matching.isManga} name={sheets.matching.name} comicId={sheets.matching.comicId} comicIds={sheets.matching.comicIds} others={sheets.matching.others} label={sheets.matching.label} count={sheets.matching.count} />{/if}
+{#if sheets.editing !== null}{#key sheets.editing}<Lazy load={loadMetaEditor} props={{ id: sheets.editing }} />{/key}{/if}
+{#if sheets.matching}<Lazy load={loadMatcher} props={{ seriesId: sheets.matching.seriesId, isManga: sheets.matching.isManga, name: sheets.matching.name, comicId: sheets.matching.comicId, comicIds: sheets.matching.comicIds, others: sheets.matching.others, label: sheets.matching.label, count: sheets.matching.count }} />{/if}
 <ContextMenu />
-{#if !remote}<DropZone /><ReviewSheet /><MoveSheet /><ActivityPanel /><StoppedSheet />{/if}
+{#if !remote}<Lazy load={loadDropZone} /><Lazy load={loadReviewSheet} /><Lazy load={loadMoveSheet} /><Lazy load={loadActivityPanel} /><Lazy load={loadStoppedSheet} />{/if}
 <RemoveBox />
 <UndoBar />
-{#if updates.sheet}<UpdateSheet />{/if}
+{#if updates.sheet}<Lazy load={loadUpdateSheet} />{/if}
 
 <style>
   /* Only there to switch the page off under the reader; it adds no box of its own. */

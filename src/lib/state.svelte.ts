@@ -1,4 +1,4 @@
-import { api, remote, type CollectionSummary, type Home, type ReadState, type SeriesSummary } from "./api";
+import { api, remote, type CollectionSummary, type Home, type ReadState, type SeriesSummary, type Suggestion } from "./api";
 import type { IconName } from "./components/Icon.svelte";
 
 export type Route =
@@ -76,6 +76,9 @@ export const lib = $state({
 
 let homeVersion = -1;
 let homeReq: Promise<Home> | null = null;
+let sugVersion = -1;
+let sugDay = -1;
+let sugReq: Promise<Suggestion[]> | null = null;
 
 /** Deduplicated `api.home()` fetch shared by Home and SidePanel per `lib.version`. */
 export function loadHome(): Promise<Home> {
@@ -94,6 +97,30 @@ export function loadHome(): Promise<Home> {
     }
   });
   return req;
+}
+
+/** Deduplicated `api.suggestions()` cached per `lib.version` and local calendar day. */
+export function loadSuggestions(): Promise<Suggestion[]> {
+  const version = lib.version;
+  const day = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+  if (sugVersion === version && sugDay === day && sugReq) return sugReq;
+  sugVersion = version;
+  sugDay = day;
+  const req = api.suggestions();
+  sugReq = req;
+  req.catch(() => {
+    if (sugReq === req) {
+      sugReq = null;
+      sugVersion = -1;
+    }
+  });
+  return req;
+}
+
+export function dropSuggestion(seriesId: number) {
+  if (!sugReq) return;
+  const prev = sugReq;
+  sugReq = prev.then((list) => list.filter((x) => x.seriesId !== seriesId));
 }
 
 /** The last change to what's read, offered back for a few seconds: Undo, or Ctrl+Z. */

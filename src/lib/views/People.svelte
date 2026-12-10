@@ -288,6 +288,8 @@
   }
   section {
     margin-top: 56px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 230px;
   }
   .head {
     padding: 0 var(--pad);

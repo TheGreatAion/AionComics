@@ -112,16 +112,25 @@
 
   const unfinished = (s: SeriesSummary) => s.readCount < s.count;
   const started = (s: SeriesSummary) => unfinished(s) && (s.inProgress || s.readCount > 0);
+  // Sort once per (data, sort) so typing in the filter box only filters without re-sorting.
+  const ordered = $derived.by(() => {
+    const base = data?.series ?? [];
+    if (sort === "read") return [...base].sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0));
+    if (sort === "added") return [...base].sort((a, b) => (b.lastAddedAt ?? 0) - (a.lastAddedAt ?? 0));
+    // Rated first, best first; the rest after, A to Z.
+    if (sort === "rating") return [...base].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
+    return base;
+  });
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase();
-    const list = (data?.series ?? [])
-      .filter((s) => s.name.toLowerCase().includes(q))
-      .filter((s) => (showing === "unread" ? unfinished(s) : showing === "reading" ? started(s) : showing === "liked" ? (s.stars ?? 0) >= 4 : true));
-    if (sort === "read") return [...list].sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0));
-    if (sort === "added") return [...list].sort((a, b) => (b.lastAddedAt ?? 0) - (a.lastAddedAt ?? 0));
-    // Rated first, best first; the rest after, A to Z.
-    if (sort === "rating") return [...list].sort((a, b) => (b.stars ?? 0) - (a.stars ?? 0));
-    return list;
+    if (!q && !showing) return ordered;
+    return ordered.filter((s) => {
+      if (q && !s.name.toLowerCase().includes(q)) return false;
+      if (showing === "unread") return unfinished(s);
+      if (showing === "reading") return started(s);
+      if (showing === "liked") return (s.stars ?? 0) >= 4;
+      return true;
+    });
   });
   const drawn = $derived(whole ? shown : shown.slice(0, FIRST));
   const total = $derived(data?.series.reduce((n, s) => n + s.count, 0) ?? 0);

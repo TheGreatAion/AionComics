@@ -10,30 +10,48 @@ type Dir = (typeof DIRS)[keyof typeof DIRS];
 export function arrowNav(e: KeyboardEvent, sideways = true): boolean {
   const dir = DIRS[e.key as keyof typeof DIRS];
   if (!dir) return false;
-  const items = [...document.querySelectorAll<HTMLElement>("main [data-nav]")].filter((el) => el.getClientRects().length);
-  if (!items.length) return false;
+  const all = [...document.querySelectorAll<HTMLElement>("main [data-nav]")];
+  if (!all.length) return false;
   const cur = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-nav]");
-  const at = cur ? items.indexOf(cur) : -1;
+  const at = cur ? all.indexOf(cur) : -1;
 
   let to: HTMLElement | null | undefined;
   if (at < 0) {
-    // Nothing picked yet: start from the first cover in view.
+    // Nothing picked yet: start from the first visible cover in view.
     if (dir === "up" || (!sideways && dir !== "down")) return false;
-    to = items.find((el) => el.getBoundingClientRect().bottom > 80) ?? items[0];
+    let first: HTMLElement | undefined;
+    for (const el of all) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      first ??= el;
+      if (r.bottom > 80) {
+        to = el;
+        break;
+      }
+    }
+    to ??= first;
   } else if (dir === "left" || dir === "right") {
-    to = items[at + (dir === "right" ? 1 : -1)];
+    const step = dir === "right" ? 1 : -1;
+    for (let i = at + step; i >= 0 && i < all.length; i += step) {
+      const r = all[i].getBoundingClientRect();
+      if (r.width > 0 || r.height > 0) {
+        to = all[i];
+        break;
+      }
+    }
     if (!to) return true;
   } else {
-    to = nearest(items, items[at], dir);
+    to = nearest(all, all[at], dir);
     if (!to) {
       // Up from the top row lets go, back to the top of the page.
       if (dir === "up") {
-        items[at].blur();
+        all[at].blur();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
       return true;
     }
   }
+  if (!to) return false;
   to.focus({ preventScroll: true });
   to.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" });
   return true;
@@ -44,15 +62,24 @@ export function nearest(items: HTMLElement[], from: HTMLElement, dir: Dir) {
   const a = from.getBoundingClientRect();
   const ax = a.left + a.width / 2;
   const sign = dir === "down" ? 1 : -1;
-  const rows = items
-    .filter((el) => el !== from)
-    .map((el) => ({ el, r: el.getBoundingClientRect() }))
-    .filter(({ r }) => (r.top - a.top) * sign > a.height / 3);
-  if (!rows.length) return null;
-  const row = Math.min(...rows.map(({ r }) => (r.top - a.top) * sign));
-  return rows
-    .filter(({ r }) => (r.top - a.top) * sign < row + a.height / 2)
-    .sort((x, y) => Math.abs(x.r.left + x.r.width / 2 - ax) - Math.abs(y.r.left + y.r.width / 2 - ax))[0].el;
+  let bestRow = Infinity;
+  const candidates: { el: HTMLElement; dy: number; dx: number }[] = [];
+  for (const el of items) {
+    if (el === from) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) continue;
+    const dy = (r.top - a.top) * sign;
+    if (dy <= a.height / 3) continue;
+    if (dy < bestRow) bestRow = dy;
+    candidates.push({ el, dy, dx: Math.abs(r.left + r.width / 2 - ax) });
+  }
+  if (!candidates.length) return null;
+  const limit = bestRow + a.height / 2;
+  let best: { el: HTMLElement; dx: number } | null = null;
+  for (const c of candidates) {
+    if (c.dy < limit && (!best || c.dx < best.dx)) best = c;
+  }
+  return best?.el ?? null;
 }
 
 /** Enter with nothing on the page picked (no cover, no button), as opposed to Enter on a button. */
