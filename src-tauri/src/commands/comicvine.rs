@@ -5,17 +5,17 @@ use crate::*;
 /// Everything known about one book, and which fields were edited by hand or came from Comic Vine.
 #[tauri::command(async)]
 pub(crate) fn comic_meta(state: State<Shared>, id: i64) -> CmdResult<db::ComicMeta> {
-    db::comic_meta(&state.conn.lock().unwrap(), id).map_err(err)
+    db::comic_meta(&state.read(), id).map_err(err)
 }
 
 /// Who's in each of these books: teams, then characters.
 #[tauri::command(async)]
 pub(crate) fn casts(state: State<Shared>, ids: Vec<i64>) -> CmdResult<Vec<(Option<String>, Option<String>)>> {
-    db::casts(&state.conn.lock().unwrap(), &ids).map_err(err)
+    db::casts(&state.read(), &ids).map_err(err)
 }
 
 /// Hand edits: each field given is saved; `null` drops your edit for that field.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn edit_comic_meta(state: State<Shared>, id: i64, changes: db::Meta) -> CmdResult<db::ComicMeta> {
     if id < 0 {
         return Err("Details are kept for books in your library.".into());
@@ -27,7 +27,7 @@ pub(crate) fn edit_comic_meta(state: State<Shared>, id: i64, changes: db::Meta) 
 
 #[tauri::command(async)]
 pub(crate) fn cv_status(state: State<Shared>) -> CmdResult<cv::Status> {
-    cv::status(&state.comicvine, &state.conn.lock().unwrap()).map_err(err)
+    cv::status(&state.comicvine, &state.read()).map_err(err)
 }
 
 /// Open Comic Vine's API page, where a free key is had, in the default browser. Only this one

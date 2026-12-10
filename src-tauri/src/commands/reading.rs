@@ -24,11 +24,11 @@ pub(crate) struct ReaderInfo {
 }
 
 /// Open a file or folder picked from disk. Books inside the library open as themselves.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn open_path(state: State<Shared>, path: String) -> CmdResult<i64> {
     let path = PathBuf::from(path);
     if let Some(rel) = state.library_rel(&path)
-        && let Some(id) = db::comic_id_by_path(&state.conn.lock().unwrap(), &rel).map_err(err)? {
+        && let Some(id) = db::comic_id_by_path(&state.read(), &rel).map_err(err)? {
         return Ok(id);
     }
     archive::list(&path).map_err(err)?;
@@ -85,7 +85,7 @@ pub(crate) async fn extract_pages(state: State<'_, Shared>, id: i64, from: usize
     .map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn toggle_bookmark(state: State<Shared>, id: i64, page: i64) -> CmdResult<bool> {
     if id < 0 {
         return Err("Bookmarks are kept for books in your library.".into());
@@ -94,7 +94,7 @@ pub(crate) fn toggle_bookmark(state: State<Shared>, id: i64, page: i64) -> CmdRe
 }
 
 /// Replace a page's panels with hand-edited ones; `None` goes back to automatic detection.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_user_panels(state: State<Shared>, id: i64, page: i64, panels: Option<Vec<panels::Panel>>) -> CmdResult<()> {
     if id < 0 {
         return Err("Panel edits are kept for books in your library.".into());
@@ -156,7 +156,7 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
                 chapters,
             });
         }
-        let conn = state.conn.lock().unwrap();
+        let conn = state.read();
         let comic = db::card_by_id(&conn, id)?;
         let (prev_id, next_id) = db::neighbors(&conn, id)?;
         let next = next_id.map(|n| db::card_by_id(&conn, n)).transpose()?;
@@ -217,7 +217,7 @@ pub(crate) fn book_trouble(state: State<Shared>, id: i64) -> CmdResult<BookTroub
     if id < 0 {
         return Ok(BookTrouble { title: file_name.clone(), file_name, kind, can_show: there, next: None });
     }
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     let c = db::card_by_id(&conn, id).map_err(err)?;
     let (_, next) = db::neighbors(&conn, id).map_err(err)?;
     let next = next.map(|n| db::card_by_id(&conn, n)).transpose().map_err(err)?;
@@ -237,7 +237,7 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<panels::Panel>> {
         // Covers are splash pages; guided view just shows them whole.
         if id > 0
-            && let Some(json) = db::user_panels(&state.conn.lock().unwrap(), id, page)? {
+            && let Some(json) = db::user_panels(&state.read(), id, page)? {
             return Ok(serde_json::from_str(&json)?);
         }
         if page == 0 {
@@ -260,7 +260,7 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
             kept.insert((id, page), found.clone());
             return Ok(turned(found));
         }
-        let cached = db::cached_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION)?;
+        let cached = db::cached_panels(&state.read(), id, page, false, PANELS_VERSION)?;
         if let Some(json) = cached {
             return Ok(turned(serde_json::from_str(&json)?));
         }
@@ -280,7 +280,7 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
     .map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn save_progress(state: State<Shared>, id: i64, page: i64, page_count: i64) -> CmdResult<()> {
     if id < 0 {
         return Ok(());
@@ -293,7 +293,7 @@ pub(crate) fn save_progress(state: State<Shared>, id: i64, page: i64, page_count
     tx.commit().map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn save_guided_spot(state: State<Shared>, id: i64, spot: Option<db::GuidedSpot>) -> CmdResult<()> {
     if id < 0 {
         return Ok(());

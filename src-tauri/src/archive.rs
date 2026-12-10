@@ -758,7 +758,7 @@ impl Archives {
         if let Ok(data) = fs::read(&file) {
             return Ok(data);
         }
-        let data = crate::pdf::page_png(path, index)?;
+        let data = crate::pdf::page_png_for(id, path, index)?;
         let tmp = file.with_extension(format!("{}.part", self.scratch.fetch_add(1, Ordering::Relaxed)));
         if fs::write(&tmp, &data).is_ok() && fs::rename(&tmp, &file).is_err() {
             let _ = fs::remove_file(&tmp);
@@ -799,6 +799,7 @@ impl Archives {
     /// Let go of a book's file, so it can be deleted: open copies, unpacking and its cache folder.
     pub fn release(&self, id: i64) {
         self.zips.lock().unwrap().remove(id);
+        crate::pdf::release(id);
         self.listings.lock().unwrap().remove(id);
         self.gates.lock().unwrap().remove(id);
         if let Some(job) = self.rars.lock().unwrap().remove(id) {
@@ -1161,18 +1162,9 @@ const SCREEN_SLACK: f64 = 1.25;
 /// A copy of a page at screen height `h` (a JPEG), for showing it whole: a big scan takes several
 /// times as long to decode as the screen can show of it. None when the page isn't that much
 /// bigger than the screen, so the page itself does.
+#[cfg(test)]
 pub fn make_screen_copy(bytes: &[u8], h: u32) -> Result<Option<Vec<u8>>> {
-    let (pw, ph) = page_size(bytes)?;
-    if (ph as f64) < h as f64 * SCREEN_SLACK {
-        return Ok(None);
-    }
-    let w = ((pw as f64 * h as f64 / ph as f64).round() as u32).max(1);
-    let img = decode_at_least(bytes, w.max(h))?;
-    let copy = img.resize_exact(w, h, image::imageops::FilterType::CatmullRom).to_rgb8();
-    let mut out = Vec::new();
-    // At screen size, quality 85 looks the same as higher and takes a fifth less room.
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85).encode_image(&copy)?;
-    Ok(Some(out))
+    Ok(make_warm_copies(bytes, Some(h), true, false)?.screen.flatten())
 }
 
 /// A page's size from its header, without decoding it.
@@ -1288,6 +1280,63 @@ pub fn make_print(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 72).encode_image(&print)?;
     Ok(out)
+}
+
+/// Result of building a page's background copies in one decode pass.
+pub struct WarmCopies {
+    /// `Some(Some(bytes))` = screen copy JPEG; `Some(None)` = page fits screen (write empty marker);
+    /// `None` = screen copy wasn't requested.
+    pub screen: Option<Option<Vec<u8>>>,
+    /// `Some(bytes)` = page preview JPEG; `None` = preview wasn't requested.
+    pub thumb: Option<Vec<u8>>,
+}
+
+/// Build a page's screen-height copy and/or small preview in a single decode pass.
+pub fn make_warm_copies(bytes: &[u8], screen_h: Option<u32>, want_screen: bool, want_thumb: bool) -> Result<WarmCopies> {
+    if !want_screen && !want_thumb {
+        return Ok(WarmCopies { screen: None, thumb: None });
+    }
+    let size = page_size(bytes).ok();
+    let need_screen_copy = match (want_screen, screen_h, size) {
+        (true, Some(h), Some((pw, ph))) if (ph as f64) >= h as f64 * SCREEN_SLACK => Some((pw, ph, h)),
+        _ => None,
+    };
+
+    if let Some((pw, ph, h)) = need_screen_copy {
+        let w = ((pw as f64 * h as f64 / ph as f64).round() as u32).max(1);
+        let img = decode_at_least(bytes, w.max(h))?;
+        let copy = img.resize_exact(w, h, image::imageops::FilterType::CatmullRom).to_rgb8();
+        let mut screen_out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut screen_out, 85).encode_image(&copy)?;
+        let thumb = if want_thumb {
+            let (tw, th) = fit_dims(w, h, 320, 480);
+            let small = image::imageops::thumbnail(&copy, tw, th);
+            let mut thumb_out = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_out, 80).encode_image(&small)?;
+            Some(thumb_out)
+        } else {
+            None
+        };
+        return Ok(WarmCopies { screen: Some(Some(screen_out)), thumb });
+    }
+
+    let screen = if want_screen && screen_h.is_some() { Some(None) } else { None };
+    let thumb = if want_thumb {
+        let long_side = size
+            .map(|(w, h)| {
+                let (tw, th) = fit_dims(w, h, 320, 480);
+                tw.max(th)
+            })
+            .unwrap_or(480);
+        let img = decode_at_least(bytes, long_side)?;
+        let small = img.thumbnail(320, 480).to_rgb8();
+        let mut thumb_out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_out, 80).encode_image(&small)?;
+        Some(thumb_out)
+    } else {
+        None
+    };
+    Ok(WarmCopies { screen, thumb })
 }
 
 /// Small JPEG of a page for the reader's page strip and bookmarks.
@@ -1413,6 +1462,9 @@ mod tests {
         let img = image::load_from_memory(&copy).unwrap();
         assert_eq!((img.width(), img.height()), (67, 100));
         assert!(make_screen_copy(&page, 280).unwrap().is_none(), "300 tall on a 280 tall screen");
+        let both = make_warm_copies(&page, Some(100), true, true).unwrap();
+        assert!(both.screen.flatten().is_some());
+        assert!(both.thumb.is_some());
     }
 
     fn jpeg(paint: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {

@@ -128,7 +128,7 @@ fn run(state: &Shared) -> Result<bool> {
     if !root.exists() {
         return Ok(false);
     }
-    let books = db::all_book_paths(&state.conn.lock().unwrap())?;
+    let books = db::all_book_paths(&state.read())?;
     state.health.lock().unwrap().total = books.len();
     for (id, rel) in books {
         // Reading comes first, and a scan has the drive to itself.
@@ -157,7 +157,7 @@ pub fn stop(state: &Shared) {
 
 /// Where the check is, and what it has found (or found last time).
 pub fn status(state: &Shared) -> Result<Status> {
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     let mut h = state.health.lock().unwrap();
     if !h.loaded {
         h.loaded = true;

@@ -3,14 +3,14 @@
 use crate::*;
 
 /// A new, empty library. Returns its id.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn new_library(state: State<Shared>, name: String) -> CmdResult<i64> {
     let root = state.root().ok_or("No comics folder set")?;
     intake::new_library(&state.conn.lock().unwrap(), &root, &name).map_err(err)
 }
 
 /// Say how a series reads ("comic", "manga", "webtoon"), or None to have it worked out.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_series_reading(app: AppHandle, state: State<Shared>, id: i64, reading: Option<String>) -> CmdResult<()> {
     db::set_series_reading(&state.conn.lock().unwrap(), id, reading.as_deref()).map_err(err)?;
     // Book labels ("Vol. 2", "#2") follow it.
@@ -25,13 +25,13 @@ pub(crate) fn rename_tab(state: State<Shared>, series_id: i64, tab: String, name
 }
 
 /// Put a series' formats in this order, the first being what it opens on. Returns how they were, for Undo.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_format_order(state: State<Shared>, id: i64, order: Option<Vec<String>>) -> CmdResult<Option<Vec<String>>> {
     db::set_format_order(&state.conn.lock().unwrap(), id, order.as_deref()).map_err(err)
 }
 
 /// Say how a library's series read, those it has and those added later.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_library_reading(app: AppHandle, state: State<Shared>, id: i64, reading: Option<String>) -> CmdResult<()> {
     db::set_library_reading(&state.conn.lock().unwrap(), id, reading.as_deref()).map_err(err)?;
     start_scan(&app, &state);
@@ -40,7 +40,7 @@ pub(crate) fn set_library_reading(app: AppHandle, state: State<Shared>, id: i64,
 
 /// Name the story arc picked books are in, by hand: part 1 to n in the order given. `None` takes the
 /// hand-named arc back off them, so what Comic Vine or the file says shows again.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn name_arc(state: State<Shared>, ids: Vec<i64>, arc: Option<String>) -> CmdResult<()> {
     let conn = state.conn.lock().unwrap();
     let now = scan::now();
@@ -72,7 +72,7 @@ pub(crate) fn name_arc(state: State<Shared>, ids: Vec<i64>, arc: Option<String>)
 /// Each book's story arc in a series (the books that have one), for showing the series by arc.
 #[tauri::command(async)]
 pub(crate) fn series_arcs(state: State<Shared>, series_id: i64) -> CmdResult<Vec<(i64, String)>> {
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     let mut st = conn
         .prepare("SELECT id, trim(story_arc) FROM comics WHERE series_id=?1 AND story_arc IS NOT NULL AND trim(story_arc)<>''")
         .map_err(err)?;
@@ -106,7 +106,7 @@ pub(crate) struct Home {
 
 #[tauri::command(async)]
 pub(crate) fn home(state: State<Shared>) -> CmdResult<Home> {
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     let now = scan::now();
     (|| -> anyhow::Result<Home> {
         Ok(Home {
@@ -130,7 +130,7 @@ pub(crate) struct Nav {
 /// Everything the sidebar needs.
 #[tauri::command(async)]
 pub(crate) fn nav(state: State<Shared>) -> CmdResult<Nav> {
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     (|| -> anyhow::Result<Nav> {
         Ok(Nav {
             collections: db::collections(&conn)?,
@@ -143,15 +143,15 @@ pub(crate) fn nav(state: State<Shared>) -> CmdResult<Nav> {
 
 #[tauri::command(async)]
 pub(crate) fn search(state: State<Shared>, q: String) -> CmdResult<db::SearchHits> {
-    db::search_all(&state.conn.lock().unwrap(), &q).map_err(err)
+    db::search_all(&state.read(), &q).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn mark_read_before(state: State<Shared>, id: i64) -> CmdResult<Vec<db::ReadState>> {
     db::mark_read_before(&state.conn.lock().unwrap(), id, scan::now()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn dismiss_backfill(state: State<Shared>, series_id: i64) -> CmdResult<()> {
     db::set_setting(&state.conn.lock().unwrap(), &format!("backfill_dismissed:{series_id}"), "1").map_err(err)
 }
@@ -173,14 +173,14 @@ pub(crate) fn reveal(state: State<Shared>, id: i64) -> CmdResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_series_read(state: State<Shared>, series_id: i64, read: bool) -> CmdResult<Vec<db::ReadState>> {
     db::set_series_read(&state.conn.lock().unwrap(), series_id, read, scan::now()).map_err(err)
 }
 
 #[tauri::command(async)]
 pub(crate) fn collection(state: State<Shared>, id: i64) -> CmdResult<db::CollectionView> {
-    let mut view = db::collection_view(&state.conn.lock().unwrap(), id).map_err(err)?;
+    let mut view = db::collection_view(&state.read(), id).map_err(err)?;
     state.ensure_ready_sets();
     let covers = state.ready_covers.read().unwrap();
     let prints = state.ready_prints.read().unwrap();
@@ -193,7 +193,7 @@ pub(crate) fn collection(state: State<Shared>, id: i64) -> CmdResult<db::Collect
 
 #[tauri::command(async)]
 pub(crate) fn series(state: State<Shared>, id: i64) -> CmdResult<db::SeriesView> {
-    let mut view = db::series_view(&state.conn.lock().unwrap(), id).map_err(err)?;
+    let mut view = db::series_view(&state.read(), id).map_err(err)?;
     state.ensure_ready_sets();
     let prints = state.ready_prints.read().unwrap();
     view.printed = view
@@ -209,7 +209,7 @@ pub(crate) fn series(state: State<Shared>, id: i64) -> CmdResult<db::SeriesView>
 /// Your Want to read list.
 #[tauri::command(async)]
 pub(crate) fn want_list(state: State<Shared>) -> CmdResult<db::WantList> {
-    let mut list = db::want_list(&state.conn.lock().unwrap()).map_err(err)?;
+    let mut list = db::want_list(&state.read()).map_err(err)?;
     state.ensure_ready_sets();
     let prints = state.ready_prints.read().unwrap();
     for s in &mut list.series {
@@ -219,19 +219,19 @@ pub(crate) fn want_list(state: State<Shared>) -> CmdResult<db::WantList> {
 }
 
 /// Put a series or one book on Want to read, or take it off.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_wanted(state: State<Shared>, series: Option<i64>, book: Option<i64>, on: bool) -> CmdResult<()> {
     db::set_wanted(&state.conn.lock().unwrap(), series, book, on, scan::now()).map_err(err)
 }
 
 /// Rate a book 1 to 5 stars, or with None take its rating away.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn rate_book(state: State<Shared>, id: i64, stars: Option<i64>) -> CmdResult<()> {
     ratings::set_book(&state.conn.lock().unwrap(), id, stars, scan::now()).map_err(err)
 }
 
 /// Rate a series as a whole, or with None go back to the average of its books.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn rate_series(state: State<Shared>, id: i64, stars: Option<i64>) -> CmdResult<ratings::SeriesStars> {
     let conn = state.conn.lock().unwrap();
     ratings::set_series(&conn, id, stars, scan::now()).map_err(err)?;
@@ -242,11 +242,11 @@ pub(crate) fn rate_series(state: State<Shared>, id: i64, stars: Option<i64>) -> 
 #[tauri::command(async)]
 pub(crate) fn suggestions(state: State<Shared>, tz_minutes: i64) -> CmdResult<Vec<ratings::Suggestion>> {
     let day = (scan::now() + tz_minutes * 60).div_euclid(86_400);
-    ratings::suggestions(&state.conn.lock().unwrap(), day, 4).map_err(err)
+    ratings::suggestions(&state.read(), day, 4).map_err(err)
 }
 
 /// "Not interested" in a suggested series.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn skip_suggestion(state: State<Shared>, id: i64) -> CmdResult<()> {
     ratings::skip(&state.conn.lock().unwrap(), id, scan::now()).map_err(err)
 }
@@ -275,11 +275,11 @@ pub(crate) fn health_recheck(state: State<Shared>, id: i64) -> CmdResult<Option<
 /// Books that look like copies of one another.
 #[tauri::command(async)]
 pub(crate) fn duplicates(state: State<Shared>) -> CmdResult<Vec<db::DupGroup>> {
-    db::duplicates(&state.conn.lock().unwrap()).map_err(err)
+    db::duplicates(&state.read()).map_err(err)
 }
 
 /// Stop showing a group: you've checked and they're different books.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn ignore_duplicate(state: State<Shared>, key: String) -> CmdResult<()> {
     db::ignore_duplicate(&state.conn.lock().unwrap(), &key).map_err(err)
 }
@@ -287,60 +287,70 @@ pub(crate) fn ignore_duplicate(state: State<Shared>, key: String) -> CmdResult<(
 /// Every book by a creator, or with a character or team in it.
 #[tauri::command(async)]
 pub(crate) fn people(state: State<Shared>, kind: String, name: String) -> CmdResult<db::PeopleView> {
-    db::people_view(&state.conn.lock().unwrap(), &kind, &name).map_err(err)
+    db::people_view(&state.read(), &kind, &name).map_err(err)
 }
 
 /// One book's reading so far, for the end card.
 #[tauri::command(async)]
 pub(crate) fn book_stats(state: State<Shared>, id: i64) -> CmdResult<stats::BookStats> {
-    stats::book(&state.conn.lock().unwrap(), id).map_err(err)
+    stats::book(&state.read(), id).map_err(err)
 }
 
 /// Everything for the stats page. `tz_minutes` is the reader's offset from UTC.
 #[tauri::command(async)]
 pub(crate) fn reading_stats(state: State<Shared>, tz_minutes: i64) -> CmdResult<stats::Stats> {
-    stats::stats(&state.conn.lock().unwrap(), scan::now(), tz_minutes * 60).map_err(err)
+    stats::stats(&state.read(), scan::now(), tz_minutes * 60).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_read(state: State<Shared>, id: i64, read: bool) -> CmdResult<Vec<db::ReadState>> {
     db::set_read(&state.conn.lock().unwrap(), id, read, scan::now()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+pub(crate) fn set_read_many(state: State<Shared>, ids: Vec<i64>, read: bool) -> CmdResult<Vec<db::ReadState>> {
+    db::set_read_many(&state.conn.lock().unwrap(), &ids, read, scan::now()).map_err(err)
+}
+
+#[tauri::command(async)]
 pub(crate) fn hide_from_reading(state: State<Shared>, id: i64) -> CmdResult<Vec<db::ReadState>> {
     db::hide_from_reading(&state.conn.lock().unwrap(), id, scan::now()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+pub(crate) fn hide_many_from_reading(state: State<Shared>, ids: Vec<i64>) -> CmdResult<Vec<db::ReadState>> {
+    db::hide_many_from_reading(&state.conn.lock().unwrap(), &ids, scan::now()).map_err(err)
+}
+
+#[tauri::command(async)]
 pub(crate) fn unhide_from_reading(state: State<Shared>, id: i64) -> CmdResult<()> {
     db::unhide_from_reading(&state.conn.lock().unwrap(), id).map_err(err)
 }
 
 #[tauri::command(async)]
 pub(crate) fn taken_off_reading(state: State<Shared>) -> CmdResult<Vec<db::ComicCard>> {
-    db::taken_off_reading(&state.conn.lock().unwrap()).map_err(err)
+    db::taken_off_reading(&state.read()).map_err(err)
 }
 
 /// Undo a change to what's read: the states it returned, put back.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn restore_reading(state: State<Shared>, states: Vec<db::ReadState>) -> CmdResult<()> {
     db::restore_reading(&state.conn.lock().unwrap(), &states).map_err(err)
 }
 
 /// Give a book a format by hand, or (None) let it be worked out from its name again.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_edition(state: State<Shared>, id: i64, kind: Option<String>) -> CmdResult<()> {
     db::set_edition(&state.conn.lock().unwrap(), id, kind.as_deref()).map_err(err)
 }
 
 /// The format of several books at once; returns how they were, for Undo.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_editions(state: State<Shared>, ids: Vec<i64>, kind: Option<String>) -> CmdResult<Vec<db::EditionState>> {
     db::set_editions(&state.conn.lock().unwrap(), &ids, kind.as_deref()).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn restore_editions(state: State<Shared>, states: Vec<db::EditionState>) -> CmdResult<()> {
     db::restore_editions(&state.conn.lock().unwrap(), &states).map_err(err)
 }
