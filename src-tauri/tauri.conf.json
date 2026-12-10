@@ -7,7 +7,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && node scripts/build-thumb.mjs",
     "frontendDist": "../build"
   },
   "app": {
@@ -55,6 +55,14 @@
     "fileAssociations": [
       { "ext": ["cbz", "cbr", "cb7"], "name": "Comic book", "description": "Comic book archive", "role": "Viewer" }
     ],
+    "resources": {
+      "gen/thumb/": ""
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis/hooks.nsh"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

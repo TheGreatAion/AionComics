@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "thumb"]
+
 [package]
 name = "aion"
 version = "1.5.2"
