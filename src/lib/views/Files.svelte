@@ -210,7 +210,7 @@
   }
   h1 {
     margin: 10px 0 0;
-    font: 400 var(--t-page) / 0.9 var(--display);
+    font: 400 var(--t-page) / 0.92 var(--display);
     letter-spacing: 0.01em;
   }
 
@@ -232,19 +232,20 @@
   }
   .k {
     color: var(--text-3);
-    font-size: 12px;
-    letter-spacing: 0.06em;
+    font-size: var(--u-fine);
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
   .v {
     margin-top: 6px;
     color: var(--text);
-    font-size: 20px;
+    font-size: var(--u-sub);
   }
   .card .d {
     margin-top: 4px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .bar {
     height: 6px;
@@ -325,7 +326,7 @@
   .ctl .link,
   .more,
   .row.open .link {
-    font-size: 13px;
+    font-size: var(--u-fine);
     white-space: nowrap;
   }
   .more {
@@ -334,14 +335,14 @@
   .quiet {
     margin: 2px 0 14px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .err {
     display: flex;
     align-items: center;
     gap: 8px;
     color: var(--print);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .filters {
     display: flex;
@@ -364,8 +365,9 @@
   .day {
     margin: 14px 0 0;
     color: var(--text-3);
-    font-size: 12px;
-    letter-spacing: 0.06em;
+    font-size: var(--u-fine);
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
   .lic {

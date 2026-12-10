@@ -159,8 +159,8 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-page);
-    line-height: 0.88;
-    letter-spacing: 0.005em;
+    line-height: 0.92;
+    letter-spacing: 0.01em;
   }
   .since {
     margin-top: 14px;
@@ -206,7 +206,7 @@
     border: 1px solid rgb(var(--fg) / 0.05);
   }
   .label {
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
   .big {
@@ -214,12 +214,13 @@
     font-family: var(--display);
     /* Shrinks with its card, so a long number never spills out. */
     font-size: min(var(--t-big), 45cqi);
-    line-height: 0.9;
+    line-height: 0.94;
+    letter-spacing: 0.015em;
   }
   .unit {
     margin: 2px 0 10px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .weeks {
     height: 180px;
@@ -276,7 +277,7 @@
     transform: translateY(-5px);
   }
   .cap {
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -335,7 +336,7 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
 </style>

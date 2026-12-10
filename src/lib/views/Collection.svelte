@@ -339,22 +339,23 @@
     min-width: 0;
   }
   .fname {
-    font-size: 22px;
+    font-size: var(--u-sub);
     font-weight: 600;
     letter-spacing: -0.01em;
-    line-height: 1.25;
+    line-height: 1.2;
     text-align: left;
   }
   .fmeta {
     margin-top: 6px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .fsyn {
     margin: 14px 0 0;
+    max-width: 68ch;
     color: var(--text-2);
-    font-size: 13px;
-    line-height: 1.6;
+    font-size: var(--u-read);
+    line-height: 1.55;
   }
   .feature .play {
     display: inline-flex;
@@ -466,9 +467,6 @@
     }
     .feature {
       gap: 16px;
-    }
-    .fname {
-      font-size: 18px;
     }
   }
 </style>

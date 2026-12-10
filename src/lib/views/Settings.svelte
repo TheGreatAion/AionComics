@@ -870,7 +870,7 @@
   }
   h1 {
     margin-top: 26px;
-    font: 400 var(--t-page)/0.88 var(--display);
+    font: 400 var(--t-page)/0.92 var(--display);
     letter-spacing: 0.01em;
   }
   /* The sections down the left; the one picked fills the right. */
@@ -993,7 +993,7 @@
     flex: 1;
   }
   .more {
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .more {
     margin: 6px 0 4px;
@@ -1057,7 +1057,7 @@
     display: grid;
     place-items: center;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
     transition:
       color var(--quick),
       background var(--quick);
@@ -1115,7 +1115,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-full);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .chip:hover:not(.on) {
     color: var(--text);
@@ -1229,7 +1229,7 @@
     padding: 6px 0;
   }
   .find input {
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .note {
     flex: 1;
@@ -1248,7 +1248,7 @@
     gap: 16px;
     height: 46px;
     border-bottom: 1px solid var(--line);
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
     text-align: left;
   }
@@ -1289,7 +1289,7 @@
   }
   .more {
     margin-top: 12px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
 
   /* Bars: Comic Vine's matching, and what the cache holds. */
@@ -1339,7 +1339,7 @@
     gap: 12px;
   }
   .used b {
-    font: 400 var(--t-mid)/1 var(--display);
+    font: 400 var(--t-mid)/0.95 var(--display);
     letter-spacing: 0.02em;
   }
   .used span {
@@ -1374,7 +1374,7 @@
     border: 1px solid var(--text-2);
     border-radius: var(--r-sm);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
     transition: background var(--quick);
   }
   .clear:hover:not(:disabled) {
@@ -1451,7 +1451,7 @@
   .err {
     margin-top: 12px;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
     display: flex;
     align-items: center;
     gap: 8px;

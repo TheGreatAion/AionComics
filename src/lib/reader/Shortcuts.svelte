@@ -129,7 +129,7 @@
     gap: 28px;
   }
   h2 {
-    font: 400 var(--t-mid) / 1 var(--display);
+    font: 400 var(--t-mid) / 0.95 var(--display);
     letter-spacing: 0.02em;
     margin-right: 12px;
   }
@@ -150,9 +150,11 @@
     margin-bottom: 36px;
   }
   h3 {
-    font-weight: 600;
-    font-size: 13px;
-    color: var(--text-2);
+    font-weight: 500;
+    font-size: var(--u-fine);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
     margin-bottom: 10px;
   }
   .row {

@@ -68,8 +68,8 @@
     text-align: center;
   }
   h1 {
-    font: 400 var(--t-big)/1 var(--display);
-    letter-spacing: 0.03em;
+    font: 400 var(--t-big)/0.94 var(--display);
+    letter-spacing: 0.015em;
   }
   p {
     max-width: 340px;

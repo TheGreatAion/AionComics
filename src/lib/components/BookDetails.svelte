@@ -222,7 +222,7 @@
     font-weight: 400;
     font-size: var(--t-big);
     line-height: 0.94;
-    letter-spacing: 0.005em;
+    letter-spacing: 0.015em;
     /* A file name with no spaces would otherwise run off the page. */
     overflow-wrap: anywhere;
   }
@@ -230,7 +230,7 @@
   .label.small {
     font-family: var(--font);
     font-weight: 400;
-    font-size: 20px;
+    font-size: var(--u-sub);
     line-height: 1;
     letter-spacing: -0.01em;
     color: var(--text-2);
@@ -241,7 +241,7 @@
     font-weight: 400;
     font-size: var(--t-big);
     line-height: 0.94;
-    letter-spacing: 0.005em;
+    letter-spacing: 0.015em;
     color: var(--text);
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -252,6 +252,8 @@
   }
   .title.long {
     font-size: var(--t-mid);
+    line-height: 0.95;
+    letter-spacing: 0.02em;
   }
   .facts {
     margin-top: 12px;
@@ -278,7 +280,7 @@
     max-width: 68ch;
     margin-top: 16px;
     color: var(--text-2);
-    font-size: 15px;
+    font-size: var(--u-read);
     line-height: 1.6;
     display: -webkit-box;
     -webkit-line-clamp: 3;
@@ -292,7 +294,7 @@
   }
   .more {
     margin-top: 6px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   /* A volume's chapters: number, then title, in two columns. */
   .chapters {
@@ -334,7 +336,7 @@
     color: var(--text);
   }
   .more-people {
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .person {
     color: inherit;
@@ -412,7 +414,7 @@
     transform: translateY(-2px);
   }
   .more-covers {
-    font-size: 13px;
+    font-size: var(--u-fine);
     padding: 0 6px;
   }
   .chips {

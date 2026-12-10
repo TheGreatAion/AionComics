@@ -541,7 +541,7 @@
   .intro {
     margin: 4px 0 0;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .other {
     display: grid;
@@ -568,7 +568,7 @@
     gap: 3px;
     min-width: 0;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .cvname .dim {
     overflow: hidden;
@@ -576,7 +576,7 @@
     white-space: nowrap;
   }
   .other .link {
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .change {
     display: grid;
@@ -590,7 +590,7 @@
     max-width: 100%;
   }
   .search.small input {
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .hit {
     display: flex;
@@ -599,7 +599,7 @@
     padding: 4px 6px;
     border-radius: var(--r-sm);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
     text-align: left;
   }
   .hit span {
@@ -626,7 +626,7 @@
     border-radius: var(--r-sm);
     text-align: left;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .issue:hover {
     background: rgb(var(--fg) / 0.05);
@@ -669,7 +669,7 @@
     border-bottom: 1px solid var(--line);
     padding: 6px 0;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
     outline: none;
     user-select: text;
@@ -687,13 +687,13 @@
   }
   .detail h3 {
     margin: 14px 0 4px;
-    font-size: 20px;
+    font-size: var(--u-sub);
     font-weight: 600;
     color: var(--text);
   }
   .detail .meta {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -702,8 +702,8 @@
   .runs {
     margin-top: 10px;
     color: var(--text-2);
-    font-size: 13px;
-    line-height: 1.6;
+    font-size: var(--u-body);
+    line-height: 1.55;
   }
   .runs b {
     color: var(--text);
@@ -814,7 +814,7 @@
     border: 0;
     border-bottom: 1px solid var(--line);
     font-weight: 400;
-    font-size: 20px;
+    font-size: var(--u-sub);
     padding: 6px 0;
     outline: none;
     user-select: text;
@@ -882,7 +882,7 @@
     border-bottom: 1px solid var(--line);
   }
   .local {
-    font-size: 13px;
+    font-size: var(--u-body);
     display: flex;
     flex-direction: column;
   }
@@ -958,13 +958,13 @@
   }
   .what {
     margin: 22px 0 0;
-    font-size: 19px;
+    font-size: var(--u-sub);
     font-weight: 500;
   }
   .result .meta {
     margin-top: 6px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .done-strip {
     display: flex;
@@ -984,7 +984,7 @@
     gap: 8px;
     margin: 22px 0 0;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .empty {
     color: var(--text-2);
@@ -1008,7 +1008,7 @@
   }
   .err {
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .btn:disabled {
     opacity: 0.4;

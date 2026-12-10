@@ -152,7 +152,7 @@
     margin-bottom: 8px;
     padding-right: 28px;
     color: var(--text);
-    font-size: 16px;
+    font-size: var(--u-read);
     font-weight: 500;
   }
   p {
@@ -182,7 +182,7 @@
   .field input::placeholder {
     color: var(--text-3);
     font-family: var(--font);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .field .ico {
     width: 28px;
@@ -203,7 +203,7 @@
     gap: 8px;
     margin-top: 12px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .row.err {
     color: var(--text);
@@ -227,7 +227,7 @@
   }
   p.fine {
     margin-top: 8px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .here {
     display: flex;

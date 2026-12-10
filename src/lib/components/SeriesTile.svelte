@@ -141,7 +141,7 @@
   }
   .cap {
     display: block;
-    height: 56px;
+    height: 58px;
     margin-top: 13px;
   }
   .name {
@@ -150,8 +150,8 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    font-size: 13px;
-    line-height: 1.35;
+    font-size: var(--u-body);
+    line-height: 1.3;
     color: var(--cap);
     transition: color var(--normal);
   }

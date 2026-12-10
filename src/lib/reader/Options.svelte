@@ -131,7 +131,7 @@
   .row > span {
     display: block;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
     margin-bottom: 10px;
   }
   .row > .with-reset {
@@ -146,7 +146,7 @@
     align-items: center;
     gap: 10px;
     padding: 4px 0;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
   .slide .fine {

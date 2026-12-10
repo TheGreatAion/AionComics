@@ -121,14 +121,14 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-page);
-    line-height: 0.88;
-    letter-spacing: 0.005em;
+    line-height: 0.92;
+    letter-spacing: 0.01em;
   }
   p {
     margin: 24px 0 32px;
     color: var(--text-2);
-    font-size: 15px;
-    line-height: 1.5;
+    font-size: var(--u-read);
+    line-height: 1.55;
   }
   .choices {
     display: flex;
@@ -179,7 +179,7 @@
   }
   .rest {
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .ways {
     display: grid;
