@@ -1,4 +1,4 @@
-/* AionComics: the art is the interface. Monochrome, one typeface, no accent color. Two themes,
+/* AionComics: the art is the interface. Monochrome, no accent color. Two themes,
    each one flat color under every page: a cool charcoal (dark) and Paper, comic-page cream
    (light). The reader stays dark whichever is chosen, and so do the panels a cover is printed
    behind (.inked, see InkPrint): one deep shade of the cover in either theme. */
@@ -114,8 +114,8 @@
   --raised: #e0d9cb;
   --menu: #f4f0e8;
   --text: #1a1815;
-  --text-2: #57524a;
-  --text-3: #5c554a;
+  --text-2: #4a453e;
+  --text-3: #645d52;
   --cap: #2a2622;
   --line: #d3cab9;
   --track: #cdc4b3;

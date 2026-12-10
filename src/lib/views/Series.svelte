@@ -1948,7 +1948,7 @@
     color: var(--strong);
   }
   .arc-head.plain .ah-name {
-    font-size: 22px;
+    font-size: var(--t-cap);
     color: var(--text-3);
   }
   .ah-sub {

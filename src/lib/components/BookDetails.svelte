@@ -221,7 +221,7 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);
-    line-height: 0.9;
+    line-height: 0.94;
     letter-spacing: 0.005em;
     /* A file name with no spaces would otherwise run off the page. */
     overflow-wrap: anywhere;
@@ -240,7 +240,7 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);
-    line-height: 0.92;
+    line-height: 0.94;
     letter-spacing: 0.005em;
     color: var(--text);
     overflow-wrap: anywhere;
@@ -251,7 +251,7 @@
     overflow: hidden;
   }
   .title.long {
-    font-size: 40px;
+    font-size: var(--t-mid);
   }
   .facts {
     margin-top: 12px;

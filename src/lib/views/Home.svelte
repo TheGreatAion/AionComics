@@ -540,7 +540,7 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: clamp(40px, min(6.8vw, 10.5vh, 21cqh), 108px);
-    line-height: 0.9;
+    line-height: 0.94;
     letter-spacing: 0.005em;
     overflow-wrap: anywhere;
     /* Two lines at most, so the panel always has room for the rest. */
