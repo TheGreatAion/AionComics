@@ -129,7 +129,7 @@
   .gear {
     position: relative;
   }
-  /* An update is waiting: a dot in caption-box paper, ringed off from the gear. */
+  /* An update is waiting: a dot contrasting with the bar in either theme, ringed off from the gear. */
   .badge {
     position: absolute;
     top: 3px;
@@ -137,7 +137,7 @@
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: var(--paper);
+    background: var(--text);
     box-shadow: 0 0 0 2px var(--bg);
   }
   header {
@@ -194,7 +194,20 @@
     align-items: center;
     gap: 28px;
   }
+  nav {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  nav::-webkit-scrollbar {
+    display: none;
+  }
+  nav > button {
+    flex: none;
+    white-space: nowrap;
+  }
   .right {
+    flex: none;
     margin-left: auto;
     gap: 6px;
   }

@@ -1814,6 +1814,7 @@
     display: flex;
     gap: 8px;
     margin-top: 12px;
+    color: var(--danger-text);
     font-size: var(--u-body);
   }
 
@@ -1884,8 +1885,8 @@
     background: rgb(var(--fg) / 0.25);
   }
   .blocks i.r {
-    border-color: var(--text-3);
-    background: var(--text-3);
+    border-color: var(--text);
+    background: var(--text);
   }
   .blocks i.p::after {
     content: "";

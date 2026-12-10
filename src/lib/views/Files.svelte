@@ -228,7 +228,7 @@
     background: rgb(var(--fg) / 0.04);
   }
   .card.bad {
-    border-color: var(--print);
+    border-color: var(--danger-text);
   }
   .k {
     color: var(--text-3);
@@ -341,7 +341,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    color: var(--print);
+    color: var(--danger-text);
     font-size: var(--u-body);
   }
   .filters {

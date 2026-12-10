@@ -206,7 +206,7 @@
     font-size: var(--u-body);
   }
   .row.err {
-    color: var(--text);
+    color: var(--danger-text);
   }
   .link {
     display: inline-flex;

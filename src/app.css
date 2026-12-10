@@ -35,6 +35,12 @@
   --paper-gray: #55504a;
   /* A text box's outline, strong enough to find an empty one at a glance. */
   --field-edge: #73767b;
+  /* Destructive confirmations and file/drive errors only. */
+  --danger: #b9382b;
+  --danger-hover: #a52f23;
+  --danger-ink: #fff;
+  --danger-text: #ea7a6a;
+  --danger-wash: rgb(185 56 43 / 0.14);
   color-scheme: dark;
 }
 /* Text in an inked panel takes the panel's light colors, not the page's. Its grays are see-through
@@ -42,6 +48,8 @@
 .inked {
   --text-2: rgb(255 255 255 / 0.84);
   --text-3: rgb(255 255 255 / 0.68);
+  --track: rgb(255 255 255 / 0.22);
+  --field-edge: rgb(255 255 255 / 0.42);
   color: var(--text);
 }
 /* The reader, on black whichever theme is picked: its own grays, the dark see-through panels that
@@ -131,6 +139,16 @@
   --caption-gray: var(--paper-gray);
   --caption-edge: var(--ink);
   --field-edge: #817a6c;
+  --danger: #a93226;
+  --danger-hover: #91281d;
+  --danger-ink: #f7f3ec;
+  --danger-text: #9e2b20;
+  --danger-wash: rgb(169 50 38 / 0.08);
+  --shadow-small: 0 4px 12px rgb(26 24 21 / 0.16);
+  --shadow-cover: 0 12px 26px -10px rgb(26 24 21 / 0.34), 0 2px 6px rgb(26 24 21 / 0.14);
+  --shadow-cover-up: 0 18px 36px -12px rgb(26 24 21 / 0.42), 0 4px 10px rgb(26 24 21 / 0.16);
+  --shadow-pop: 0 16px 40px -8px rgb(26 24 21 / 0.24), 0 2px 8px rgb(26 24 21 / 0.12);
+  --shadow-sheet: 0 24px 64px -12px rgb(26 24 21 / 0.34), 0 4px 14px rgb(26 24 21 / 0.14);
   color-scheme: light;
 }
 /* The frame of a box or page title panel, and the caption boxes on its corner. On the dark theme
@@ -335,6 +353,13 @@ img {
 .pill:disabled {
   opacity: 0.35;
   pointer-events: none;
+}
+.pill.danger {
+  background: var(--danger);
+  color: var(--danger-ink);
+}
+.pill.danger:hover:not(:disabled) {
+  background: var(--danger-hover);
 }
 /* In a small pop-out, beside a line of text. */
 .pill.small {

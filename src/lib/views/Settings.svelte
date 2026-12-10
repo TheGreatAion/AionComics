@@ -1450,7 +1450,7 @@
   }
   .err {
     margin-top: 12px;
-    color: var(--text);
+    color: var(--danger-text);
     font-size: var(--u-body);
     display: flex;
     align-items: center;
