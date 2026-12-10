@@ -190,7 +190,7 @@
         <span class="grow"></span>
         {#if check && check.fits && check.answers}
           <button class="link" onclick={hide}>Hide instead</button>
-          <button class="pill" disabled={!canDelete} onclick={del}><Icon name="bin" size={15} />Delete {check.books.toLocaleString()} {check.books === 1 ? "book" : "books"}</button>
+          <button class="pill danger" disabled={!canDelete} onclick={del}><Icon name="bin" size={15} />Delete {check.books.toLocaleString()} {check.books === 1 ? "book" : "books"}</button>
         {:else}
           <button class="link" onclick={close}>Cancel</button>
           <button class="pill" disabled={busy} onclick={hide}><Icon name="close" size={15} />Hide {t.title}</button>
@@ -250,6 +250,9 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
+  h4 :global(svg) {
+    color: var(--danger-text);
+  }
   .say {
     margin: 0;
     color: var(--text-2);
@@ -304,13 +307,14 @@
   .stays {
     margin: 12px 0 0;
     padding: 10px 14px;
-    background: rgb(var(--fg) / 0.04);
-    color: var(--text-3);
+    border-left: 3px solid var(--danger);
+    background: var(--danger-wash);
+    color: var(--text-2);
     font-size: var(--u-body);
     line-height: 1.55;
   }
   .stays b {
-    color: var(--text-2);
+    color: var(--text);
     font-weight: 500;
   }
   .type {
@@ -335,6 +339,7 @@
     display: flex;
     gap: 8px;
     margin: 12px 0 0;
+    color: var(--danger-text);
     font-size: var(--u-body);
     overflow-wrap: anywhere;
   }

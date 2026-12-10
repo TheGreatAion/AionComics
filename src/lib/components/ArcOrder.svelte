@@ -169,19 +169,32 @@
   }
   .meter i,
   .legend b {
-    background: rgb(var(--fg) / 0.08);
+    border: 1px dashed rgb(var(--fg) / 0.32);
+    background: transparent;
   }
   .meter i {
     flex: 1;
-    height: 10px;
+    height: 12px;
     border-radius: var(--r-xs);
   }
   .meter i.have,
   .legend b.have {
-    background: rgb(var(--fg) / 0.35);
+    border: 1px solid var(--field-edge);
+    background: transparent;
   }
   .meter i.read,
   .legend b.read {
+    border: 1px solid var(--text);
+    background: var(--text);
+  }
+  .meter.thin i {
+    border: 0;
+    background: rgb(var(--fg) / 0.1);
+  }
+  .meter.thin i.have {
+    background: rgb(var(--fg) / 0.35);
+  }
+  .meter.thin i.read {
     background: var(--text);
   }
   .legend {

@@ -107,9 +107,9 @@
     width: min(600px, calc(100vw - var(--side-now, 0px) - 520px));
     min-width: 380px;
     padding: 10px 14px 10px 16px;
-    border-radius: var(--r-md);
-    background: var(--print);
-    color: var(--ink);
+    border: 3px solid var(--ink);
+    background: var(--paper);
+    color: var(--paper-ink);
     box-shadow: var(--shadow-pop);
     font-size: 14px;
     animation: drop-in var(--normal) var(--ease);
@@ -118,11 +118,10 @@
     flex: 1;
   }
   .banner .d {
-    color: var(--ink);
-    opacity: 0.75;
+    color: var(--paper-gray);
   }
   .banner .link {
-    color: var(--ink);
+    color: var(--paper-ink);
     font-size: var(--u-fine);
     white-space: nowrap;
   }
