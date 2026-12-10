@@ -274,7 +274,7 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-page);
-    line-height: 0.88;
+    line-height: 0.94;
     letter-spacing: 0.005em;
     overflow-wrap: anywhere;
   }
