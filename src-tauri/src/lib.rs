@@ -22,6 +22,7 @@ mod pdf;
 mod ratings;
 mod remote;
 mod removal;
+mod shellthumb;
 mod yacsync;
 mod commands;
 
@@ -992,6 +993,7 @@ pub fn run() {
                 let (app, state) = (app.handle().clone(), state.clone());
                 std::thread::spawn(move || {
                     std::thread::sleep(STARTUP_QUIET);
+                    shellthumb::ensure_registered();
                     // Before the scan, which sets aside what it can't find (see missing.rs).
                     if let Err(e) = missing::expire(&state.conn.lock().unwrap(), scan::now()) {
                         eprintln!("couldn't let go of long-missing books: {e}");
