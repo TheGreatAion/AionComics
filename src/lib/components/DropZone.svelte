@@ -238,7 +238,7 @@
     padding-bottom: 6px;
     border-bottom: 1px solid var(--line);
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .named:focus-within {
     border-color: var(--text-2);
@@ -249,7 +249,7 @@
     border: 0;
     background: none;
     color: var(--text);
-    font-size: 16px;
+    font-size: var(--u-read);
   }
   .named input:focus-visible {
     outline: none;
@@ -273,8 +273,8 @@
     color: var(--text);
   }
   .dest {
-    font-size: 17px;
-    font-weight: 400;
+    font-size: var(--u-read);
+    font-weight: 500;
     letter-spacing: -0.01em;
   }
   .dest .fine {
@@ -283,7 +283,7 @@
   }
   .aside {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .hint {
     margin-top: 10px;

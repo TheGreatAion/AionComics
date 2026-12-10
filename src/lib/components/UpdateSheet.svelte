@@ -129,7 +129,7 @@
     align-items: center;
     gap: 14px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .track {
     flex: 1;

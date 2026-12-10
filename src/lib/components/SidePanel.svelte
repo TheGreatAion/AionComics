@@ -473,7 +473,7 @@
     font-family: var(--display);
     font-size: var(--t-cap);
     line-height: 1.15;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
   }
   .want .icon {
     flex: none;

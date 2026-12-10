@@ -93,6 +93,6 @@
     gap: 8px;
     margin: 0;
     padding: 10px 34px 0;
-    font-size: 13px;
+    font-size: var(--u-body);
   }
 </style>

@@ -541,7 +541,7 @@
     font-weight: 400;
     font-size: clamp(40px, min(6.8vw, 10.5vh, 21cqh), 108px);
     line-height: 0.94;
-    letter-spacing: 0.005em;
+    letter-spacing: 0.01em;
     overflow-wrap: anywhere;
     /* Two lines at most, so the panel always has room for the rest. */
     display: -webkit-box;
@@ -559,14 +559,14 @@
   .vol {
     margin-top: 10px;
     font-weight: 400;
-    font-size: 24px;
+    font-size: var(--u-sub);
     color: var(--text-2);
     letter-spacing: -0.01em;
   }
   .by {
     margin-top: 8px;
     min-height: 1.4em;
-    font-size: 14px;
+    font-size: var(--u-body);
     color: var(--text-2);
   }
   /* How far along: the line, the page and share, and the time the rest should take. */
@@ -582,12 +582,11 @@
     margin-top: 9px;
     display: flex;
     justify-content: space-between;
-    font-size: 13px;
   }
   .left {
     margin-top: 4px;
     min-height: 1.4em;
-    font-size: 14px;
+    font-size: var(--u-body);
   }
   .actions {
     margin-top: min(36px, 3.4vh);
@@ -618,7 +617,7 @@
     }
     .vol {
       margin-top: 6px;
-      font-size: 18px;
+      font-size: var(--u-read);
     }
   }
 
@@ -687,7 +686,6 @@
     opacity: 1;
   }
   .count {
-    font-size: 13px;
     color: var(--text-2);
     white-space: nowrap;
   }
@@ -807,7 +805,7 @@
   .shelf-h h2 {
     margin: 0;
     font: 400 var(--t-sec)/1 var(--display);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.03em;
     text-transform: uppercase;
   }
   .shelf-h .fine {
@@ -872,12 +870,13 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-page);
-    line-height: 0.9;
+    line-height: 0.92;
+    letter-spacing: 0.01em;
   }
   .start p {
     margin: 22px 0 30px;
     color: var(--text-2);
-    font-size: 15px;
+    font-size: var(--u-read);
   }
   .ways {
     display: flex;

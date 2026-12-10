@@ -281,7 +281,7 @@
     min-width: 0;
     overflow: hidden;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
     text-align: left;
     white-space: nowrap;
   }
@@ -360,6 +360,6 @@
     margin: 0;
     padding: 18px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
 </style>

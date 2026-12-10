@@ -37,7 +37,7 @@
   }
   .text {
     font: 400 var(--t-cap)/1 var(--display);
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     padding-top: 3px;
     white-space: nowrap;

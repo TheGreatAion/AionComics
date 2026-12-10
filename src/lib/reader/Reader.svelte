@@ -751,13 +751,13 @@
   }
   .trouble h2 {
     font: 400 var(--t-mid)/0.95 var(--display);
-    letter-spacing: 0.01em;
+    letter-spacing: 0.02em;
     overflow-wrap: anywhere;
   }
   .trouble p {
     margin-top: 14px;
     color: var(--text-2);
-    font-size: 15px;
+    font-size: var(--u-read);
   }
   .trouble .file {
     margin-top: 8px;
@@ -874,7 +874,7 @@
     white-space: nowrap;
     overflow: hidden;
     color: var(--r-bright);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .title > span:first-child {
     overflow: hidden;
@@ -1041,7 +1041,7 @@
     transform: translate(-50%, 6px);
     padding: 8px 14px;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
     opacity: 0;
     pointer-events: none;
     transition:
@@ -1183,13 +1183,13 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-sec);
-    line-height: 0.95;
+    line-height: 1;
     letter-spacing: 0.03em;
   }
   .nt {
     margin-top: 4px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .end-actions {
     display: flex;
