@@ -2072,28 +2072,31 @@
   }
   .sw i {
     position: relative;
-    width: 30px;
-    height: 17px;
+    width: 34px;
+    height: 19px;
     border-radius: var(--r-full);
-    background: rgb(var(--fg) / 0.2);
-    transition: background var(--quick);
+    background: rgb(var(--fg) / 0.16);
+    transition: background var(--normal);
   }
   .sw i::after {
     content: "";
     position: absolute;
-    left: 2px;
-    top: 2px;
+    left: 3px;
+    top: 3px;
     width: 13px;
     height: 13px;
     border-radius: 50%;
-    background: var(--bg);
-    transition: transform var(--quick);
+    background: var(--text-2);
+    transition:
+      transform var(--normal) var(--ease),
+      background var(--normal);
   }
   .sw i.on {
     background: var(--text);
   }
   .sw i.on::after {
-    transform: translateX(13px);
+    transform: translateX(15px);
+    background: var(--bg);
   }
   .rated {
     align-self: center;

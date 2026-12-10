@@ -35,10 +35,12 @@
 
 {#if data}
   <div class="page">
-    <header>
+    <header class="top">
+      <div class="caption">{since ? `Recorded since ${since}` : "Nothing recorded yet"}</div>
       <h1>Your reading</h1>
-      <div class="since fine">{since ? `Recorded since ${since}` : "Nothing recorded yet"}</div>
     </header>
+
+    <div class="body">
 
     {#if !data.since}
       <p class="none">Read something and it shows up here: pages, time, streaks, and who you read most.</p>
@@ -147,6 +149,7 @@
         </section>
       {/if}
     {/if}
+    </div>
   </div>
 {/if}
 
@@ -154,18 +157,34 @@
   .page {
     position: relative;
     isolation: isolate;
-    padding: 120px var(--pad) 140px;
+    padding: 0 0 140px;
+  }
+  /* The heading in a frame, like Settings and library pages. */
+  .top {
+    position: relative;
+    margin: 64px var(--pad) 0;
+    padding: 40px 28px 26px;
+    border: 4px solid var(--panel-line);
+    background: var(--raised);
+  }
+  .top > .caption {
+    position: absolute;
+    left: -4px;
+    top: -4px;
+    max-width: calc(100% + 8px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   h1 {
+    margin-top: 26px;
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-page);
     line-height: 0.92;
     letter-spacing: 0.01em;
   }
-  .since {
-    margin-top: 14px;
-    color: var(--text-2);
+  .body {
+    padding: 0 var(--pad);
   }
   .none {
     margin-top: 40px;

@@ -26,6 +26,7 @@
 </script>
 
 <div class="page">
+  <div class="eyebrow">Library</div>
   <h1>Duplicates</h1>
   {#if groups}
     <p class="sum fine">
@@ -64,6 +65,7 @@
     max-width: 1180px;
   }
   h1 {
+    margin-top: 8px;
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);

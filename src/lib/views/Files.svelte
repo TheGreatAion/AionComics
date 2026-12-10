@@ -91,11 +91,12 @@
 </script>
 
 <div class="page">
-  <div class="head">
+  <div class="top">
     <div class="caption">Your comic files</div>
     <h1>Files</h1>
   </div>
 
+  <div class="body">
   <!-- The drive, its room, and its Recycle Bin's: what adding and deleting are checked against. -->
   <div class="cards">
     <div class="card" class:bad={drive && !drive.answers}>
@@ -199,19 +200,36 @@
       {/if}
     </section>
   </div>
+  </div>
 </div>
 
 <style>
   .page {
-    padding: 0 var(--pad) 120px;
+    padding: 0 0 120px;
   }
-  .head {
-    margin-top: 64px;
+  /* The heading in a frame, like Settings and library pages. */
+  .top {
+    position: relative;
+    margin: 64px var(--pad) 0;
+    padding: 40px 28px 26px;
+    border: 4px solid var(--panel-line);
+    background: var(--raised);
+  }
+  .top > .caption {
+    position: absolute;
+    left: -4px;
+    top: -4px;
+    max-width: calc(100% + 8px);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   h1 {
-    margin: 10px 0 0;
+    margin: 26px 0 0;
     font: 400 var(--t-page) / 0.92 var(--display);
     letter-spacing: 0.01em;
+  }
+  .body {
+    padding: 0 var(--pad);
   }
 
   /* The drive, its free space and its Recycle Bin. */
