@@ -208,5 +208,6 @@
     align-items: center;
     gap: 8px;
     margin: 20px 0 0;
+    color: var(--danger-text);
   }
 </style>

@@ -87,13 +87,14 @@
 
   /* ---- The hero and one row of libraries fit the window exactly, the row taking up to a third of
      its height. More libraries than one row holds carry on below, and only then does the page scroll. */
+  const FAN_MIN = 96;
   const FAN_MAX = 172;
   const PANEL_FRAME = 80; // a panel's caption, frame and margins around its covers
   const LIBRARY_PAD = 30; // under the last row
   const HERO_MARGINS = 96; // above the hero (the top bar's room) and below it
   let winH = $state(0);
-  const fanH = $derived(Math.floor(Math.min(FAN_MAX, winH * 0.32 - LIBRARY_PAD - PANEL_FRAME)));
-  const heroH = $derived(winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0));
+  const fanH = $derived(Math.max(FAN_MIN, Math.floor(Math.min(FAN_MAX, winH * 0.32 - LIBRARY_PAD - PANEL_FRAME))));
+  const heroH = $derived(Math.max(300, winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0)));
 
   const pages = new Map<number, HTMLImageElement>();
   const resume = () => hero && openReader(hero.id, pages.get(hero.id) ?? null);

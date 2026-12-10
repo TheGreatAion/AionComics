@@ -232,8 +232,8 @@
     color: var(--text-2);
   }
   .bad .ic {
-    background: rgb(var(--fg) / 0.1);
-    color: var(--print);
+    background: var(--danger-wash);
+    color: var(--danger-text);
   }
   .t {
     color: var(--text);

@@ -14,6 +14,7 @@
     onpointerenter={() => holdUndo(true)}
     onpointerleave={() => holdUndo(false)}
   >
+    <span class="tag">{undo.run ? "Done" : "Notice"}</span>
     <span class="text">{undo.text}</span>
     {#if undo.run}<button class="take" title="Undo (Ctrl+Z)" onclick={takeBack}><Icon name="undo" size={15} stroke={2} />Undo</button>{/if}
   </div>
@@ -26,23 +27,36 @@
     bottom: 28px;
     left: calc(50% + var(--side-now) / 2);
     translate: -50% 0;
-    max-width: calc(100vw - var(--side-now) - 48px);
+    max-width: min(620px, calc(100vw - var(--side-now) - 48px));
     display: flex;
     align-items: center;
-    gap: 18px;
-    padding: 8px 8px 8px 16px;
+    gap: 14px;
+    padding: 8px 8px 8px 12px;
     background: var(--paper);
     color: var(--paper-ink);
     border: 3px solid var(--ink);
+    box-shadow: var(--shadow-pop);
+  }
+  .tag {
+    flex: none;
+    padding: 4px 8px 2px;
+    background: rgb(20 20 20 / 0.1);
+    color: var(--paper-ink);
+    font: 400 15px/1 var(--display);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
   .text {
-    font: 400 var(--t-cap)/1 var(--display);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    padding-top: 3px;
-    white-space: nowrap;
+    flex: 1;
+    min-width: 0;
+    font-size: var(--u-body);
+    font-weight: 500;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .take {
     flex: none;

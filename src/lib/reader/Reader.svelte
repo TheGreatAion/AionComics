@@ -827,13 +827,12 @@
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--glass-edge);
   }
-  /* Solid, square at the top edge it hangs from. */
+  /* Frosted dark glass, square at the top edge it hangs from, matching the bottom bar. */
   .tab,
   .win {
-    background: var(--r-bar);
-    border: 1px solid var(--r-bar-edge);
-    border-top: 0;
-    box-shadow: var(--shadow-small);
+    background: var(--glass);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-edge), var(--shadow-small);
   }
   /* A full-width strip, so the window drags from anywhere along the top; only the tab shows. */
   .toolbar {
@@ -1211,6 +1210,26 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
+  }
+  /* A medium window: keep every tool visible by collapsing labels to icons (tooltips stay). */
+  @media (max-width: 1120px) {
+    .toolbar,
+    .tab,
+    .win {
+      height: 44px;
+    }
+    .tool.named {
+      width: 34px;
+      min-width: 34px;
+      height: 34px;
+      padding: 0;
+    }
+    .tool.mark {
+      min-width: 34px;
+    }
+    .tool.named .name {
+      display: none;
+    }
   }
   /* A phone: the toolbar takes the screen's width, keeping the tools and the page number; the
      book's name and the clock make way. */
