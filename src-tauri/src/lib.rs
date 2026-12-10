@@ -40,10 +40,58 @@ use serde::{Deserialize, Serialize};
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+/// Small pool of read-only WAL connections so concurrent UI reads never wait on writes or each other.
+pub struct ReadPool {
+    conns: Mutex<Vec<Connection>>,
+    avail: Condvar,
+}
+
+pub struct ReadGuard<'a> {
+    pool: &'a ReadPool,
+    conn: Option<Connection>,
+}
+
+impl std::ops::Deref for ReadGuard<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.conn.as_ref().unwrap()
+    }
+}
+
+impl Drop for ReadGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(c) = self.conn.take() {
+            self.pool.conns.lock().unwrap().push(c);
+            self.pool.avail.notify_one();
+        }
+    }
+}
+
+impl ReadPool {
+    fn open(path: &Path, count: usize) -> anyhow::Result<Self> {
+        let mut conns = Vec::with_capacity(count);
+        for _ in 0..count {
+            conns.push(db::open_readonly(path)?);
+        }
+        Ok(Self { conns: Mutex::new(conns), avail: Condvar::new() })
+    }
+
+    fn get(&self) -> ReadGuard<'_> {
+        let mut conns = self.conns.lock().unwrap();
+        loop {
+            if let Some(conn) = conns.pop() {
+                return ReadGuard { pool: self, conn: Some(conn) };
+            }
+            conns = self.avail.wait(conns).unwrap();
+        }
+    }
+}
+
 pub struct AppState {
     data_dir: PathBuf,
     db_path: PathBuf,
     conn: Mutex<Connection>,
+    readers: ReadPool,
     thumbs_dir: PathBuf,
     archives: archive::Archives,
     scanning: AtomicBool,
@@ -106,12 +154,16 @@ pub(crate) fn plain_os(s: &str) -> Option<&'static str> {
 }
 
 impl AppState {
+    pub(crate) fn read(&self) -> ReadGuard<'_> {
+        self.readers.get()
+    }
+
     fn root(&self) -> Option<PathBuf> {
         if let Some(cached) = self.root_cache.read().unwrap().as_ref() {
             return cached.clone();
         }
         let val = {
-            let conn = self.conn.lock().unwrap();
+            let conn = self.read();
             db::get_setting(&conn, "library_root").ok().flatten().map(PathBuf::from)
         };
         *self.root_cache.write().unwrap() = Some(val.clone());
@@ -203,7 +255,7 @@ impl AppState {
         if let Some(rel_path) = self.path_cache.read().unwrap().get(&id).cloned() {
             return Ok((root.join(&rel_path), db::ComicFile { rel_path }));
         }
-        let f = db::comic_file(&self.conn.lock().unwrap(), id)?;
+        let f = db::comic_file(&self.read(), id)?;
         let mut cache = self.path_cache.write().unwrap();
         if cache.len() >= 16_384 {
             cache.clear();
@@ -286,13 +338,13 @@ impl Options {
 /// for the days chosen in Settings, is cleared (all of it comes back if it's opened again), and a
 /// CBR keeps no unpacked pages it can do without. `keep`: the book being opened, left as it is.
 fn tidy_cache(state: &AppState, keep: Option<i64>) {
-    let days = Options::load(&state.conn.lock().unwrap()).cache_days;
+    let days = Options::load(&state.read()).cache_days;
     let month = std::time::Duration::from_secs(days * 24 * 3600);
     for (id, used) in state.archives.cached_books() {
         if Some(id) == keep {
             continue;
         }
-        let finished = db::card_by_id(&state.conn.lock().unwrap(), id).map(|c| c.read).unwrap_or(true);
+        let finished = db::card_by_id(&state.read(), id).map(|c| c.read).unwrap_or(true);
         if finished || used.elapsed().is_ok_and(|age| age > month) {
             state.archives.forget_book(id);
         } else if let Ok((path, _)) = state.comic_path(id) {
@@ -831,11 +883,13 @@ pub fn run() {
                 Err(e) => eprintln!("couldn't restore a backup: {e}"),
             }
             let conn = db::open(&db_path)?;
+            let readers = ReadPool::open(&db_path, 3)?;
             let cv_key = db::get_setting(&conn, "cv_api_key")?;
             let state: Shared = Arc::new(AppState {
                 data_dir: data_dir.clone(),
                 db_path,
                 conn: Mutex::new(conn),
+                readers,
                 thumbs_dir,
                 archives: archive::Archives::new(&cache_dir),
                 scanning: AtomicBool::new(false),
@@ -980,7 +1034,9 @@ pub fn run() {
             commands::reading::save_progress,
             commands::reading::save_guided_spot,
             commands::library::set_read,
+            commands::library::set_read_many,
             commands::library::hide_from_reading,
+            commands::library::hide_many_from_reading,
             commands::library::want_list,
             commands::library::set_wanted,
             commands::library::unhide_from_reading,

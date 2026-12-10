@@ -34,23 +34,14 @@ pub fn start(state: &Shared, id: i64, count: usize, from: usize, screen: Option<
     if let Some(old) = state.warming.lock().unwrap().replace((id, stop.clone())) {
         old.1.store(true, Ordering::Relaxed);
     }
-    // Previews and screen copies side by side: copies cost more, and a big or progressive scan
-    // needs one as soon as previews do.
-    let (s, halt) = (state.clone(), stop.clone());
+    // Build previews and screen-height copies in one pass so each archive page is read and decoded once.
+    let (s, halt) = (state.clone(), stop);
     std::thread::spawn(move || {
-        if let Err(e) = run(&s, id, count, from, &halt) {
-            eprintln!("page previews for {id}: {e}");
+        if let Err(e) = run(&s, id, count, from, screen, &halt) {
+            eprintln!("page warming for {id}: {e}");
         }
+        s.archives.prune_now();
     });
-    if let Some(h) = screen {
-        let state = state.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = copies(&state, id, count, from, h, &stop) {
-                eprintln!("screen copies for {id}: {e}");
-            }
-            state.archives.prune_now();
-        });
-    }
 }
 
 /// Pages in order of distance from `from`, ahead before behind.
@@ -58,14 +49,51 @@ fn order(count: usize, from: usize) -> impl Iterator<Item = usize> {
     (0..count).flat_map(move |d| [from.checked_add(d), from.checked_sub(d + 1)]).flatten().filter(move |&n| n < count)
 }
 
-fn run(state: &Shared, id: i64, count: usize, from: usize, stop: &AtomicBool) -> anyhow::Result<()> {
+fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("part");
+    std::fs::write(&tmp, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(())
+}
+
+fn run(state: &Shared, id: i64, count: usize, from: usize, screen: Option<u32>, stop: &AtomicBool) -> anyhow::Result<()> {
     let (path, _) = state.comic_path(id)?;
-    follow(state, id, count, from, stop, |n| state.page_thumb_path(id, &path, n).is_ok_and(|f| f.exists()), |n| {
-        // A CBR's page may not be there yet (still being unpacked): tried again later.
-        let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { return Ok(false) };
-        std::fs::write(state.page_thumb_path(id, &path, n)?, archive::make_page_thumb(&bytes)?)?;
-        Ok(true)
-    })
+    let preview_file = |n: usize| state.page_thumb_path(id, &path, n);
+    let screen_file = |n: usize, h: u32| state.archives.screen_copy_path(id, &path, n, h);
+    follow(
+        state,
+        id,
+        count,
+        from,
+        stop,
+        |n| {
+            let has_preview = preview_file(n).is_ok_and(|f| f.exists());
+            let has_screen = screen.is_none_or(|h| screen_file(n, h).is_ok_and(|f| f.exists()));
+            has_preview && has_screen
+        },
+        |n| {
+            let p_path = preview_file(n)?;
+            let want_thumb = !p_path.exists();
+            let s_path = screen.map(|h| screen_file(n, h)).transpose()?;
+            let want_screen = s_path.as_ref().is_some_and(|f| !f.exists());
+            if !want_thumb && !want_screen {
+                return Ok(true);
+            }
+            // A CBR's page may not be there yet (still being unpacked): tried again later.
+            let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { return Ok(false) };
+            let built = archive::make_warm_copies(&bytes, screen, want_screen, want_thumb)?;
+            if let (Some(thumb), true) = (built.thumb, want_thumb) {
+                write_atomic(&p_path, &thumb)?;
+            }
+            if let (Some(copy), Some(sf)) = (built.screen, s_path) {
+                write_atomic(&sf, &copy.unwrap_or_default())?;
+            }
+            Ok(true)
+        },
+    )
 }
 
 /// Work through a book's pages, always next the one nearest to where the reader is now (the page
@@ -114,21 +142,6 @@ fn follow(
         std::thread::sleep(Duration::from_secs(2));
     }
     Ok(())
-}
-
-/// Screen copies of the book's big pages (see `archive::make_screen_copy`). A page that needs none
-/// gets an empty file, so it isn't looked at again.
-fn copies(state: &Shared, id: i64, count: usize, from: usize, h: u32, stop: &AtomicBool) -> anyhow::Result<()> {
-    let (path, _) = state.comic_path(id)?;
-    let file = |n: usize| state.archives.screen_copy_path(id, &path, n, h);
-    follow(state, id, count, from, stop, |n| file(n).is_ok_and(|f| f.exists()), |n| {
-        let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { return Ok(false) };
-        let copy = archive::make_screen_copy(&bytes, h)?.unwrap_or_default();
-        let (file, tmp) = (file(n)?, file(n)?.with_extension("part"));
-        std::fs::write(&tmp, copy)?;
-        std::fs::rename(&tmp, &file)?;
-        Ok(true)
-    })
 }
 
 /// What the panels pass should work on: book, reading direction, and the page to start from.
@@ -205,7 +218,7 @@ fn panels_idle(state: &Shared, prepared: &mut std::collections::HashSet<i64>, as
     if !resting() {
         return Ok(());
     }
-    let books = db::guided_unfinished(&state.conn.lock().unwrap(), IDLE_BOOKS)?;
+    let books = db::guided_unfinished(&state.read(), IDLE_BOOKS)?;
     for (id, page) in books {
         if prepared.contains(&id) {
             continue;
@@ -245,7 +258,7 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
         }
         let page = n as i64;
         let known = {
-            let conn = state.conn.lock().unwrap();
+            let conn = state.read();
             db::user_panels(&conn, id, page)?.is_some() || db::cached_panels(&conn, id, page, false, PANELS_VERSION)?.is_some()
         };
         if known {

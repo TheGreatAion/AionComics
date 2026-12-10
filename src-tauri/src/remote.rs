@@ -278,7 +278,7 @@ pub fn start(app: &AppHandle, conn: &Connection) -> anyhow::Result<()> {
     std::thread::spawn(move || {
         for req in server.incoming_requests() {
             let app = app.clone();
-            std::thread::spawn(move || handle(&app, req));
+            tauri::async_runtime::spawn_blocking(move || handle(&app, req));
         }
     });
     eprintln!("remote reading on port {port}");
@@ -450,7 +450,7 @@ fn asset(app: &AppHandle, path: &str) -> Reply {
 fn changed(app: &AppHandle) {
     let n = CHANGES.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         std::thread::sleep(std::time::Duration::from_secs(3));
         if CHANGES.load(Ordering::SeqCst) == n {
             let _ = app.emit("library-changed", ());

@@ -76,6 +76,18 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// A read-only WAL connection for concurrent UI queries without waiting on the writer mutex.
+pub fn open_readonly(path: &Path) -> Result<Connection> {
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(path, flags)?;
+    conn.busy_timeout(std::time::Duration::from_secs(10))?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    conn.pragma_update(None, "cache_size", -16000)?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "mmap_size", 134_217_728i64)?;
+    Ok(conn)
+}
+
 /// Changes to the database after its first shape, in order. Each runs once, and the database
 /// keeps count of how many have (SQLite's user_version), so opening it costs one look. New
 /// changes go at the end as a new step; a step that has shipped is never changed or reordered.
@@ -418,6 +430,25 @@ pub fn hide_from_reading(conn: &Connection, id: i64, now: i64) -> Result<Vec<Rea
         "INSERT INTO reading_hidden(comic_id, at) VALUES(?1, ?2) ON CONFLICT(comic_id) DO UPDATE SET at=excluded.at",
         params![id, now],
     )?;
+    Ok(before)
+}
+
+/// Take several books off Continue reading in one transaction.
+pub fn hide_many_from_reading(conn: &Connection, ids: &[i64], now: i64) -> Result<Vec<ReadState>> {
+    let tx = conn.unchecked_transaction()?;
+    let mut before = Vec::with_capacity(ids.len());
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    for &id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        before.extend(read_states(&tx, "c.id=?1", [id])?);
+        tx.prepare_cached(
+            "INSERT INTO reading_hidden(comic_id, at) VALUES(?1, ?2) ON CONFLICT(comic_id) DO UPDATE SET at=excluded.at",
+        )?
+        .execute(params![id, now])?;
+    }
+    tx.commit()?;
     Ok(before)
 }
 
@@ -1455,33 +1486,60 @@ fn closeness(name: &str, q: &str) -> u8 {
     }
 }
 
-/// The names on one-per-line fields that have `q` in them, the closest matches first, then those on
-/// the most books.
-fn names_matching(conn: &Connection, fields: &[&str], like: &str, q: &str) -> Result<Vec<NameHit>> {
-    let any = fields.iter().map(|f| format!("{f} LIKE ?1 ESCAPE '\\'")).collect::<Vec<_>>().join(" OR ");
-    let mut st = conn.prepare(&format!("SELECT id, {} FROM comics WHERE {any}", fields.join(", ")))?;
+/// Collect creator, character/team, and story-arc hits in a single scan over `comics`.
+fn all_names_matching(conn: &Connection, like: &str, q: &str) -> Result<(Vec<NameHit>, Vec<NameHit>, Vec<NameHit>)> {
+    let mut st = conn.prepare_cached(
+        "SELECT id, writer, penciller, inker, colorist, letterer, cover_artist, characters, teams, story_arc
+         FROM comics
+         WHERE writer LIKE ?1 ESCAPE '\\' OR penciller LIKE ?1 ESCAPE '\\' OR inker LIKE ?1 ESCAPE '\\'
+            OR colorist LIKE ?1 ESCAPE '\\' OR letterer LIKE ?1 ESCAPE '\\' OR cover_artist LIKE ?1 ESCAPE '\\'
+            OR characters LIKE ?1 ESCAPE '\\' OR teams LIKE ?1 ESCAPE '\\' OR story_arc LIKE ?1 ESCAPE '\\'",
+    )?;
     let mut rows = st.query([like])?;
     let q = q.trim().to_lowercase();
-    let mut found: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut creators: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut characters: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut arcs: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut scratch: Vec<String> = Vec::new();
+    let mut add_group = |r: &Row, cols: std::ops::Range<usize>, id: i64, dest: &mut HashMap<String, (i64, i64)>| -> rusqlite::Result<()> {
+        scratch.clear();
+        for col in cols {
+            if let Some(v) = r.get::<_, Option<String>>(col)? {
+                for line in v.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() && trimmed.to_lowercase().contains(&q) {
+                        scratch.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        if scratch.is_empty() {
+            return Ok(());
+        }
+        if scratch.len() > 1 {
+            scratch.sort_unstable();
+            scratch.dedup();
+        }
+        for n in scratch.drain(..) {
+            dest.entry(n).or_insert((0, id)).0 += 1;
+        }
+        Ok(())
+    };
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
-        let mut names: Vec<String> = Vec::new();
-        for i in 0..fields.len() {
-            let v: Option<String> = r.get(i + 1)?;
-            names.extend(v.unwrap_or_default().lines().map(|n| n.trim().to_string()).filter(|n| n.to_lowercase().contains(&q)));
-        }
-        names.sort();
-        names.dedup();
-        for n in names {
-            found.entry(n).or_insert((0, id)).0 += 1;
-        }
+        add_group(r, 1..7, id, &mut creators)?;
+        add_group(r, 7..9, id, &mut characters)?;
+        add_group(r, 9..10, id, &mut arcs)?;
     }
-    let mut hits: Vec<NameHit> = found
-        .into_iter()
-        .map(|(name, (books, cover_id))| NameHit { close: closeness(&name, &q), name, books, cover_id })
-        .collect();
-    hits.sort_by(|a, b| a.close.cmp(&b.close).then(b.books.cmp(&a.books)).then_with(|| a.name.cmp(&b.name)));
-    Ok(hits)
+    let finish = |found: HashMap<String, (i64, i64)>| -> Vec<NameHit> {
+        let mut hits: Vec<NameHit> = found
+            .into_iter()
+            .map(|(name, (books, cover_id))| NameHit { close: closeness(&name, &q), name, books, cover_id })
+            .collect();
+        hits.sort_by(|a, b| a.close.cmp(&b.close).then(b.books.cmp(&a.books)).then_with(|| a.name.cmp(&b.name)));
+        hits
+    };
+    Ok((finish(creators), finish(characters), finish(arcs)))
 }
 
 /// Everything in the library that matches: series, books by their title or their file's name (where
@@ -1491,7 +1549,7 @@ pub fn search_all(conn: &Connection, q: &str) -> Result<SearchHits> {
     let like = format!("%{}%", q.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
     let lower = q.trim().to_lowercase();
     let mut series = {
-        let mut st = conn.prepare(&format!(
+        let mut st = conn.prepare_cached(&format!(
             "{SERIES_SELECT} WHERE s.name LIKE ?1 ESCAPE '\\'
              GROUP BY s.id ORDER BY MAX(c.last_read_at) DESC NULLS LAST, s.name COLLATE NOCASE"
         ))?;
@@ -1501,7 +1559,8 @@ pub fn search_all(conn: &Connection, q: &str) -> Result<SearchHits> {
     let mut books = cards(
         conn,
         "WHERE (c.title LIKE ?1 ESCAPE '\\' OR c.file_name LIKE ?1 ESCAPE '\\') AND s.name NOT LIKE ?1 ESCAPE '\\'
-         ORDER BY c.title LIKE ?1 ESCAPE '\\' DESC, c.last_read_at DESC NULLS LAST, s.name COLLATE NOCASE, c.sort_key",
+         ORDER BY c.title LIKE ?1 ESCAPE '\\' DESC, c.last_read_at DESC NULLS LAST, s.name COLLATE NOCASE, c.sort_key
+         LIMIT 400",
         [&like],
     )?;
     // A match only in the file's name comes after any in a title.
@@ -1509,9 +1568,7 @@ pub fn search_all(conn: &Connection, q: &str) -> Result<SearchHits> {
         Some(t) if t.to_lowercase().contains(&lower) => closeness(t, &lower),
         _ => 4,
     });
-    let creators = names_matching(conn, &CREATOR_FIELDS.map(|f| f.0), &like, q)?;
-    let characters = names_matching(conn, &CHARACTER_FIELDS.map(|f| f.0), &like, q)?;
-    let arcs = names_matching(conn, &["story_arc"], &like, q)?;
+    let (creators, characters, arcs) = all_names_matching(conn, &like, q)?;
     let top_reading = match series.first() {
         Some(s) => cards(
             conn,
@@ -1735,6 +1792,42 @@ pub fn set_read(conn: &Connection, id: i64, read: bool, now: i64) -> Result<Vec<
     } else {
         conn.execute("UPDATE comics SET read=0, current_page=0, last_read_at=NULL WHERE id=?1", params![id])?;
     }
+    Ok(before)
+}
+
+/// Mark several books read or unread in a single transaction, returning prior states for Undo.
+pub fn set_read_many(conn: &Connection, ids: &[i64], read: bool, now: i64) -> Result<Vec<ReadState>> {
+    let tx = conn.unchecked_transaction()?;
+    let mut before = Vec::with_capacity(ids.len());
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    let mut newly_read_by_series: HashMap<i64, Vec<i64>> = HashMap::new();
+    for &id in ids {
+        if !seen.insert(id) {
+            continue;
+        }
+        before.extend(read_states(&tx, "c.id=?1", [id])?);
+        if read {
+            let (series, was_read): (i64, bool) = tx
+                .prepare_cached("SELECT series_id, read FROM comics WHERE id=?1")?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            tx.prepare_cached("UPDATE comics SET read=1, last_read_at=?2 WHERE id=?1")?
+                .execute(params![id, now])?;
+            if !was_read {
+                newly_read_by_series.entry(series).or_default().push(id);
+            }
+        } else {
+            tx.prepare_cached("UPDATE comics SET read=0, current_page=0, last_read_at=NULL WHERE id=?1")?
+                .execute([id])?;
+        }
+    }
+    for (series, finished) in newly_read_by_series {
+        for s in finish_what_they_hold(&tx, series, &finished, now)? {
+            if seen.insert(s.id) {
+                before.push(s);
+            }
+        }
+    }
+    tx.commit()?;
     Ok(before)
 }
 

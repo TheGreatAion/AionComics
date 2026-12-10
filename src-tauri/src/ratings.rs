@@ -76,12 +76,18 @@ fn people(writer: Option<String>, artist: Option<String>) -> HashSet<String> {
 type Rated = (i64, i64, String, i64, Option<String>, Option<String>);
 
 fn rated_books(conn: &Connection) -> Result<Vec<Rated>> {
-    let mut st = conn.prepare(
-        "SELECT c.id, s.id, s.name, COALESCE(r.stars, sr.stars), c.writer, c.penciller
-         FROM comics c JOIN series s ON s.id=c.series_id
+    let mut st = conn.prepare_cached(
+        "SELECT c.id, s.id, s.name, r.stars, c.writer, c.penciller
+         FROM ratings r
+         JOIN comics c ON c.id=r.comic_id
+         JOIN series s ON s.id=c.series_id
+         UNION ALL
+         SELECT c.id, s.id, s.name, sr.stars, c.writer, c.penciller
+         FROM series_ratings sr
+         JOIN series s ON s.id=sr.series_id
+         JOIN comics c ON c.series_id=s.id
          LEFT JOIN ratings r ON r.comic_id=c.id
-         LEFT JOIN series_ratings sr ON sr.series_id=s.id
-         WHERE r.stars IS NOT NULL OR (sr.stars IS NOT NULL AND (c.read=1 OR c.current_page>0))",
+         WHERE r.comic_id IS NULL AND (c.read=1 OR c.current_page>0)",
     )?;
     let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
