@@ -537,7 +537,7 @@
   .more-pairs {
     justify-self: start;
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .seg {
     display: inline-flex;
@@ -549,7 +549,7 @@
   .seg button {
     padding: 6px 14px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .seg button + button {
     border-left: 1px solid var(--line);
@@ -565,7 +565,7 @@
     border: 1px solid rgb(var(--fg) / 0.22);
     border-radius: var(--r-full);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .libs button:hover {
     border-color: var(--text);
@@ -583,7 +583,7 @@
     gap: 6px 20px;
     padding: 14px 0 2px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .ok span {
     display: inline-flex;
@@ -609,14 +609,14 @@
     overflow: hidden;
     color: var(--text);
     font: 400 var(--t-sec)/1 var(--display);
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .where {
     flex: none;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
     white-space: nowrap;
   }
   .sec {
@@ -635,7 +635,7 @@
     align-items: center;
     gap: 6px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .n:hover {
     color: var(--text);
@@ -730,8 +730,9 @@
     padding: 1px 7px;
     background: var(--print);
     color: var(--ink);
-    font-size: 12px;
-    letter-spacing: 0.06em;
+    font-size: var(--u-fine);
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
   /* Where a group goes can be changed: a quiet outline, so it reads as a button. */
@@ -743,7 +744,7 @@
     border: 1px solid rgb(var(--fg) / 0.22);
     border-radius: var(--r-full);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-fine);
     transition: border-color var(--normal), background var(--normal);
   }
   .change:hover {
@@ -764,7 +765,7 @@
     align-items: center;
     gap: 12px;
     padding: 5px 0;
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .book + .book {
     border-top: 1px solid var(--line);
@@ -791,7 +792,7 @@
     gap: 14px;
     padding: 10px 0 0;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .err {
     display: flex;
@@ -799,14 +800,14 @@
     gap: 8px;
     margin: 14px 0 0;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .check {
     display: flex;
     align-items: center;
     gap: 10px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .check i {
     display: grid;

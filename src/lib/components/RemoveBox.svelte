@@ -231,7 +231,7 @@
   }
   .way small {
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
     line-height: 1.4;
   }
   .body {
@@ -253,7 +253,7 @@
   .say {
     margin: 0;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
     line-height: 1.55;
   }
   .meter {
@@ -306,7 +306,7 @@
     padding: 10px 14px;
     background: rgb(var(--fg) / 0.04);
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-body);
     line-height: 1.55;
   }
   .stays b {
@@ -319,7 +319,7 @@
     gap: 12px;
     margin: 16px 0 4px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .type b {
     color: var(--text);
@@ -335,7 +335,7 @@
     display: flex;
     gap: 8px;
     margin: 12px 0 0;
-    font-size: 13px;
+    font-size: var(--u-body);
     overflow-wrap: anywhere;
   }
 </style>

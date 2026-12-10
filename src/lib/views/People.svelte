@@ -213,8 +213,8 @@
   .deck {
     max-width: 68ch;
     margin-top: 18px;
-    font-size: 16px;
-    line-height: 1.5;
+    font-size: var(--u-read);
+    line-height: 1.55;
     color: var(--text);
   }
   .facts {
@@ -242,14 +242,14 @@
   .bio {
     max-width: 68ch;
     margin-top: 14px;
-    font-size: 15px;
+    font-size: var(--u-read);
     line-height: 1.6;
     color: var(--text-2);
     user-select: text;
   }
   .more {
     margin-top: 8px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   /* A phone: the picture above the name. */
   @media (max-width: 700px) {
@@ -266,7 +266,7 @@
     }
   }
   .kind {
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
   h1 {
@@ -275,7 +275,7 @@
     font-weight: 400;
     font-size: var(--t-page);
     line-height: 0.94;
-    letter-spacing: 0.005em;
+    letter-spacing: 0.01em;
     overflow-wrap: anywhere;
   }
   .sum {
@@ -300,7 +300,7 @@
     font-family: var(--display);
     font-size: var(--t-sec);
     line-height: 1;
-    letter-spacing: 0.01em;
+    letter-spacing: 0.03em;
     color: var(--text);
   }
   .name:hover {

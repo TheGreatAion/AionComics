@@ -1449,7 +1449,7 @@
   .backfill {
     margin: 16px var(--pad) 0;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -1482,7 +1482,7 @@
     padding: 6px 14px;
     border-radius: var(--r-sm);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
     transition:
       background var(--quick),
       color var(--quick);
@@ -1555,7 +1555,7 @@
     gap: 12px;
   }
   .picked .link {
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .picked .tools {
     display: inline-flex;
@@ -1592,7 +1592,7 @@
   }
   .gname {
     margin: 22px 0 14px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
   .gname:first-child {
@@ -1716,9 +1716,9 @@
   /* The book's own title, under its number: two lines at most. */
   .name {
     margin-top: 4px;
-    font-size: 13px;
-    line-height: 1.35;
-    min-height: 2.7em;
+    font-size: var(--u-body);
+    line-height: 1.3;
+    min-height: 2.6em;
     color: var(--text-2);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -1759,7 +1759,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-full);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .as-chip:hover,
   .as-chip.on {
@@ -1770,7 +1770,7 @@
     display: flex;
     gap: 8px;
     margin-top: 12px;
-    font-size: 13px;
+    font-size: var(--u-body);
   }
 
   /* Read next: a small cover and what it opens. */
@@ -1909,7 +1909,7 @@
     align-items: baseline;
     gap: 4px 14px;
     margin-top: 6px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-3);
   }
   .ah-bar {
@@ -1939,7 +1939,7 @@
     margin-top: 0;
   }
   .ah-name {
-    font: 400 var(--t-mid)/0.9 var(--display);
+    font: 400 var(--t-mid)/0.95 var(--display);
     letter-spacing: 0.02em;
     color: var(--text);
     text-align: left;
@@ -1949,11 +1949,12 @@
   }
   .arc-head.plain .ah-name {
     font-size: var(--t-cap);
+    letter-spacing: 0.05em;
     color: var(--text-3);
   }
   .ah-sub {
     padding-bottom: 3px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-3);
   }
   .ah-bar {
@@ -1963,7 +1964,7 @@
   .ah-go {
     margin-left: auto;
     padding-bottom: 3px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   /* An issue that's out but not here: Comic Vine's cover, greyed, in a dashed outline. */
   .ghost {
@@ -2010,7 +2011,7 @@
     gap: 8px 14px;
     margin: 0 0 22px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .cvbar b {
     color: var(--text);
@@ -2022,7 +2023,7 @@
     gap: 8px;
     margin-left: auto;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .sw i {
     position: relative;

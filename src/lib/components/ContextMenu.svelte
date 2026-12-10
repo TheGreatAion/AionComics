@@ -220,7 +220,7 @@
     text-align: left;
     padding: 6px 10px;
     border-radius: var(--r-sm);
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--cap);
   }
   button:hover:not(:disabled),

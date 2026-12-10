@@ -158,6 +158,11 @@
   --t-hero: 112px;
   /* A page's own name at its top, smaller on a narrow window. */
   --t-page: clamp(64px, 8vw, var(--t-hero));
+  /* Everyday text sizes, in the UI font: four steps across the whole app. */
+  --u-fine: 12px;
+  --u-body: 14px;
+  --u-read: 15px;
+  --u-sub: 20px;
   /* Depth: how far a thing stands off the page. A thin ring (0 0 0 1px var(--line)) can go in
      front of any of them as an edge. */
   --shadow-small: 0 4px 14px rgb(0 0 0 / 0.45);
@@ -199,7 +204,7 @@ html {
   scrollbar-gutter: stable;
   background: var(--bg);
   color: var(--text);
-  font: 400 14px/1.45 var(--font);
+  font: 400 var(--u-body)/1.45 var(--font);
   /* Every digit the same width, so numbers line up in columns. */
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
@@ -274,11 +279,18 @@ img {
 /* Small print: counts, dates, page numbers. 12px is the smallest text in the app. */
 .fine {
   font-family: var(--font);
-  font-size: 12px;
+  font-size: var(--u-fine);
 }
 .code {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--u-fine);
+}
+/* Small spaced capitals for group labels inside sheets, search, and file cards. */
+.eyebrow {
+  font: 500 var(--u-fine)/1.2 var(--font);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
 }
 
 /* A page's main button: outlined, solid only while the pointer is on it. */
@@ -313,7 +325,7 @@ img {
   border-radius: var(--r-full);
   background: var(--text);
   color: var(--bg);
-  font-size: 14px;
+  font-size: var(--u-body);
   white-space: nowrap;
   transition: background var(--normal);
 }
@@ -329,7 +341,7 @@ img {
   gap: 8px;
   height: 32px;
   padding: 0 14px;
-  font-size: 13px;
+  font-size: var(--u-body);
 }
 
 /* A find or filter line: an icon, the words typed, a rule under them that darkens while typing. */
@@ -369,7 +381,7 @@ img {
   background: var(--menu);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--u-body);
   outline: none;
   user-select: text;
   transition: border-color var(--quick);
@@ -481,7 +493,7 @@ img {
 }
 .ico.named > .name {
   display: block;
-  font-size: 12px;
+  font-size: var(--u-fine);
   font-weight: 500;
   line-height: 13px;
   letter-spacing: 0.01em;

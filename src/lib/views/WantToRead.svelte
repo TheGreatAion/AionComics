@@ -319,7 +319,7 @@
   .hint {
     margin: 6px 8px 8px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
     line-height: 1.5;
   }
   .group {
@@ -360,7 +360,7 @@
     white-space: nowrap;
   }
   .hname {
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
   }
   .hdetail {

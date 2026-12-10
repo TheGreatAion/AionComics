@@ -176,7 +176,7 @@
   }
   .series {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .file {
     display: block;
@@ -232,7 +232,7 @@
   }
   .err {
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .alone,
   .loading {

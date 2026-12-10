@@ -74,7 +74,7 @@
     background: none;
     border: 0;
     border-bottom: 1px solid var(--r-faint);
-    font-size: 18px;
+    font-size: var(--u-sub);
     text-align: center;
     outline: none;
     user-select: text;
@@ -89,7 +89,7 @@
     margin-top: 14px;
     display: flex;
     gap: 20px;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .actions {
     margin-top: 28px;

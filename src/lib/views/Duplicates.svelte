@@ -67,7 +67,8 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);
-    line-height: 0.9;
+    line-height: 0.94;
+    letter-spacing: 0.015em;
   }
   .sum {
     margin-top: 14px;
@@ -93,7 +94,7 @@
   }
   .not {
     margin-left: auto;
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .book {
     display: grid;

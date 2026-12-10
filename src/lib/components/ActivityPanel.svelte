@@ -123,7 +123,7 @@
   }
   .banner .link {
     color: var(--ink);
-    font-size: 13px;
+    font-size: var(--u-fine);
     white-space: nowrap;
   }
   .toast {

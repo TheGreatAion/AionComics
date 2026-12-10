@@ -330,7 +330,7 @@
     outline: none;
     color: var(--text);
     font: 400 var(--t-big)/0.95 var(--display);
-    letter-spacing: 0.01em;
+    letter-spacing: 0.015em;
     text-transform: uppercase;
     user-select: text;
   }
@@ -370,7 +370,7 @@
   h2 {
     margin: 0 0 10px;
     color: var(--text-3);
-    font: 500 12px/1.2 var(--font);
+    font: 500 var(--u-fine)/1.2 var(--font);
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
@@ -392,6 +392,7 @@
   }
   .big {
     font: 400 var(--t-mid)/0.95 var(--display);
+    letter-spacing: 0.02em;
     margin-bottom: 4px;
   }
   .bar {
@@ -515,6 +516,7 @@
     }
     input {
       font-size: var(--t-mid);
+      letter-spacing: 0.02em;
     }
   }
 </style>

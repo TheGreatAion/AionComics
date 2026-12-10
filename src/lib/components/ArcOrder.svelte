@@ -143,15 +143,15 @@
   }
   .deck {
     margin-top: 14px;
-    max-width: 760px;
+    max-width: 68ch;
     color: var(--text-2);
-    font-size: 15px;
-    line-height: 1.45;
+    font-size: var(--u-read);
+    line-height: 1.55;
   }
   .facts {
     margin-top: 12px;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .band img {
     width: 150px;
@@ -190,7 +190,7 @@
     gap: 8px 22px;
     margin-top: 10px;
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .legend b {
     display: inline-block;
@@ -220,12 +220,12 @@
     min-width: 0;
   }
   .nextup .t {
-    font-size: 15px;
+    font-size: var(--u-read);
     color: var(--text);
   }
   .nextup .d {
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-3);
   }
   .play {
@@ -247,7 +247,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-full);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
     transition:
       background var(--quick),
       color var(--quick);
@@ -263,7 +263,7 @@
   .bar .r {
     margin-left: auto;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   .order {
     display: grid;
@@ -335,7 +335,7 @@
   }
   .cap {
     margin-top: 8px;
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
     line-height: 1.3;
     overflow: hidden;

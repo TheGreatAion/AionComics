@@ -569,7 +569,7 @@
   }
   .hint {
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-fine);
     min-width: 0;
   }
   .title .fine,

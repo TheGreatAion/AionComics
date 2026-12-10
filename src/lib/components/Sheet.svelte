@@ -126,17 +126,19 @@
   }
   .head :global(h2) {
     margin: 0;
-    font: 400 var(--t-big) / 0.9 var(--display);
-    letter-spacing: 0.02em;
+    font: 400 var(--t-big) / 0.94 var(--display);
+    letter-spacing: 0.015em;
     overflow-wrap: anywhere;
   }
   .head h2.long {
     font-size: var(--t-mid);
+    line-height: 0.95;
+    letter-spacing: 0.02em;
   }
   .head :global(.fine) {
     margin: 10px 0 0;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
   /* What's in between: scrolls when it runs past the window, unless a part of it scrolls itself. */
   .content {

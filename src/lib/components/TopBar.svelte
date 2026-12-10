@@ -112,7 +112,7 @@
     border-radius: var(--r-full);
     background: rgb(var(--fg) / 0.08);
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--u-fine);
     white-space: nowrap;
   }
   .ready:hover,

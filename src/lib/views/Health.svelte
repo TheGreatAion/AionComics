@@ -114,7 +114,8 @@
     font-family: var(--display);
     font-weight: 400;
     font-size: var(--t-big);
-    line-height: 0.9;
+    line-height: 0.94;
+    letter-spacing: 0.015em;
   }
   .lede {
     margin-top: 14px;
