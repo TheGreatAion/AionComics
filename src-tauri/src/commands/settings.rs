@@ -31,7 +31,7 @@ pub(crate) struct YacStatus {
 
 #[tauri::command(async)]
 pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
-    let conn = state.conn.lock().unwrap();
+    let conn = state.read();
     let library_root = db::get_setting(&conn, "library_root").map_err(err)?;
     let options = Options::load(&conn);
     let yacreader = library_root.as_ref().filter(|r| yacsync::library(Path::new(r)).exists()).map(|_| YacStatus {
@@ -61,7 +61,7 @@ pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
 }
 
 /// Save the Settings page's choices, and act on the ones that change something now.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options) -> CmdResult<()> {
     let before = {
         let conn = state.conn.lock().unwrap();
@@ -160,7 +160,7 @@ pub(crate) fn open_data_folder(state: State<Shared>) -> CmdResult<()> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: String) -> CmdResult<()> {
     if !Path::new(&path).is_dir() {
         return Err(format!("{path} isn't a folder"));
@@ -201,7 +201,7 @@ pub(crate) fn start_fresh(app: AppHandle, state: State<Shared>) -> CmdResult<Str
 }
 
 /// How the top folders are read (see `scan::Layout`); takes effect with a rescan.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn set_layout(app: AppHandle, state: State<Shared>, layout: String) -> CmdResult<()> {
     db::set_setting(&state.conn.lock().unwrap(), scan::Layout::SETTING, &layout).map_err(err)?;
     start_scan(&app, &state);
@@ -233,14 +233,14 @@ pub(crate) fn backups(state: State<Shared>) -> CmdResult<Vec<backup::Backup>> {
     backup::list(&backup::dir(&state.data_dir)).map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn backup_now(state: State<Shared>) -> CmdResult<backup::Backup> {
     backup::make(&state.conn.lock().unwrap(), &backup::dir(&state.data_dir), scan::now()).map_err(err)
 }
 
 /// Put a backup back: today's state is backed up first (so this can be undone), then AionComics
 /// restarts and the copy goes in before the database opens.
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn restore_backup(app: AppHandle, state: State<Shared>, name: String) -> CmdResult<()> {
     let dir = backup::dir(&state.data_dir);
     backup::make(&state.conn.lock().unwrap(), &dir, scan::now()).map_err(err)?;
