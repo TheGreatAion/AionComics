@@ -3,9 +3,12 @@
   // the one just installed, shown once on its first start.
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
-  import { install, noteSections, notesFor, shortVersion, updates } from "$lib/updates.svelte";
+  import { install, loadNotesFor, noteSections, notesFor, shortVersion, updates } from "$lib/updates.svelte";
 
   const after = $derived(updates.sheet === "after");
+  $effect(() => {
+    if (after && updates.current) loadNotesFor(updates.current);
+  });
   const sections = $derived(noteSections(after ? notesFor(updates.current) : (updates.next?.notes ?? "")));
   const when = $derived.by(() => {
     // However the date comes, its day is "2026-11-20" somewhere in it.

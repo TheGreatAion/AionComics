@@ -502,6 +502,7 @@
      (the one you're partway through, else the first unread, else the first, to read again). */
   const next = $derived(startOf(inView));
   const allRead = $derived(inView.length > 0 && inView.every((c) => c.read));
+  const seriesAllRead = $derived(all.every((b) => b.read));
   const nextWord = $derived(!next ? "" : allRead ? "Read again" : next.currentPage > 0 ? `Continue ${next.label}` : `Read ${next.label}`);
   const nextSub = $derived.by(() => {
     if (!next) return "";
@@ -717,7 +718,7 @@
     anchor = c.id;
   }
   // The buttons on the bar, for the books picked.
-  const pickedBooks = () => all.filter((b) => many.includes(b.id));
+  const pickedBooks = () => all.filter((b) => manySet.has(b.id));
   const pickedWho = () => `${many.length} ${many.length === 1 ? "book" : "books"}`;
   $effect(() => {
     void id;
@@ -728,17 +729,17 @@
   function manyMenu(e: MouseEvent) {
     const books = all.filter((b) => manySet.has(b.id));
     const who = `${books.length} books`;
-    const each = (list: ComicCard[], fn: (id: number) => ReturnType<typeof api.hideFromReading>) => async () => {
+    const batch = (list: ComicCard[], fn: (ids: number[]) => ReturnType<typeof api.hideManyFromReading>) => async () => {
       endPicks();
-      return (await Promise.all(list.map((b) => fn(b.id)))).flat();
+      return fn(list.map((b) => b.id));
     };
     const unread = books.filter((b) => !b.read);
     const read = books.filter((b) => b.read);
     const going = books.filter((b) => !b.read && b.currentPage > 0);
     showMenu(e, [
-      ...(unread.length ? [{ label: "Mark as read", icon: "check" as const, quick: true, short: "Mark read", action: () => undoable(`${who} marked as read`, each(unread, (id) => api.setRead(id, true))) }] : []),
-      ...(read.length ? [{ label: "Mark as unread", icon: "unread" as const, quick: !unread.length, short: "Unread", action: () => undoable(`${who} marked as unread`, each(read, (id) => api.setRead(id, false))) }] : []),
-      ...(going.length ? [{ label: "Remove from Continue reading", icon: "close" as const, action: () => undoable(`${going.length} books taken off`, each(going, api.hideFromReading)) }] : []),
+      ...(unread.length ? [{ label: "Mark as read", icon: "check" as const, quick: true, short: "Mark read", action: () => undoable(`${who} marked as read`, batch(unread, (ids) => api.setReadMany(ids, true))) }] : []),
+      ...(read.length ? [{ label: "Mark as unread", icon: "unread" as const, quick: !unread.length, short: "Unread", action: () => undoable(`${who} marked as unread`, batch(read, (ids) => api.setReadMany(ids, false))) }] : []),
+      ...(going.length ? [{ label: "Remove from Continue reading", icon: "close" as const, action: () => undoable(`${going.length} books taken off`, batch(going, api.hideManyFromReading)) }] : []),
       "separator",
       // Details for just these books; the rest of the series stays as it is.
       { label: "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: () => findSome(books) },
@@ -774,7 +775,7 @@
     const books = pickedBooks().filter((b) => !b.read);
     const who = pickedWho();
     endPicks();
-    if (books.length) undoable(`${who} marked as read`, async () => (await Promise.all(books.map((b) => api.setRead(b.id, true)))).flat());
+    if (books.length) undoable(`${who} marked as read`, () => api.setReadMany(books.map((b) => b.id), true));
   }
   function askRemove(books: ComicCard[], title: string, deleteNow = false) {
     if (!data) return;
@@ -890,9 +891,30 @@
       localStorage.setItem(SIZE_KEY, String(size));
     } catch {}
   }
+  // Only attach a non-passive wheel listener while Ctrl is held so regular scrolling stays on the GPU compositor thread.
   $effect(() => {
-    window.addEventListener("wheel", onwheel, { passive: false });
-    return () => window.removeEventListener("wheel", onwheel);
+    let listening = false;
+    const attach = () => {
+      if (listening) return;
+      listening = true;
+      window.addEventListener("wheel", onwheel, { passive: false });
+    };
+    const detach = () => {
+      if (!listening) return;
+      listening = false;
+      window.removeEventListener("wheel", onwheel);
+    };
+    const down = (e: KeyboardEvent) => e.key === "Control" && attach();
+    const up = (e: KeyboardEvent) => e.key === "Control" && detach();
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", detach);
+    return () => {
+      detach();
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", detach);
+    };
   });
   // The wheel scrolls a row of tabs too long to fit sideways, while the pointer is over it.
   $effect(() => {
@@ -948,6 +970,21 @@
     const notch = (ps[i]?.col ?? 0) * (trackW + GAP) + trackW / 2;
     return { end, notch };
   };
+
+  // Precompute story titles and per-section slot lists once per view change instead of inside template loops.
+  const subById = $derived.by(() => {
+    const map = new Map<number, string | null>();
+    for (const c of inView) map.set(c.id, storyTitle(c));
+    return map;
+  });
+  const sectionViews = $derived.by(() =>
+    showing.map((s, si) => {
+      const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })));
+      const titled = s.comics.some((c) => !!subById.get(c.id));
+      const place = drawer ? drawerPlace(list) : { end: -1, notch: 0 };
+      return { s, list, titled, place };
+    }),
+  );
 
   // A fresh visit (not Back) to a long series scrolls the book you're on into view.
   let landed = $state<number | null>(null);
@@ -1037,10 +1074,10 @@
         <button
           class="ico named"
           class:on={data.wanted}
-          title={data.wanted ? "On your Want to read list. Press to take it off" : all.every((b) => b.read) ? "You've read it all" : "Want to read"}
+          title={data.wanted ? "On your Want to read list. Press to take it off" : seriesAllRead ? "You've read it all" : "Want to read"}
           aria-label="Want to read"
           aria-pressed={data.wanted}
-          disabled={!data.wanted && all.every((b) => b.read)}
+          disabled={!data.wanted && seriesAllRead}
           onclick={() => want({ series: data!.id }, !data!.wanted, data!.name.trim())}
         >
           <Icon name={data.wanted ? "bookmark" : "bookmarkOutline"} size={18} /><span class="name">Want</span>
@@ -1103,7 +1140,6 @@
 
     <!-- The run at a glance, its story arcs bracketed under it, each opening its reading order. -->
     {#if inView.length > 1}
-      {@const read = inView.filter((c) => c.read).length}
       <div class="runmap" bind:clientWidth={mapW}>
         <!-- A mouse shortcut: the covers below are the way in by keyboard. -->
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -1112,11 +1148,11 @@
           class:dense={mapGap < 3}
           style:gap="{mapGap}px"
           role="img"
-          aria-label="{read} of {inView.length} read{next && !allRead ? `, next ${next.label}` : ''}"
+          aria-label="{mainRead} of {inView.length} read{next && !allRead ? `, next ${next.label}` : ''}"
           onclick={mapClick}
         >
           {#each inView as c, i (c.id)}
-            {@const sub = storyTitle(c)}
+            {@const sub = subById.get(c.id)}
             <i
               class:r={c.read}
               class:p={!c.read && c.currentPage > 0}
@@ -1251,10 +1287,7 @@
           {/if}
         </div>
       {/if}
-      {#each showing as s, si (si)}
-        {@const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })))}
-        {@const place = drawer ? drawerPlace(list) : { end: -1, notch: 0 }}
-        {@const titled = s.comics.some((c) => storyTitle(c))}
+      {#each sectionViews as { s, list, titled, place }, si (si)}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
         <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
           {#each list as it, j (it.id)}
@@ -1278,13 +1311,13 @@
               {@const g = it.g}
               {@const mark = cvHere?.kind === "volume" ? `Vol. ${g.number ?? "?"}` : `#${g.number ?? "?"}`}
               <div class="card ghost" title="{mark}{g.name ? ` · ${g.name}` : ''}: not in your library (from Comic Vine)">
-                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" />{/if}</span><span class="gtag">Missing</span></span>
+                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" decoding="async" />{/if}</span><span class="gtag">Missing</span></span>
                 <span class="cap fine">{mark}{#if g.date}<span class="holds">{g.date.slice(0, 4)}</span>{/if}</span>
                 {#if titled}<span class="name">{g.name ?? ""}</span>{/if}
               </div>
             {:else if it.c}
             {@const c = it.c}
-            {@const sub = storyTitle(c)}
+            {@const sub = subById.get(c.id)}
             {@const picked = manySet.has(c.id)}
             <button
               class="card"
@@ -1610,6 +1643,9 @@
     align-items: stretch;
     min-width: 0;
     text-align: left;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 310px;
+    overflow-clip-margin: 48px;
   }
   .art {
     position: relative;
@@ -1618,12 +1654,20 @@
   }
   .art :global(.cover) {
     box-shadow: var(--shadow-cover);
-    transition:
-      box-shadow var(--normal),
-      filter var(--normal);
+    transition: box-shadow var(--normal);
   }
-  .card.done .art :global(.cover) {
-    filter: brightness(0.86);
+  .card.done .art::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: var(--r-xs);
+    background: rgba(0, 0, 0, 0.14);
+    pointer-events: none;
+    transition: opacity var(--normal);
+  }
+  .card.done.on .art::after,
+  .card.done.sel .art::after {
+    opacity: 0;
   }
   .card:hover .art {
     transform: translateY(-4px);

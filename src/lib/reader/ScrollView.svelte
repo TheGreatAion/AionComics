@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { pageUrl } from "$lib/api";
+  import { pageUrl, screenUrl } from "$lib/api";
   import { untrack } from "svelte";
   import type { Ctl } from "./ctl.svelte";
   import { prefs } from "./prefs.svelte";
+
+  /** Keep images mounted only within this many pages of the current page to bound decoded bitmap RAM. */
+  const WINDOW = 8;
 
   let { c, onzone }: { c: Ctl; onzone: (z: "left" | "middle" | "right") => void } = $props();
 
@@ -22,6 +25,8 @@
     Math.round(c.view.fit === "width" ? vw * Math.min(c.zoom, 1) : Math.min(vw, vh * 0.7 * c.zoom)),
   );
   const pages = $derived(Array.from({ length: c.count }, (_, i) => i));
+  const useScreen = $derived(!c.info?.webtoon && c.zoom === 1);
+  const src = (i: number) => (useScreen ? screenUrl(c.id, i) : pageUrl(c.id, i));
   const shape = (i: number) => {
     const d = c.dims[i];
     return d ? d.h / d.w : 1.45;
@@ -85,7 +90,9 @@
   <div class="list" bind:this={list} style:width="{column}px">
     {#each pages as i (i)}
       <div class="page" style:aspect-ratio="1 / {shape(i)}">
-        <img src={pageUrl(c.id, i)} alt="Page {i + 1}" loading="lazy" draggable="false" onload={(e) => loaded(i, e)} />
+        {#if Math.abs(i - c.page) <= WINDOW}
+          <img src={src(i)} alt="Page {i + 1}" loading="lazy" decoding="async" draggable="false" onload={(e) => loaded(i, e)} />
+        {/if}
       </div>
     {/each}
   </div>

@@ -69,7 +69,7 @@
         src={coverUrl(id)}
         alt=""
         fetchpriority="high"
-        decoding="sync"
+        decoding="async"
         style:object-position="50% {at}%"
         style:filter="url(#{filterId}) blur(3px)"
       />
@@ -82,7 +82,7 @@
       src={sharpSrc}
       alt=""
       fetchpriority="high"
-      decoding="sync"
+      decoding="async"
       style:object-position="50% {at}%"
       style:filter="url(#{filterId})"
       onload={() => markLoaded(id)}

@@ -10,21 +10,23 @@
   import { CLOSE_EASE, closeMs, fadeMs, fly, flightMs, visible } from "$lib/flight";
   import { lib, menu, reader, showMenu } from "$lib/state.svelte";
   import { ACTIONS, chapterName, keysFor, menuItems } from "./actions";
-  import Bookmarks from "./Bookmarks.svelte";
   import { Ctl, FIT_LABEL, type Step } from "./ctl.svelte";
-  import Extract from "./Extract.svelte";
-  import Flow from "./Flow.svelte";
   import GuidedView from "./GuidedView.svelte";
   import { chord, loadOverrides, pretty } from "./keys";
-  import Options from "./Options.svelte";
+  import Lazy from "$lib/components/Lazy.svelte";
   import PageView from "./PageView.svelte";
   import { forget, panelsOf, peek } from "./panelCache";
-  import PanelEditor from "./PanelEditor.svelte";
   import { pageFilter, prefs } from "./prefs.svelte";
   import ScrollView from "./ScrollView.svelte";
   import Hints from "./Hints.svelte";
-  import Shortcuts from "./Shortcuts.svelte";
   import Ticks from "./Ticks.svelte";
+
+  const loadFlow = () => import("./Flow.svelte");
+  const loadBookmarks = () => import("./Bookmarks.svelte");
+  const loadOptions = () => import("./Options.svelte");
+  const loadExtract = () => import("./Extract.svelte");
+  const loadShortcuts = () => import("./Shortcuts.svelte");
+  const loadPanelEditor = () => import("./PanelEditor.svelte");
 
   let { id, onclose, onopen }: { id: number; onclose: () => void; onopen: (id: number) => void } = $props();
 
@@ -394,12 +396,16 @@
     e.preventDefault();
     e.stopPropagation();
   }
+  let lastWake = 0;
   function wake() {
     chrome = true;
+    lastWake = performance.now();
     hideIn(IDLE_MS);
   }
   function bars(over: boolean) {
+    const changed = over !== overBars;
     overBars = over;
+    if (chrome && !changed && performance.now() - lastWake < 300) return;
     wake();
   }
   function rest() {
@@ -693,13 +699,17 @@
       {#if panel}<span class="panel fine">{panel}</span>{/if}
     </div>
 
-    {#if c.overlay === "flow"}<Flow {c} />{/if}
-    {#if c.overlay === "bookmarks"}<Bookmarks {c} />{/if}
-    {#if c.overlay === "options"}<Options {c} />{/if}
-    {#if c.overlay === "extract"}<Extract {c} />{/if}
-    {#if c.overlay === "shortcuts"}<Shortcuts bind:overrides onclose={() => (c.overlay = null)} />{/if}
+    {#if c.overlay === "flow"}<Lazy load={loadFlow} props={{ c }} />{/if}
+    {#if c.overlay === "bookmarks"}<Lazy load={loadBookmarks} props={{ c }} />{/if}
+    {#if c.overlay === "options"}<Lazy load={loadOptions} props={{ c }} />{/if}
+    {#if c.overlay === "extract"}<Lazy load={loadExtract} props={{ c }} />{/if}
+    {#if c.overlay === "shortcuts"}
+      {#await loadShortcuts() then { default: Shortcuts }}
+        <Shortcuts bind:overrides onclose={() => (c.overlay = null)} />
+      {/await}
+    {/if}
     {#if c.overlay === "editor"}
-      <PanelEditor {c} onsaved={() => (forget(), panelsRev++)} />
+      <Lazy load={loadPanelEditor} props={{ c, onsaved: () => (forget(), panelsRev++) }} />
     {/if}
 
     <div class="note glass" class:on={!!c.note}>{c.note}</div>

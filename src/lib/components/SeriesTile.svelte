@@ -74,6 +74,9 @@
     min-width: 0;
     padding: 18px 10px 4px;
     margin: -18px -10px -4px;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 310px;
+    overflow-clip-margin: 48px;
   }
   .art {
     position: relative;

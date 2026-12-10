@@ -848,13 +848,15 @@ export const api = {
   saveProgress: (id: number, page: number, pageCount: number) =>
     call<void>("save_progress", { id, page, pageCount }),
   saveGuidedSpot: (id: number, spot: GuidedSpot | null) => call<void>("save_guided_spot", { id, spot }),
-  // These four return how the books were before, for Undo (restoreReading).
+  // These return how the books were before, for Undo (restoreReading).
   setRead: (id: number, read: boolean) => call<ReadState[]>("set_read", { id, read }),
+  setReadMany: (ids: number[], read: boolean) => call<ReadState[]>("set_read_many", { ids, read }),
   /** Off Continue reading, with the page you're on kept. Reading it again puts it back. */
   wantList: () => call<WantList>("want_list"),
   /** Put a series or one book on Want to read, or take it off. */
   setWanted: (t: { series?: number; book?: number }, on: boolean) => call<void>("set_wanted", { series: t.series ?? null, book: t.book ?? null, on }),
   hideFromReading: (id: number) => call<ReadState[]>("hide_from_reading", { id }),
+  hideManyFromReading: (ids: number[]) => call<ReadState[]>("hide_many_from_reading", { ids }),
   markReadBefore: (id: number) => call<ReadState[]>("mark_read_before", { id }),
   setSeriesRead: (seriesId: number, read: boolean) => call<ReadState[]>("set_series_read", { seriesId, read }),
   restoreReading: (states: ReadState[]) => call<void>("restore_reading", { states }),
