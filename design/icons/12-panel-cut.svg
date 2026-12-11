@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A diagonal panel gutter separates the A and C.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="13" fill="#ebe5da" stroke="#1a1b1d" stroke-width="4"/>
+  <path d="M74.5 10H110A8 8 0 0 1 118 18V110A8 8 0 0 1 110 118H53.5Z"/>
+  <path fill-rule="evenodd" d="M11 102L38 26H61L50 102H35L37 88H30L25 102Z M34 75H41L48 44Z"/>
+  <path fill="#ebe5da" transform="matrix(.88 0 -.18 1 25 0)" d="M112 54H94V44Q94 38 89 38Q83 38 83 44V84Q83 90 89 90Q94 90 94 84V74H112V83Q112 105 89 105Q65 105 65 83V45Q65 23 89 23Q112 23 112 45Z"/>
+</svg>

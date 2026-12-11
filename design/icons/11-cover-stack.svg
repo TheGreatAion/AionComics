@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A comic from the library stack with AC on its cover.</desc>
+  <g stroke="#1a1b1d" stroke-width="4" stroke-linejoin="round">
+    <path fill="#b3aaa0" d="M6 24L86 8L104 105L24 120Z"/>
+    <path fill="#ebe5da" d="M42 5L122 19L105 115L24 103Z"/>
+    <path fill="#1a1b1d" d="M22 12H106V121H22Z"/>
+  </g>
+  <rect x="22" y="12" width="84" height="109" stroke="#ebe5da" stroke-width="2"/>
+  <path fill="#ebe5da" transform="translate(20 1) scale(.70 .70)" fill-rule="evenodd" d="M12 103L27 25H49L63 103H45L43 88H31L29 103Z M33 73H41L37 43Z M112 57H94V44Q94 38 89 38Q83 38 83 44V84Q83 90 89 90Q94 90 94 84V70H112V83Q112 105 89 105Q65 105 65 83V45Q65 23 89 23Q112 23 112 45Z"/>
+  <path stroke="#ebe5da" stroke-width="2.5" d="M29 80H99V114H29Z"/>
+  <path fill="#ebe5da" d="M29 106L54 96L29 91V87L59 90L48 80H59L67 88L71 80H78L75 89L99 82V87L80 93L99 97V103L76 99L85 114H76L68 102L53 114H41L58 100L29 110Z"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>The A and C sit on opposite pages of an open comic.</desc>
+  <path d="M5 12L64 22L123 12V105L64 116L5 105Z" stroke="#1a1b1d" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M6.5 13.78L64 23.53V114.47L6.5 103.75Z" stroke="#ebe5da" stroke-linejoin="round" stroke-width="3"/>
+  <path d="M64 22L123 12V105L64 116Z" fill="#ebe5da"/>
+  <path fill="#ebe5da" fill-rule="evenodd" transform="matrix(.92 .17 0 .92 .5 0)" d="M12 103L27 25H49L63 103H45L43 88H31L29 103Z M33 73H41L37 43Z"/>
+  <path transform="matrix(.94 -.17 0 .90 10 20)" d="M112 57H94V44Q94 38 89 38Q83 38 83 44V84Q83 90 89 90Q94 90 94 84V70H112V83Q112 105 89 105Q65 105 65 83V45Q65 23 89 23Q112 23 112 45Z"/>
+</svg>
