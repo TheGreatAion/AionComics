@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>Comic panels form a letter A inside a speech balloon.</desc>
+  <defs>
+    <pattern id="halftone" x="4.75" y="0.75" width="7" height="7" patternUnits="userSpaceOnUse">
+      <rect width="7" height="7"/>
+      <g fill="#f2eada">
+        <circle cx="1.75" cy="1.75" r="1.4"/>
+        <circle cx="5.25" cy="5.25" r="1.4"/>
+      </g>
+    </pattern>
+  </defs>
+  <path fill="#f2eada" stroke="#1a1b1d" stroke-width="5" stroke-linejoin="round"
+    d="M26 7H102Q121 7 121 26V86Q121 105 102 105H60L25 122L30 105H26Q7 105 7 86V26Q7 7 26 7Z"/>
+  <path d="M19 84V28Q19 19 28 19H58Z
+           M50 68.5L68 37L74 62.5Z
+           M36 93L42.67 81.33L76.4 72.9L81.13 93Z
+           M92 69L109 64.75V84Q109 93 99.2 93Z"/>
+  <path fill="url(#halftone)" stroke="#1a1b1d" stroke-width="3"
+    d="M79.02 20.5H100Q107.5 20.5 107.5 28V52.58L89.95 56.97Z"/>
+</svg>
