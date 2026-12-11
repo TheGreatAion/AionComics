@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A diagonal manga panel frames an eye across the letters AC.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="14" fill="#ebe5da" stroke="#1a1b1d" stroke-width="5"/>
+
+  <path d="M20.8 58.84L27 15H50L54.5 52.1L41.5 54.7L38 29L34.3 56.14Z
+           M16.2 89.76L58.1 81.38L62 113H45L43 95H32L30 113H13Z"/>
+  <path d="M67 49.6V38Q67 14 91 14T115 38V40L97 43.6V39Q97 31 91 31T85 39V46Z
+           M67 79.6L85 76V89Q85 97 91 97T97 89V79.6L115 76V90Q115 114 91 114T67 90Z"/>
+
+  <path d="M7 65.6L45 58L7 80Z M121 50L83 72.6L121 65Z"/>
+  <path d="M12 86Q36 54 114 45L91 54L105 52Q92 57 81 66Q61 82 18 85Q34 82 47 77Q38 75 39 67Q24 75 12 86Z"/>
+  <g fill="#ebe5da">
+    <path d="M65 72Q74 65 73 58Q81 55 87 55Q79 64 65 72Z"/>
+    <circle cx="53" cy="65.5" r="5"/>
+    <circle cx="62.5" cy="68.5" r="1.9"/>
+  </g>
+</svg>
