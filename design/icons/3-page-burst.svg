@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#f6ecd8">
+  <title>AionComics</title>
+  <desc>A starburst rises from an open comic.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="#191a1d" stroke="#f6ecd8" stroke-width="3"/>
+  <path d="M64 15L70 42L92 27L81 49L108 49L82 59L71 73L64 94L57 73L46 59L20 49L47 49L36 27L58 42Z" fill="#ff613b"/>
+  <path d="M18 62Q49 62 60 93Q42 80 18 81Z M110 62Q79 62 68 93Q86 80 110 81Z
+    M14 87Q46 86 64 102Q82 86 114 87V98Q85 94 64 110Q43 94 14 98Z"/>
+</svg>

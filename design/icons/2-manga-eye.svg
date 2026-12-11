@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#191a1d">
+  <title>AionComics</title>
+  <desc>A manga eye framed by speed lines.</desc>
+  <defs>
+    <clipPath id="lid">
+      <path d="M18 88Q41 52 96 45Q81 86 18 88Z"/>
+    </clipPath>
+  </defs>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="#f6ecd8" stroke="#191a1d" stroke-width="4"/>
+  <path d="M6 52L49 32L22 37L93 6Q115 5 121 25Z
+    M7 101L122 68L82 88L108 83L42 122H32Q12 122 7 101Z"/>
+  <g clip-path="url(#lid)">
+    <circle cx="63" cy="62" r="20" fill="#df3929" stroke="#191a1d" stroke-width="3"/>
+    <circle cx="63" cy="60" r="11"/>
+  </g>
+  <path d="M16 88Q34 46 104 35L89 42L112 39Q101 43 95 53Q80 82 24 88Q76 78 88 48Q43 55 16 88Z
+    M16 70Q30 52 51 49Z M111 50L94 68L110 60Z"/>
+  <circle cx="55" cy="58" r="5" fill="#fff7e6"/>
+</svg>

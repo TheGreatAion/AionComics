@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#191a1d">
+  <title>AionComics</title>
+  <desc>A racing letter A with a printed shadow and speed lines.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="27" fill="#ffc146" stroke="#191a1d" stroke-width="4"/>
+  <defs>
+    <pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse">
+      <circle cx="1.75" cy="1.75" r="1.2"/>
+      <circle cx="5.25" cy="5.25" r="1.2"/>
+    </pattern>
+  </defs>
+  <path fill="url(#dots)" opacity=".65" d="M10 40Q11 9 34 9H92L102 11Z M52 119L119 64V93Q119 119 93 119Z"/>
+  <path d="M12 43H65L55 55Z M10 62H56L47 73Z M12 81H42L35 91Z"/>
+  <path d="M27 110L72 33L98 28L113 100L105 108L86 109L83 91L60 95L52 108Z"/>
+  <path fill="#fff6e3" fill-rule="evenodd" stroke="#191a1d" stroke-width="5" stroke-linejoin="round"
+    d="M18 103L68 26L94 21L104 101L79 102L78 86L51 90L43 103Z M61 71L77 68L75 47Z"/>
+</svg>
