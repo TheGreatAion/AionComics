@@ -621,7 +621,7 @@
                   {:else if updates.phase === "error"}
                     {updates.error || "Couldn't look for a new version."}
                   {:else if updates.next}
-                    {shortVersion(updates.next.version)} is {updates.portable ? "out" : "ready"} ·
+                    {shortVersion(updates.next.version)} is {updates.phase === "ready" ? "ready" : "out"} ·
                     <button class="link inline" onclick={() => (updates.sheet = "next")}>What's new</button>
                   {:else if updates.phase === "none"}
                     You have the newest version ·

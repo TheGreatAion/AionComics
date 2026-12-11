@@ -61,10 +61,27 @@
         <Icon name="bookmark" size={16} /><span class="name">Want</span>
       </button>
     {/if}
-    <!-- A new version: downloaded and waiting (or, for the portable copy, out). -->
-    {#if !remote && updates.next && updates.phase !== "downloading"}
-      <button class="ready" title="AionComics {shortVersion(updates.next.version)} is ready: see what's new" onclick={() => (updates.sheet = "next")}>
-        <Icon name="arrived" size={15} />{shortVersion(updates.next.version)} is {updates.portable ? "out" : "ready"}
+    <!-- A new version: downloading, waiting to install, or (for the portable copy) out. -->
+    {#if !remote && updates.next}
+      {@const ver = shortVersion(updates.next.version)}
+      {@const downloading = updates.phase === "downloading"}
+      {@const ready = !updates.portable && updates.phase === "ready"}
+      <button
+        class="ready"
+        title={downloading
+          ? `Downloading AionComics ${ver}: see what's new`
+          : `AionComics ${ver} is ${ready ? "ready" : "out"}: see what's new`}
+        onclick={() => (updates.sheet = "next")}
+      >
+        {#if downloading}
+          <svg class="ring" viewBox="0 0 18 18" aria-hidden="true">
+            <circle cx="9" cy="9" r={ringR} fill="none" stroke="rgb(var(--fg) / .18)" stroke-width="2" />
+            <circle cx="9" cy="9" r={ringR} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" transform="rotate(-90 9 9)" stroke-dasharray="{ringC * updates.progress} {ringC}" />
+          </svg>
+          Downloading {ver}
+        {:else}
+          <Icon name="arrived" size={15} />{ver} is {ready ? "ready" : "out"}
+        {/if}
       </button>
     {/if}
     <!-- Your files being added, deleted or moved: how far it's got, and the panel with the rest. -->
@@ -90,8 +107,10 @@
     {#if !remote}<button
       class="ico gear named"
       class:on={route.name === "settings"}
-      title={updates.next ? `Settings · AionComics ${shortVersion(updates.next.version)} is ${updates.portable ? "out" : "ready"}` : "Settings"}
-      aria-label={updates.next ? "Settings, an update is ready" : "Settings"}
+      title={updates.next
+        ? `Settings · AionComics ${shortVersion(updates.next.version)} is ${updates.phase === "downloading" ? "downloading" : updates.phase === "ready" ? "ready" : "out"}`
+        : "Settings"}
+      aria-label={updates.next ? "Settings, an update is available" : "Settings"}
       onclick={() => nav.root({ name: "settings" })}
     >
       <Icon name="options" size={17} /><span class="name">Settings</span>
