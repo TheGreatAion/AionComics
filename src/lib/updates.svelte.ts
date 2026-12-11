@@ -31,7 +31,13 @@ export const updates = $state({
 
 const AUTO = "aion.autoUpdate";
 const SEEN = "aion.seenVersion";
+const STARTUP_DELAY_MS = 500;
+const CHECK_EVERY_MS = 60 * 60_000;
+const FOCUS_COOLDOWN_MS = 15 * 60_000;
+const RETRY_COOLDOWN_MS = 60_000;
 let pending: Update | null = null;
+let started = false;
+let lastCheckedAt = 0;
 
 const stored = (k: string) => {
   try {
@@ -62,21 +68,29 @@ export async function loadNotesFor(version: string): Promise<string> {
 
 /** Once, when the app starts. */
 export async function startUpdates() {
-  if (remote) return;
-  updates.current = await getVersion();
+  if (remote || started) return;
+  started = true;
+  const [current, kind] = await Promise.all([
+    getVersion(),
+    api.installKind().catch(() => "here" as const),
+  ]);
+  updates.current = current;
   updates.auto = stored(AUTO) !== "0";
-  const kind = await api.installKind().catch(() => "here" as const);
   updates.portable = kind === "none";
   updates.elsewhere = kind === "elsewhere";
   // The first start after an update: what changed.
   const seen = stored(SEEN);
   if (seen && seen !== updates.current && (await loadNotesFor(updates.current))) updates.sheet = "after";
   store(SEEN, updates.current);
-  if (updates.auto) {
-    // A little after starting, then twice a day while it's open.
-    setTimeout(() => look(true), 10_000);
-    setInterval(() => look(true), 12 * 3600_000);
-  }
+  // Shortly after starting, every hour while open, and when returning to the window after a break.
+  if (updates.auto) setTimeout(() => updates.auto && look(true), STARTUP_DELAY_MS);
+  setInterval(() => updates.auto && look(true), CHECK_EVERY_MS);
+  const onFocus = () => {
+    if (!updates.auto || document.visibilityState === "hidden") return;
+    if (Date.now() - lastCheckedAt >= FOCUS_COOLDOWN_MS) look(true);
+  };
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onFocus);
 }
 
 export function setAuto(on: boolean) {
@@ -89,6 +103,7 @@ export function setAuto(on: boolean) {
 export async function look(background = false) {
   if (remote || ["checking", "downloading", "installing"].includes(updates.phase)) return;
   if (updates.phase === "ready") return;
+  lastCheckedAt = Date.now();
   updates.phase = "checking";
   updates.error = "";
   try {
@@ -104,6 +119,7 @@ export async function look(background = false) {
   } catch (e) {
     updates.phase = background ? "idle" : "error";
     updates.error = String(e);
+    if (background) lastCheckedAt = Date.now() - FOCUS_COOLDOWN_MS + RETRY_COOLDOWN_MS;
   }
 }
 
@@ -118,7 +134,7 @@ export async function download() {
       if (ev.event === "Started") total = ev.data.contentLength ?? 0;
       else if (ev.event === "Progress") {
         got += ev.data.chunkLength;
-        updates.progress = total ? got / total : 0;
+        updates.progress = total ? Math.min(1, got / total) : 0;
       }
     });
     updates.phase = "ready";
