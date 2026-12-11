@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>An AC masthead sits above a manga close-up.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="16" fill="#1a1b1d" stroke="#ebe5da" stroke-width="3"/>
+  <path fill-rule="evenodd" fill="#ebe5da" transform="matrix(1.07 -.13375 0 .84 4 -4)" d="M10 92L22 36H43L54 92H38L37 82H27L25 92Z M29 70H36L33 48Z M102 60H85V53Q85 48 80 48T75 53V75Q75 80 80 80T85 75V68H102V75Q102 93 80 93T58 75V53Q58 35 80 35T102 53Z"/>
+  <path fill="#ebe5da" d="M12 78L116 65V105Q116 116 105 116H23Q12 116 12 105Z"/>
+  <path d="M11 99V84L51 79Z M117 92V106L71 112Z M16 110Q40 76 112 70L91 78L106 75Q97 79 81 93Q63 110 23 111Q36 108 46 103Q34 100 37 92Z"/>
+  <path fill="#ebe5da" d="M65 100Q74 92 73 83L90 80Q82 92 65 100Z"/>
+  <circle cx="53" cy="91" r="5.4" fill="#ebe5da"/>
+  <circle cx="63" cy="94" r="2" fill="#ebe5da"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>AC appears as a reflection inside a manga eye.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="16" fill="#ebe5da" stroke="#1a1b1d" stroke-width="5"/>
+  <path d="M7 54Q49 12 122 25V38Q106 32 92 33Q105 61 89 80Q70 103 40 88Q18 76 28 48Q19 53 7 66Z M7 96Q93 102 122 42Q107 105 32 105Z"/>
+  <path d="M12 41Q35 13 77 11Z M56 122Q107 106 122 72V108Q121 122 107 122Z"/>
+  <path fill="#ebe5da" fill-rule="evenodd" transform="matrix(.56 -.07 0 .62 31 26)" d="M10 92L22 36H43L54 92H38L37 82H27L25 92Z M29 70H36L33 48Z M102 60H85V53Q85 48 80 48T75 53V75Q75 80 80 80T85 75V68H102V75Q102 93 80 93T58 75V53Q58 35 80 35T102 53Z"/>
+  <circle cx="36" cy="42" r="5.6" fill="#ebe5da"/>
+</svg>
