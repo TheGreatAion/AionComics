@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A slanted AC title with the offset ink of a comic cover.</desc>
+  <defs>
+    <path id="type" fill-rule="evenodd" d="M8 99L36 28L59 24L55 92L37 95L39 82L28 84L24 96Z M33 70L41 69L45 43Z
+      M114 43L96 46L98 36Q99 30 94 31Q89 32 88 38L81 69Q80 75 85 74Q90 73 91 67L93 58L111 55L108 70Q105 84 83 88Q59 92 62 73L70 37Q73 19 96 15Q120 11 117 29Z"/>
+  </defs>
+  <g stroke="#191a1c" stroke-width="8" stroke-linejoin="round">
+    <path d="M9 99L12 110L29 107L34 96L38 106L59 103L62 90Q66 103 90 98Q113 94 115 74L111 55L118 53L121 35L116 22L84 35L71 59L62 66L59 24Z"/>
+    <use href="#type"/>
+  </g>
+  <use href="#type" fill="#efe8db"/>
+  <path d="M3 50L39 42L3 60Z M3 68L33 61L3 76Z"/>
+  <path fill="#efe8db" d="M3 50L30 44L3 45Z M3 68L21 63.8L3 63Z"/>
+</svg>

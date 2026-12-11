@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>The crossbar of the A sweeps through a crescent C and ends in a star.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="25" stroke="#ebe5da" stroke-width="3"/>
+  <g fill="#ebe5da">
+    <path d="M12 101L38 26H55L61 101H46L44 49L29 101Z"/>
+    <path d="M115 33C68 25 68 98 116 83C92 122 52 88 65 49Q80 5 115 33Z"/>
+    <path d="M25 77Q51 63 96 57Q57 69 25 92Z M101 42Q103 54 115 56Q103 57 102 71Q100 59 90 58Q100 55 101 42Z"/>
+  </g>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>AC follows the curved pages of a comic, with two sheets visible underneath.</desc>
+  <g stroke="#191a1c" stroke-width="5" stroke-linejoin="round">
+    <path d="M5 22L64 36L123 22V109Q89 106 64 122Q39 106 5 109Z"/>
+    <path stroke="none" fill="#efe8db" d="M7.5 95H120.5V106Q89 104 64 119Q39 104 7.5 106Z"/>
+    <path fill="#efe8db" d="M10 10Q42 7 64 26Q86 7 118 10V98Q84 97 64 111Q44 97 10 98Z"/>
+    <path d="M64 26V111"/>
+  </g>
+  <path fill-rule="evenodd" d="M17 91L26 18Q36 19 46 24L57 101Q50 98 42 95L41 82L31 80L30 92Z M32 67L40 69L36 39Z"/>
+  <path d="M111 48L97 50V40Q97 33 92 35Q86 36 86 43V77Q86 84 92 82Q97 81 97 75V63L111 61V73Q111 89 93 94Q70 99 70 80V46Q70 26 92 20Q111 14 111 35Z"/>
+</svg>

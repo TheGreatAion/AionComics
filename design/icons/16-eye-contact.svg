@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A diagonal close-up of a manga eye cuts across the AC masthead.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="12" fill="#ebe5da" stroke="#1a1b1d" stroke-width="5"/>
+  <path fill-rule="evenodd" d="M13 113L28 16H52L62 113H46L45 92H33L31 113Z M34 78H44L40 33Z M115 55H96V38Q96 32 91 32T86 38V90Q86 96 91 96T96 90V75H115V90Q115 114 91 114T67 90V38Q67 14 91 14T115 38Z"/>
+  <path fill="#ebe5da" d="M10 61.42L118 40.58V69.58L10 90.42Z"/>
+  <path d="M7 66L44 59L7 80Z M121 65L87 72L121 49Z M14 86Q44 53 111 45L89 52L102 51Q88 55 80 63Q58 80 20 85Q41 80 48 77Q39 76 40 68Q26 76 14 86Z"/>
+  <circle cx="57" cy="65" r="5.5" fill="#ebe5da"/>
+</svg>
