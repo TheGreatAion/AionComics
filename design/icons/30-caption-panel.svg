@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>AionComics — Caption Panel</title>
+  <desc>A comic panel featuring a close-up manga eye with an overlapping dark AC caption box perched on the upper-left corner.</desc>
+  <defs>
+    <clipPath id="panel-clip30">
+      <rect x="13" y="17" width="104" height="100" rx="9"/>
+    </clipPath>
+    <clipPath id="panel-eye30">
+      <path d="M 22 90 C 40 62, 74 51, 114 52 C 102 76, 78 98, 34 101 Z"/>
+    </clipPath>
+    <pattern id="tone30" x="0" y="0" width="6.5" height="6.5" patternUnits="userSpaceOnUse">
+      <circle cx="1.8" cy="1.8" r="1.45" fill="#1a1b1d"/>
+      <circle cx="5.05" cy="5.05" r="1.45" fill="#1a1b1d"/>
+    </pattern>
+  </defs>
+
+  <!-- Main square comic panel -->
+  <rect x="10.5" y="14.5" width="109" height="105" rx="11.5" fill="#ebe5da" stroke="#1a1b1d" stroke-width="5"/>
+
+  <g clip-path="url(#panel-clip30)">
+    <!-- Crisp manga screentone corner shading in upper right -->
+    <path d="M 68 14 H 120 V 48 C 101 44, 83 36, 68 14 Z" fill="url(#tone30)" opacity="0.34"/>
+
+    <!-- Uninterrupted manga eyelid crease emerging cleanly beside the caption box -->
+    <path d="M 71 48.5 C 83 44, 96 42, 110 43" fill="none" stroke="#1a1b1d" stroke-width="2.6" stroke-linecap="round"/>
+
+    <!-- Fierce expressive manga iris tucked beneath upper lash -->
+    <g clip-path="url(#panel-eye30)">
+      <ellipse cx="68.5" cy="70.5" rx="19" ry="20.5" fill="#1a1b1d"/>
+      <!-- Sleek luminous inner iris halo -->
+      <ellipse cx="69" cy="72" rx="11.5" ry="12" fill="none" stroke="#ebe5da" stroke-width="1.8" opacity="0.42"/>
+      <!-- Angled primary manga catchlight -->
+      <ellipse cx="60.2" cy="66.8" rx="6.6" ry="5.3" transform="rotate(-18 60.2 66.8)" fill="#ebe5da"/>
+      <!-- Crisp lower-right pinpoint catchlight -->
+      <circle cx="77.2" cy="77.2" r="2.6" fill="#ebe5da"/>
+    </g>
+
+    <!-- Bold calligraphic manga upper lash with twin feather flick -->
+    <path d="M 16 95 C 34 63, 69 46, 118 48.5 L 106 56.5 L 116 58.5 C 102 63, 88 59.5, 70 62 C 50 64.8, 32 76, 16 95 Z" fill="#1a1b1d"/>
+
+    <!-- Tapered lower lash curve -->
+    <path d="M 34 101 C 60 101, 86 89, 105 70 C 88 84, 62 94, 34 101 Z" fill="#1a1b1d"/>
+  </g>
+
+  <!-- Overlapping AionComics corner caption box (crisp architectural corners matching .caption) -->
+  <rect x="4" y="6" width="65" height="43" rx="4.5" fill="#ebe5da"/>
+  <rect x="6.5" y="8.5" width="60" height="38" rx="3" fill="#1a1b1d"/>
+
+  <!-- Razor-sharp condensed AC inside the caption box -->
+  <g fill="#ebe5da">
+    <!-- A -->
+    <path fill-rule="evenodd" d="M 13 41 L 20 14 H 29 L 36 41 H 29.3 L 28.1 35.3 H 20.9 L 19.7 41 Z M 22.1 30.3 H 26.9 L 24.5 19.7 Z"/>
+    <!-- C -->
+    <path d="M 59.8 23.5 H 52.8 V 21.3 C 52.8 19.3 51.6 18.3 49.6 18.3 C 47.6 18.3 46.4 19.3 46.4 21.3 V 33.7 C 46.4 35.7 47.6 36.7 49.6 36.7 C 51.6 36.7 52.8 35.7 52.8 33.7 V 31.3 H 59.8 V 33.5 C 59.8 39.1 55.8 41.7 49.6 41.7 C 43.4 41.7 39.4 39.1 39.4 33.5 V 21.5 C 39.4 15.9 43.4 13.3 49.6 13.3 C 55.8 13.3 59.8 15.9 59.8 21.5 Z"/>
+  </g>
+</svg>

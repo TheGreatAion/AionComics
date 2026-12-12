@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>AionComics — Cut-In</title>
+  <desc>Tall condensed AC lettering sliced by a sharp diagonal manga eye cut-in panel.</desc>
+  <defs>
+    <clipPath id="tile28">
+      <rect x="8" y="8" width="112" height="112" rx="16"/>
+    </clipPath>
+    <clipPath id="eye28">
+      <path d="M 27 79.5 C 44 62.5, 70 54, 99 52 C 88 66, 67 77, 37 81 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Warm paper tile with crisp charcoal ink frame -->
+  <rect x="5.5" y="5.5" width="117" height="117" rx="18.5" fill="#ebe5da" stroke="#1a1b1d" stroke-width="5"/>
+
+  <g clip-path="url(#tile28)">
+    <!-- Tall condensed Bebas-style A and C -->
+    <g fill="#1a1b1d">
+      <!-- Letter A: crisp flat apex, clean counter sitting cleanly above cut, crossbar intact below cut -->
+      <path fill-rule="evenodd" d="M 15 111 L 29.5 17 H 47.5 L 62 111 H 46.5 L 44.3 97.5 H 32.7 L 30.5 111 Z M 35 76 H 42 L 38.5 39 Z"/>
+      <!-- Letter C: smooth condensed superellipse -->
+      <path d="M 113 44 H 96.5 V 37 C 96.5 31.5 93.8 29 89.5 29 C 85.2 29 82.5 31.5 82.5 37 V 91 C 82.5 96.5 85.2 99 89.5 99 C 93.8 99 96.5 96.5 96.5 91 V 81 H 113 V 90 C 113 105.5 103.5 112 89.5 112 C 75.5 112 66 105.5 66 90 V 38 C 66 22.5 75.5 16 89.5 16 C 103.5 16 113 22.5 113 38 Z"/>
+    </g>
+
+    <!-- Diagonal manga cut-in gutter (paper strip) -->
+    <path d="M 4 62 L 124 38.5 V 69.5 L 4 93 Z" fill="#ebe5da"/>
+
+    <!-- Clean razor-sharp manga panel rails flanking the cut-in -->
+    <path d="M 4 64 L 124 40.5" fill="none" stroke="#1a1b1d" stroke-width="2.6"/>
+    <path d="M 4 91 L 124 67.5" fill="none" stroke="#1a1b1d" stroke-width="2.6"/>
+
+    <!-- Manga eye centered cleanly inside the cut-in -->
+    <!-- Subtle eyelid crease tucked cleanly below the top rail -->
+    <path d="M 38 66 C 52 58.8, 69 54.4, 84 52.8" fill="none" stroke="#1a1b1d" stroke-width="1.8" stroke-linecap="round"/>
+
+    <!-- Fierce manga iris tucked beneath upper lash -->
+    <g clip-path="url(#eye28)">
+      <ellipse cx="62.5" cy="66" rx="12.2" ry="12.6" fill="#1a1b1d"/>
+      <!-- Subtle iris ring contrast + crisp angled primary catchlight + opposite pinpoint -->
+      <ellipse cx="63" cy="67" rx="7" ry="7.4" fill="none" stroke="#ebe5da" stroke-width="1.3" opacity="0.4"/>
+      <ellipse cx="57.2" cy="63.8" rx="4.1" ry="3.3" transform="rotate(-18 57.2 63.8)" fill="#ebe5da"/>
+      <circle cx="67.8" cy="69.8" r="1.65" fill="#ebe5da"/>
+    </g>
+
+    <!-- Calligraphic tapered upper lash with twin feather flick -->
+    <path d="M 21 82 C 37 63.5, 68 53, 108 50 L 97.5 55.6 L 105.5 56.2 C 91 59.3, 78 58.8, 62 62.6 C 46 66.5, 33 73.5, 21 82 Z" fill="#1a1b1d"/>
+
+    <!-- Tapered lower lash curve -->
+    <path d="M 37 81 C 56 80, 76 73, 93 62 C 79 70, 59 76.8, 37 81 Z" fill="#1a1b1d"/>
+  </g>
+</svg>

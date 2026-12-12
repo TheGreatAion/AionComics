@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>AionComics — Second Print</title>
+  <desc>An editorial dark-ink publisher mark combining an off-register printed manga eye over a bold condensed AC masthead.</desc>
+  <defs>
+    <clipPath id="tile32">
+      <rect x="9.5" y="9.5" width="109" height="109" rx="14.5"/>
+    </clipPath>
+    <!-- Primary manga eye sclera silhouette -->
+    <path id="eye-sclera32" d="M 19 60 C 37 33, 72 22, 111 26 C 98 46, 75 61, 31 63 Z"/>
+    <clipPath id="eye-clip32">
+      <use href="#eye-sclera32"/>
+    </clipPath>
+    <!-- Condensed publisher masthead AC -->
+    <path id="ac-masthead32" fill-rule="evenodd" d="M 20 111 L 31.5 76 H 46.5 L 58 111 H 46 L 44.1 104 H 33.9 L 32 111 Z M 35.6 97.5 H 42.4 L 39 84.8 Z M 106 89 H 93 V 86.2 C 93 83.2 91 81.5 87.5 81.5 C 84 81.5 82 83.2 82 86.2 V 100.8 C 82 103.8 84 105.5 87.5 105.5 C 91 105.5 93 103.8 93 100.8 V 97.5 H 106 V 100 C 106 108.5 98.8 112 87.5 112 C 76.2 112 69 108.5 69 100 V 87 C 69 78.5 76.2 75 87.5 75 C 98.8 75 106 78.5 106 87 Z"/>
+  </defs>
+
+  <!-- Crisp outer ink edge + inner warm paper hairline -->
+  <rect x="5" y="5" width="118" height="118" rx="19" fill="#ebe5da" stroke="#1a1b1d" stroke-width="4.5"/>
+
+  <g clip-path="url(#tile32)">
+    <!-- Deep charcoal ink print surface -->
+    <rect x="6" y="6" width="116" height="116" fill="#1a1b1d"/>
+
+    <!-- Off-register second print of the eye (warm muted ink tone shifted down-right, like LetterHeadline) -->
+    <use href="#eye-sclera32" transform="translate(4 4)" fill="#78736a" opacity="0.55"/>
+
+    <!-- Eyelid crease above the eye -->
+    <path d="M 35 34 C 53 22, 77 17, 100 18.5" fill="none" stroke="#ebe5da" stroke-width="2.5" stroke-linecap="round"/>
+
+    <!-- Main warm-paper eye print -->
+    <use href="#eye-sclera32" fill="#ebe5da"/>
+
+    <!-- Fierce charcoal iris clipped cleanly inside the printed eye -->
+    <g clip-path="url(#eye-clip32)">
+      <ellipse cx="64.5" cy="40.5" rx="16.5" ry="17" fill="#1a1b1d"/>
+      <ellipse cx="65" cy="41.8" rx="9.8" ry="10.2" fill="none" stroke="#ebe5da" stroke-width="1.6" opacity="0.4"/>
+      <ellipse cx="57.5" cy="38" rx="5.5" ry="4.4" transform="rotate(-18 57.5 38)" fill="#ebe5da"/>
+      <circle cx="71.5" cy="46.2" r="2.2" fill="#ebe5da"/>
+    </g>
+
+    <!-- Sharp dark upper lid carve -->
+    <path d="M 16 61 C 35 31, 72 19, 114 24.5 L 110 27.5 C 73 23.5, 39 34, 19 60 Z" fill="#1a1b1d"/>
+
+    <!-- Crisp comic masthead rule separating eye panel from AC imprint -->
+    <path d="M 17 69 H 111" fill="none" stroke="#ebe5da" stroke-width="2.2" opacity="0.45"/>
+
+    <!-- Off-register second print of AC masthead -->
+    <use href="#ac-masthead32" transform="translate(3.2 3.2)" fill="#78736a" opacity="0.6"/>
+    <!-- Primary AC masthead in warm comic paper with dark ink keyline -->
+    <use href="#ac-masthead32" fill="#ebe5da" stroke="#1a1b1d" stroke-width="1.6" stroke-linejoin="round"/>
+  </g>
+</svg>
