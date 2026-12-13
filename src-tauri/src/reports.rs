@@ -126,8 +126,8 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-/// The service's answer, or why there wasn't one in plain words. `offline`: it couldn't be reached
-/// at all (worth trying again later), not turned away.
+/// The service's answer, or why there wasn't one in plain words. `offline`: it couldn't be reached,
+/// or is busy or full for now (worth trying again later), rather than turned away for good.
 fn ask(req: ureq::Request, body: Option<&serde_json::Value>) -> Result<serde_json::Value, (bool, String)> {
     let res = match body {
         Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
@@ -137,7 +137,8 @@ fn ask(req: ureq::Request, body: Option<&serde_json::Value>) -> Result<serde_jso
         Ok(r) => r.into_string().ok().and_then(|s| serde_json::from_str(&s).ok()).ok_or((false, "The report service answered oddly.".to_string())),
         Err(ureq::Error::Status(code, r)) => {
             let said = r.into_string().ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| v["error"].as_str().map(String::from));
-            Err((false, said.unwrap_or_else(|| format!("The report service turned it away ({code})."))))
+            // Busy or full for now (429), or down (5xx): worth trying again later, like no internet.
+            Err((code == 429 || code >= 500, said.unwrap_or_else(|| format!("The report service turned it away ({code})."))))
         }
         Err(ureq::Error::Transport(_)) => Err((true, "Couldn't reach the report service. Check the internet connection.".into())),
     }
