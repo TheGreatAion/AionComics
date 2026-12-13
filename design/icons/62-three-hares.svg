@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>Three running hares share three ears around an open triangle.</desc>
+  <defs>
+    <g id="hare" fill="#1a1b1d">
+      <path d="M222 297Q202 285 186 304L174 316Q175 331 207 333Q209 349 195 358L181 348Q169 338 164 343L170 351L159 347Q150 345 154 353L178 374Q184 380 202 376C243 368 268 411 309 392C333 418 372 407 374 376L383 350Q386 337 378 343L371 351Q372 337 366 341L357 361C330 328 291 400 235 324Q237 307 222 297Z"/>
+      <path d="M321 361C295 330 332 315 334 354Z"/>
+      <path fill="#ebe5da" d="M207 333Q219 328 220 320Q216 340 249 361Q215 352 207 333Z M296 386Q312 349 354 371C333 348 299 357 296 386Z"/>
+      <path fill="#ebe5da" d="M186 312Q199 294 212 308Q199 320 186 312Z M212 369Q235 369 262 383Q229 373 212 369Z"/>
+      <path d="M209 305Q270 275 335 305Q276 331 209 305Z"/>
+      <path fill="#ebe5da" d="M235 305Q271 291 308 304Q271 312 235 305Z"/>
+    </g>
+  </defs>
+  <circle cx="64" cy="64" r="60" fill="#ebe5da" stroke="#1a1b1d" stroke-width="4"/>
+  <g transform="translate(66 66) scale(0.346) rotate(-5) translate(-272 -274)">
+    <use href="#hare"/>
+    <use href="#hare" transform="rotate(120 272 274)"/>
+    <use href="#hare" transform="rotate(240 272 274)"/>
+  </g>
+</svg>
