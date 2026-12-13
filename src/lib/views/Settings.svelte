@@ -14,6 +14,8 @@
   import { lib, nav } from "$lib/state.svelte";
   import { setTheme, theme, type ThemeChoice } from "$lib/theme.svelte";
   import { install, look as lookForUpdate, setAuto, shortVersion, updates } from "$lib/updates.svelte";
+  import HelpSection from "$lib/report/HelpSection.svelte";
+  import { help } from "$lib/report/report.svelte";
 
   let s = $state<Settings | null>(null);
   let cv = $state<CvStatus | null>(null);
@@ -127,6 +129,12 @@
       shown = "details";
     } else if (updates.next) shown = "updates";
   });
+  $effect(() => {
+    if (help.open) {
+      help.open = false;
+      shown = "help";
+    }
+  });
 
   // ---------- the list of sections: one shows at a time ----------
   const SECTIONS: { id: string; icon: IconName; name: string }[] = [
@@ -140,6 +148,7 @@
     { id: "remote", icon: "phone", name: "Other devices" },
     { id: "storage", icon: "storage", name: "Storage" },
     { id: "backups", icon: "undo", name: "Backups" },
+    { id: "help", icon: "help", name: "Help & feedback" },
   ];
   let shown = $state("look");
 
@@ -832,6 +841,10 @@
             </div>
           </section>
         </div>
+      </div>
+
+      <div class="cols">
+        <section class="wide" class:shown={shown === "help"}><HelpSection /></section>
       </div>
 
       </div>

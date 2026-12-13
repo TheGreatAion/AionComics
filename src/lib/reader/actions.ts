@@ -6,6 +6,7 @@ import type { IconName } from "$lib/components/Icon.svelte";
 import type { Ctl } from "./ctl.svelte";
 import { pretty } from "./keys";
 import { prefs, savePrefs } from "./prefs.svelte";
+import { startReport } from "$lib/report/report.svelte";
 
 export type Action = {
   id: string;
@@ -232,6 +233,7 @@ export const ACTIONS: Action[] = [
   },
   { id: "shortcuts", label: "Keyboard shortcuts", group: "app", keys: ["?", "F1"], run: (c) => c.toggle("shortcuts") },
   { id: "options", label: "Options", group: "app", keys: ["c"], run: (c) => c.toggle("options") },
+  { id: "report", label: "Report a bug…", group: "app", keys: ["ctrl+shift+f"], run: () => startReport("bug") },
   { id: "close", label: "Back to library", group: "close", keys: ["Escape"], run: (c) => c.hooks.close() },
   // Rate the book you're reading: 1 to 5 stars, the same number again to take it away.
   ...[1, 2, 3, 4, 5].map(
@@ -249,7 +251,7 @@ export const keysFor = (a: Action, overrides: Record<string, string[]>) => overr
 const touch = () => typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** Tools that need this PC's files or change what's kept about a book: left out when reading from another device. */
-export const PC_ONLY = new Set(["open", "openFolder", "save", "extract", "editPanels"]);
+export const PC_ONLY = new Set(["open", "openFolder", "save", "extract", "editPanels", "report"]);
 /** Tools for a keyboard and mouse: left out on a phone or tablet. */
 const POINTER_ONLY = new Set(["shortcuts", "magnifier"]);
 
@@ -288,6 +290,7 @@ const MENU_ICON: Partial<Record<string, IconName>> = {
   fullscreen: "fullscreen",
   shortcuts: "keyboard",
   options: "options",
+  report: "bug",
   close: "back",
 };
 /** The reader menu's row along its top, with their words there. */

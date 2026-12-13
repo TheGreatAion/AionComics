@@ -20,6 +20,7 @@
   import { motionMs } from "$lib/look.svelte";
   import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
+  import { checkCrash, checkReports, noteError, rep, startReport } from "$lib/report/report.svelte";
 
   const loadReader = () => import("$lib/reader/Reader.svelte");
   const loadSeries = () => import("$lib/views/Series.svelte");
@@ -39,6 +40,7 @@
   const loadMoveSheet = () => import("$lib/components/MoveSheet.svelte");
   const loadActivityPanel = () => import("$lib/components/ActivityPanel.svelte");
   const loadStoppedSheet = () => import("$lib/components/StoppedSheet.svelte");
+  const loadReportHost = () => import("$lib/report/ReportHost.svelte");
 
   const route = $derived(nav.current);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -57,13 +59,21 @@
     if (!remote) {
       // An action that failed with nothing to catch it (its reason comes from AionComics itself, as
       // text) is said in the bar along the bottom instead of nothing happening.
+      // Problems are remembered too, for a report's "Recent errors".
+      addEventListener("error", (e) => noteError(e.error ?? e.message));
       addEventListener("unhandledrejection", (e) => {
+        noteError(e.reason);
         if (typeof e.reason !== "string" || !e.reason.trim()) return;
         const why = e.reason.trim().replace(/\s+/g, " ");
         sayTrouble(`That didn't work: ${why.length > 140 ? why.slice(0, 137) + "…" : why}`);
       });
     }
     startUpdates().catch(() => {});
+    if (!remote) {
+      // After a crash, a note offering a report; reports that waited for the internet go.
+      setTimeout(() => checkCrash(), 1500);
+      setTimeout(() => checkReports().catch(() => {}), 15000);
+    }
     startFiles().catch(() => {});
     api.settings().then((s) => {
       lib.hasRoot = !!s.libraryRoot;
@@ -203,6 +213,12 @@
   });
 
   function onkey(e: KeyboardEvent) {
+    // Report a bug: anywhere but over another box (the reader has its own key for it).
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f" && !remote && reader.id === null && !boxOpen()) {
+      e.preventDefault();
+      startReport("bug");
+      return;
+    }
     if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
     const typing = !!(e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]");
     const bare = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
@@ -293,6 +309,7 @@
 <RemoveBox />
 <UndoBar />
 {#if updates.sheet}<Lazy load={loadUpdateSheet} />{/if}
+{#if !remote && (rep.report || rep.thread || rep.crash)}<Lazy load={loadReportHost} />{/if}
 
 <style>
   /* Only there to switch the page off under the reader; it adds no box of its own. */
