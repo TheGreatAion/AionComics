@@ -9,8 +9,7 @@
 //   /admin/                            the maintainer's dashboard (public/admin), signed in with the
 //                                      ADMIN_PASSWORD secret; its data comes from /admin/api
 //
-// Once a day (the cron in wrangler.toml) the files of reports long done are removed. With the
-// NTFY_TOPIC secret set, a new report or message sends an alert to that ntfy.sh topic.
+// Once a day (the cron in wrangler.toml) the files of reports long done are removed.
 
 const MOST_BODY = 45 << 20; // a report as sent: 30 MB of files, in base64, and the rest
 const MOST_FILE = 25 << 20; // one file, as stored
@@ -25,18 +24,6 @@ const FULL = "The report service is full for today. It will go by itself tomorro
 const KEEP_DONE_DAYS = 90;
 const KEEP_ANY_DAYS = 365;
 const DONE = ["fixed", "released", "closed", "wontfix"];
-const KIND_NAMES = {
-  broke: "Something broke",
-  crash: "Crash or freeze",
-  slow: "Slow",
-  pages: "Pages look wrong",
-  guided: "Guided View",
-  library: "Library or files",
-  details: "Wrong details",
-  hard: "Hard to use",
-  bugs: "It bugs me",
-  idea: "An idea",
-};
 const STATUSES = {
   new: "Sent",
   looking: "Looking into it",
@@ -50,9 +37,9 @@ const STATUSES = {
 };
 
 export default {
-  async fetch(req, env, ctx) {
+  async fetch(req, env) {
     try {
-      return await route(req, env, ctx);
+      return await route(req, env);
     } catch (e) {
       if (e instanceof Response) return e;
       console.error(e);
@@ -64,16 +51,16 @@ export default {
   },
 };
 
-async function route(req, env, ctx) {
+async function route(req, env) {
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts[0] === "api" && parts[1] === "reports") {
-    if (parts.length === 2 && req.method === "POST") return create(req, env, ctx, url);
+    if (parts.length === 2 && req.method === "POST") return create(req, env);
     const id = Number(parts[2]);
     if (!Number.isInteger(id)) return json({ error: "No such report." }, 404);
     const report = await owned(req, env, id);
     if (parts.length === 3 && req.method === "GET") return json(await view(env, report));
-    if (parts.length === 4 && parts[3] === "messages" && req.method === "POST") return answer(req, env, ctx, url, report);
+    if (parts.length === 4 && parts[3] === "messages" && req.method === "POST") return answer(req, env, report);
   }
   if (parts[0] === "admin") return admin(req, env, parts.slice(1), url);
   return json({ error: "Not here." }, 404);
@@ -81,7 +68,7 @@ async function route(req, env, ctx) {
 
 // ---------- the app's side ----------
 
-async function create(req, env, ctx, url) {
+async function create(req, env) {
   const body = await readBody(req);
   const sender = await hash((req.headers.get("CF-Connecting-IP") ?? "unknown") + (env.SALT ?? "aion"));
   const hourAgo = Date.now() - 3600_000;
@@ -101,11 +88,10 @@ async function create(req, env, ctx, url) {
     .bind(await hash(token), now, now, str(body.kind, 20), str(body.title, 200), str(body.app, 20), sender, JSON.stringify(rest))
     .first();
   await saveFiles(env, row.id, files);
-  alert(env, ctx, `New report #${row.id}`, `${KIND_NAMES[body.kind] ?? "A report"}, from AionComics ${str(body.app, 20) || "?"}`, `${url.origin}/admin/#/report/${row.id}`);
   return json({ id: row.id, token });
 }
 
-async function answer(req, env, ctx, url, report) {
+async function answer(req, env, report) {
   const body = await readBody(req);
   const text = str(body.text, 8000);
   if (!text.trim()) return json({ error: "Write something first." }, 400);
@@ -120,7 +106,6 @@ async function answer(req, env, ctx, url, report) {
   // Answered: no longer waiting on them.
   const status = report.status === "waiting" ? "looking" : report.status;
   await env.DB.prepare("UPDATE reports SET updated = ?, status = ? WHERE id = ?").bind(now, status, report.id).run();
-  alert(env, ctx, `New message on report #${report.id}`, "They answered in AionComics.", `${url.origin}/admin/#/report/${report.id}`);
   return json(await view(env, { ...report, status }));
 }
 
@@ -199,19 +184,6 @@ async function cleanup(env) {
     budget -= names.length;
     await env.DB.prepare("UPDATE reports SET cleared = ? WHERE id = ?").bind(now, r.id).run();
   }
-}
-
-// ---------- alerts on the phone (ntfy.sh) ----------
-
-/** Says that something came in, never what it says: the alert goes through ntfy.sh. */
-function alert(env, ctx, title, text, click) {
-  if (!env.NTFY_TOPIC) return;
-  const sent = fetch(`https://ntfy.sh/${encodeURIComponent(env.NTFY_TOPIC)}`, {
-    method: "POST",
-    headers: { Title: title, Click: click, Tags: "speech_balloon" },
-    body: text,
-  }).catch((e) => console.error("alert", e));
-  ctx?.waitUntil?.(sent);
 }
 
 // ---------- the maintainer's dashboard ----------
