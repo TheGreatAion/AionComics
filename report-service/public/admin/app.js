@@ -77,6 +77,7 @@ function icon(name, size = 18, stroke = 1.5) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${parts.join("")}</svg>`;
 }
 const SUN = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor" stroke-width="1.35"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>`;
+const BELL = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 21h4"/></svg>`;
 const MOON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" fill="currentColor" stroke-width="1.35"/></svg>`;
 
 function ago(t) {
@@ -245,6 +246,7 @@ function drawSide() {
     </nav>
     <div class="foot">
       <button class="link" id="out">Sign out</button>
+      ${"Notification" in window && Notification.permission !== "granted" ? `<button class="ico" id="notify" title="${Notification.permission === "denied" ? "Alerts are blocked in this browser's site settings" : "Alert me about new reports and messages while this page is open"}" aria-label="Turn on alerts">${BELL}</button>` : ""}
       <button class="ico" id="theme" title="${light ? "Dark" : "Paper"} look" aria-label="Switch the look">${light ? MOON : SUN}</button>
     </div>`;
 }
@@ -595,6 +597,7 @@ function go(id) {
 }
 
 async function route() {
+  if (!state.signedIn || !$("#list")) return;
   const m = location.hash.match(/^#\/report\/(\d+)/);
   const id = m ? Number(m[1]) : null;
   if (id === state.id && state.detail?.id === id) return;
@@ -611,6 +614,7 @@ async function route() {
     const row = state.reports.find((r) => r.id === id);
     if (row?.unread) {
       state.reports = state.reports.map((r) => (r.id === id ? { ...r, unread: false } : r));
+      tell(null);
       drawSide();
       drawTop();
       drawList();
@@ -660,15 +664,51 @@ async function load() {
   state.reports = data.reports;
 }
 
+// What's new since the last look: reports or messages not read. Said in the tab's title, and as
+// an alert from the browser when that's switched on and the page isn't in front.
+function tell(before) {
+  const unread = state.reports.filter((r) => r.unread).length;
+  document.title = unread ? `(${unread}) AionComics reports` : "AionComics reports";
+  if (!before) return;
+  const old = new Map(before.map((r) => [r.id, r]));
+  const fresh = state.reports.filter((r) => r.unread && r.id !== state.id && (!old.has(r.id) || old.get(r.id).updated < r.updated));
+  if (!fresh.length || !("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
+  const one = fresh.length === 1 ? fresh[0] : null;
+  const alert = new Notification(one ? (old.has(one.id) ? `New message on #${one.id}` : `New report #${one.id}`) : `${fresh.length} reports have news`, {
+    body: one ? one.title : fresh.slice(0, 3).map((r) => `#${r.id} ${r.title}`).join("\n"),
+    tag: "aion-reports",
+    icon: "/admin/icon.png",
+  });
+  alert.onclick = () => {
+    focus();
+    if (one) go(one.id);
+    alert.close();
+  };
+}
+
 async function refresh() {
-  if (!state.signedIn || document.hidden) return;
+  if (!state.signedIn) return;
   try {
-    const before = JSON.stringify(state.reports.map((r) => [r.id, r.updated, r.unread]));
+    const before = state.reports;
     await load();
-    if (JSON.stringify(state.reports.map((r) => [r.id, r.updated, r.unread])) === before) return;
+    tell(before);
+    const key = (list) => JSON.stringify(list.map((r) => [r.id, r.updated, r.unread, r.status]));
+    if (key(state.reports) === key(before)) return;
     drawSide();
     drawTop();
     drawList();
+    // The open report changed (they answered): show it, unless a reply is being written.
+    const open = state.reports.find((r) => r.id === state.id);
+    const was = before.find((r) => r.id === state.id);
+    if (open && was && open.updated > was.updated && document.activeElement?.id !== "reply") {
+      state.detail = await api(`reports/${open.id}`);
+      // Shown, so read.
+      state.reports = state.reports.map((r) => (r.id === open.id ? { ...r, unread: false } : r));
+      tell(null);
+      drawSide();
+      drawList();
+      drawDetail();
+    }
   } catch {}
 }
 
@@ -715,6 +755,11 @@ function wire() {
         state.signedIn = false;
         drawDoor();
       });
+    } else if (t.id === "notify") {
+      Notification.requestPermission().then((p) => {
+        drawSide();
+        if (p === "granted") toast("Alerts are on while this page is open");
+      });
     } else if (t.id === "theme") {
       const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
       document.documentElement.dataset.theme = next;
@@ -759,7 +804,7 @@ function wire() {
     } else if (e.key === "Escape" && state.id) go(null);
   });
   addEventListener("hashchange", route);
-  setInterval(refresh, 60_000);
+  setInterval(refresh, 30_000);
   document.addEventListener("visibilitychange", refresh);
 }
 
@@ -771,6 +816,7 @@ async function start() {
     return;
   }
   state.signedIn = true;
+  tell(null);
   drawShell();
   drawAll();
   route();
