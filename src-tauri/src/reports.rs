@@ -9,7 +9,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use std::io::Write;
 
 /// Where reports are sent. Empty: this copy can't send them, only save them as a file.
-const REPORT_URL: &str = "";
+const REPORT_URL: &str = "https://aioncomics-reports.aioncomics-reports.workers.dev";
 /// What a report may carry, all files together, and any one file added from the PC.
 const MOST_SENT: u64 = 30 << 20;
 const MOST_FILE: u64 = 25 << 20;
