@@ -22,6 +22,7 @@ mod pdf;
 mod ratings;
 mod remote;
 mod removal;
+mod reports;
 mod shellthumb;
 mod yacsync;
 mod commands;
@@ -1115,7 +1116,24 @@ pub fn run() {
             commands::settings::take_open_request,
             commands::settings::remote_status,
             commands::settings::set_remote,
-            commands::settings::new_remote_code
+            commands::settings::new_remote_code,
+            reports::report_list,
+            reports::report_save,
+            reports::report_delete,
+            reports::report_delete_all,
+            reports::report_add_file,
+            reports::report_copy_file,
+            reports::report_file,
+            reports::report_remove_file,
+            reports::report_export,
+            reports::report_diagnostics,
+            reports::report_crash_pending,
+            reports::report_crash_seen,
+            reports::report_screenshot,
+            reports::report_send,
+            reports::report_send_waiting,
+            reports::report_refresh,
+            reports::report_reply
         ])
         .build(tauri::generate_context!())
         .expect("error while running AionComics")
