@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A single eye beneath a sweep of ink.</desc>
+  <rect x="3" y="3" width="122" height="122" rx="22"/>
+  <path fill="#ebe5da" d="M9 87Q37 65 54 17Q54 36 43 55Q65 36 75 10Q75 23 69 39L107 27L97 41L119 37L91 85L116 60Q96 95 50 117L64 101L19 113L32 89L12 104L32 74Z"/>
+  <path d="M16 95Q45 48 98 46L122 37L103 52L119 47L92 68L98 58Q76 56 50 66Q32 76 16 95Z"/>
+  <path d="M35 91Q76 85 96 62Q82 86 55 89L69 90Q53 94 35 91Z"/>
+  <path d="M48 63Q65 53 83 55C85 81 47 97 48 63Z"/>
+  <path fill="#ebe5da" d="M62 79Q74 73 79 61Q78 76 62 79Z"/>
+  <circle cx="58" cy="67" r="6" fill="#ebe5da"/>
+  <circle cx="68" cy="70" r="2" fill="#ebe5da"/>
+</svg>

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>The initials share the silhouette of a speech balloon.</desc>
+  <path stroke="#1a1b1d" fill="#ebe5da" stroke-width="4" stroke-linejoin="round" d="M4 27Q4 6 25 6H103Q124 6 124 27V84Q124 105 103 105H69L27 124L32 105H25Q4 105 4 84Z"/>
+  <g fill="#1a1b1d" transform="translate(8 -2) skewX(-5) scale(.96 1)">
+    <path fill-rule="evenodd" d="M14 94L26 21H52L61 94H44L43 82H33L31 94Z M33 69H42L38 37Z"/>
+    <path d="M113 52H94V42Q94 35 89.5 35T85 42V73Q85 80 89.5 80T94 73V62H113V74Q113 95 89 95T65 74V41Q65 20 89 20T113 41Z"/>
+  </g>
+</svg>
