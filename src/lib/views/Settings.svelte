@@ -15,7 +15,7 @@
   import { setTheme, theme, type ThemeChoice } from "$lib/theme.svelte";
   import { install, look as lookForUpdate, setAuto, shortVersion, updates } from "$lib/updates.svelte";
   import HelpSection from "$lib/report/HelpSection.svelte";
-  import { help } from "$lib/report/report.svelte";
+  import { help, unreadReplies } from "$lib/report/report.svelte";
 
   let s = $state<Settings | null>(null);
   let cv = $state<CvStatus | null>(null);
@@ -365,7 +365,7 @@
       <div class="split">
       <nav class="list" aria-label="Settings">
         {#each SECTIONS as sec (sec.id)}
-          <button class:on={shown === sec.id} aria-current={shown === sec.id ? "page" : undefined} onclick={() => (shown = sec.id)}><Icon name={sec.icon} size={18} /><span>{sec.name}</span></button>
+          <button class:on={shown === sec.id} aria-current={shown === sec.id ? "page" : undefined} onclick={() => (shown = sec.id)}><Icon name={sec.icon} size={18} /><span>{sec.name}</span>{#if sec.id === "help" && unreadReplies()}<b class="count" title="Reports with a reply">{unreadReplies()}</b>{/if}</button>
         {/each}
         <hr />
         <!-- Your files have a page of their own. -->
@@ -923,6 +923,18 @@
   }
   .list button :global(svg) {
     flex: none;
+  }
+  /* Reports with a reply not read yet. */
+  .list .count {
+    margin-left: auto;
+    min-width: 20px;
+    padding: 1px 6px;
+    border-radius: var(--r-full);
+    background: var(--text);
+    color: var(--bg);
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
   }
   .list .go :global(svg:last-child) {
     margin-left: auto;

@@ -20,7 +20,7 @@
   import { motionMs } from "$lib/look.svelte";
   import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
-  import { checkCrash, checkReports, noteError, rep, startReport } from "$lib/report/report.svelte";
+  import { checkCrash, noteError, rep, startReport, watchReports } from "$lib/report/report.svelte";
 
   const loadReader = () => import("$lib/reader/Reader.svelte");
   const loadSeries = () => import("$lib/views/Series.svelte");
@@ -72,7 +72,7 @@
     if (!remote) {
       // After a crash, a note offering a report; reports that waited for the internet go.
       setTimeout(() => checkCrash(), 1500);
-      setTimeout(() => checkReports().catch(() => {}), 15000);
+      watchReports();
     }
     startFiles().catch(() => {});
     api.settings().then((s) => {
@@ -309,7 +309,7 @@
 <RemoveBox />
 <UndoBar />
 {#if updates.sheet}<Lazy load={loadUpdateSheet} />{/if}
-{#if !remote && (rep.report || rep.thread || rep.crash)}<Lazy load={loadReportHost} />{/if}
+{#if !remote && (rep.report || rep.thread || rep.crash || rep.news.length)}<Lazy load={loadReportHost} />{/if}
 
 <style>
   /* Only there to switch the page off under the reader; it adds no box of its own. */

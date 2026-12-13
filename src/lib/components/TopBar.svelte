@@ -7,6 +7,9 @@
   import { chipText, files, fraction, headline } from "$lib/files.svelte";
   import { viewport, side, toggleSide } from "./SidePanel.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import { unreadReplies } from "$lib/report/report.svelte";
+
+  const replies = $derived(remote ? 0 : unreadReplies());
 
   let scrolled = $state(false);
   const route = $derived(nav.current);
@@ -109,12 +112,14 @@
       class:on={route.name === "settings"}
       title={updates.next
         ? `Settings · AionComics ${shortVersion(updates.next.version)} is ${updates.phase === "downloading" ? "downloading" : updates.phase === "ready" ? "ready" : "out"}`
-        : "Settings"}
-      aria-label={updates.next ? "Settings, an update is available" : "Settings"}
+        : replies
+          ? `Settings · ${replies === 1 ? "A reply" : `Replies on ${replies} reports`} in Help & feedback`
+          : "Settings"}
+      aria-label={updates.next ? "Settings, an update is available" : replies ? "Settings, a report has a reply" : "Settings"}
       onclick={() => nav.root({ name: "settings" })}
     >
       <Icon name="options" size={17} /><span class="name">Settings</span>
-      {#if updates.next}<span class="badge"></span>{/if}
+      {#if updates.next || replies}<span class="badge"></span>{/if}
     </button>{/if}
   </div>
   {#if !remote}<div class="win"><WindowControls /></div>{/if}
@@ -148,7 +153,7 @@
   .gear {
     position: relative;
   }
-  /* An update is waiting: a dot contrasting with the bar in either theme, ringed off from the gear. */
+  /* An update or a reply to a report is waiting: a dot contrasting with the bar in either theme, ringed off from the gear. */
   .badge {
     position: absolute;
     top: 3px;

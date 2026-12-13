@@ -137,6 +137,8 @@ export const rep = $state({
   list: [] as Report[],
   diag: null as Diagnostics | null,
   crash: null as { at: number; text: string } | null,
+  /** Sent reports with something new from the team: a reply, or where it stands. */
+  news: [] as { r: Report; what: string }[],
   /** Pictures for the attachments, as data URLs, by file name. */
   thumbs: {} as Record<string, string>,
   /** What the last attempt to send said. */
@@ -739,7 +741,11 @@ export function statusOf(r: Report): { label: string; tone?: "you" | "done" } {
 }
 export const newReplies = (r: Report) => Math.max(0, (r.server?.messages ?? []).filter((m) => m.from === "team").length - (r.seen ?? 0));
 
+/** Sent reports with replies not read yet. */
+export const unreadReplies = () => rep.list.filter((r) => newReplies(r) > 0).length;
+
 export async function openThread(r: Report) {
+  rep.news = rep.news.filter((n) => n.r.id !== r.id);
   rep.thread = r;
   markSeen(r);
   if (r.status === "sent") {
@@ -767,20 +773,58 @@ export async function reply(r: Report, text: string, atts: Att[]) {
   loadList();
 }
 
-/** At start: reports that waited for the internet go, and sent ones hear back, now and then. */
+/** Reports that waited for the internet go, and sent ones hear back: at start, then every few
+ *  minutes while AionComics is open. Something new from the team shows a note. */
+const CHECK_EVERY = 10 * 60_000;
+const told = new Set<string>();
 export async function checkReports() {
   if (remote) return;
   const list = await loadList();
   if (list.some((r) => r.status === "queued")) await call<number>("report_send_waiting").catch(() => 0);
-  const due = list.filter((r) => r.status === "sent" && !["closed", "wontfix", "released"].includes(r.server?.status ?? "") && Date.now() - (r.checkedAt ?? 0) > 6 * 3600_000);
-  for (const r of due.slice(0, 10)) {
+  const due = list.filter((r) => r.status === "sent" && !["closed", "wontfix"].includes(r.server?.status ?? "") && Date.now() - (r.checkedAt ?? 0) > CHECK_EVERY - 30_000);
+  const moved = new Map<string, string>();
+  for (const r of due.slice(0, 20)) {
     const fresh = await call<Report>("report_refresh", { id: r.id }).catch(() => null);
     if (!fresh) break;
     fresh.checkedAt = Date.now();
     await call("report_save", { report: fresh }).catch(() => {});
+    const was = r.server?.status ?? "new";
+    const now = fresh.server?.status ?? "new";
+    if (now !== was) moved.set(r.id, now);
   }
-  if (due.length) loadList();
+  const fresh = due.length ? await loadList() : list;
+  // What hasn't been told yet: replies not read, or a report that moved along.
+  const news: { r: Report; what: string }[] = [];
+  for (const r of fresh) {
+    if (rep.thread?.id === r.id) continue;
+    const n = newReplies(r);
+    const team = (r.server?.messages ?? []).filter((m) => m.from === "team").length;
+    if (n > 0 && !told.has(`${r.id}:${team}`)) {
+      told.add(`${r.id}:${team}`);
+      news.push({ r, what: n === 1 ? "A reply to your report" : `${n} replies to your report` });
+    } else if (moved.has(r.id) && !told.has(`${r.id}:${moved.get(r.id)}`)) {
+      told.add(`${r.id}:${moved.get(r.id)}`);
+      news.push({ r, what: `Your report is now: ${statusOf(r).label}` });
+    }
+  }
+  if (!news.length) return;
+  rep.news = [...rep.news.filter((n) => !news.some((m) => m.r.id === n.r.id)), ...news];
+  // Not looking at AionComics: its button on the taskbar lights up.
+  import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow, UserAttentionType }) => {
+      if (!document.hasFocus()) return getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
+    })
+    .catch(() => {});
 }
+
+let checking: ReturnType<typeof setInterval> | undefined;
+export function watchReports() {
+  if (remote || checking) return;
+  setTimeout(() => checkReports().catch(() => {}), 15_000);
+  checking = setInterval(() => checkReports().catch(() => {}), CHECK_EVERY);
+}
+
+export const dismissNews = () => (rep.news = []);
 
 // ---------- after a crash ----------
 
