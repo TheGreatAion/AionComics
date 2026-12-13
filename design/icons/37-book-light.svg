@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>The curve of a manga eye doubles as the pages of a book.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="19" fill="#1a1b1d" stroke="#ebe5da" stroke-width="3"/>
+  <path fill="#ebe5da" d="M10 62Q36 17 117 16L98 24L114 24Q47 32 10 62Z"/>
+  <path fill="#ebe5da" d="M11 67Q40 70 64 85Q88 70 117 67V83Q88 84 64 101Q40 84 11 83Z M16 89Q38 91 64 106Q90 91 112 89V96Q89 99 64 113Q39 99 16 96Z"/>
+  <path fill="#ebe5da" d="M35 40Q35 76 63 76Q94 76 92 25Z"/>
+  <path transform="matrix(.40 -.07 0 .41 41 28)" fill-rule="evenodd" d="M9 96L22 32H44L56 96H39L37 85H28L26 96Z M29 72H36L33 46Z M104 60H86V51Q86 46 81 46T76 51V77Q76 82 81 82T86 77V68H104V77Q104 97 81 97T58 77V51Q58 31 81 31T104 51Z"/>
+  <circle cx="41" cy="43" r="4"/>
+  <path fill="#ebe5da" d="M90 62Q106 49 114 34Q108 53 90 62Z"/>
+</svg>
