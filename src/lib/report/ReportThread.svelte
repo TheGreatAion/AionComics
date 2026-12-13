@@ -75,7 +75,7 @@
 <Sheet label={number} caption={number} title={r.title || kindOf(r.kind)?.label || "Report"} sub="Sent {r.sentAt ? time(r.sentAt) : ''} · {kindOf(r.kind)?.label ?? ''}" onclose={close}>
   <div class="body">
     {#if r.status === "queued"}
-      <p class="fine">Waiting to send: {r.queued ?? "AionComics will try again the next time it starts."}</p>
+      <p class="fine">Waiting to send: {r.queued ?? "AionComics will try again in a little while."}</p>
     {:else}
       <div class="track" aria-label="Where it stands: {statusOf(r).label}">
         {#each STOPS as s, i (s.id)}
