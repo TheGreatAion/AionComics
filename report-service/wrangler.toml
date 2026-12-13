@@ -1,0 +1,14 @@
+name = "aioncomics-reports"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Reports and replies.
+[[d1_databases]]
+binding = "DB"
+database_name = "aioncomics-reports"
+database_id = "PUT-THE-D1-ID-HERE"
+
+# Pictures, clips and files sent with reports.
+[[kv_namespaces]]
+binding = "FILES"
+id = "PUT-THE-KV-ID-HERE"
