@@ -8,11 +8,35 @@
 //   POST /api/reports/:id/messages     an answer           (Authorization: Bearer <token>)
 //   /admin/                            the maintainer's dashboard (public/admin), signed in with the
 //                                      ADMIN_PASSWORD secret; its data comes from /admin/api
+//
+// Once a day (the cron in wrangler.toml) the files of reports long done are removed. With the
+// NTFY_TOPIC secret set, a new report or message sends an alert to that ntfy.sh topic.
 
 const MOST_BODY = 45 << 20; // a report as sent: 30 MB of files, in base64, and the rest
 const MOST_FILE = 25 << 20; // one file, as stored
 const MOST_FILES = 12;
 const PER_HOUR = 8; // reports from one place in an hour
+// From everyone, in a day: well inside the free plan, which allows 1,000 files stored a day.
+const PER_DAY = 300;
+const FILES_PER_DAY = 800;
+const FULL = "The report service is full for today. It will go by itself tomorrow.";
+// The files of a report done this long ago are removed (its words stay), and of any report
+// nobody has touched in a year.
+const KEEP_DONE_DAYS = 90;
+const KEEP_ANY_DAYS = 365;
+const DONE = ["fixed", "released", "closed", "wontfix"];
+const KIND_NAMES = {
+  broke: "Something broke",
+  crash: "Crash or freeze",
+  slow: "Slow",
+  pages: "Pages look wrong",
+  guided: "Guided View",
+  library: "Library or files",
+  details: "Wrong details",
+  hard: "Hard to use",
+  bugs: "It bugs me",
+  idea: "An idea",
+};
 const STATUSES = {
   new: "Sent",
   looking: "Looking into it",
@@ -26,27 +50,30 @@ const STATUSES = {
 };
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     try {
-      return await route(req, env);
+      return await route(req, env, ctx);
     } catch (e) {
       if (e instanceof Response) return e;
       console.error(e);
       return json({ error: "Something went wrong on the report service." }, 500);
     }
   },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(cleanup(env));
+  },
 };
 
-async function route(req, env) {
+async function route(req, env, ctx) {
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean);
   if (parts[0] === "api" && parts[1] === "reports") {
-    if (parts.length === 2 && req.method === "POST") return create(req, env);
+    if (parts.length === 2 && req.method === "POST") return create(req, env, ctx, url);
     const id = Number(parts[2]);
     if (!Number.isInteger(id)) return json({ error: "No such report." }, 404);
     const report = await owned(req, env, id);
     if (parts.length === 3 && req.method === "GET") return json(await view(env, report));
-    if (parts.length === 4 && parts[3] === "messages" && req.method === "POST") return answer(req, env, report);
+    if (parts.length === 4 && parts[3] === "messages" && req.method === "POST") return answer(req, env, ctx, url, report);
   }
   if (parts[0] === "admin") return admin(req, env, parts.slice(1), url);
   return json({ error: "Not here." }, 404);
@@ -54,14 +81,16 @@ async function route(req, env) {
 
 // ---------- the app's side ----------
 
-async function create(req, env) {
+async function create(req, env, ctx, url) {
   const body = await readBody(req);
   const sender = await hash((req.headers.get("CF-Connecting-IP") ?? "unknown") + (env.SALT ?? "aion"));
   const hourAgo = Date.now() - 3600_000;
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE sender = ? AND created > ?").bind(sender, hourAgo).first();
-  if ((recent?.n ?? 0) >= PER_HOUR) return json({ error: "That's a lot of reports in an hour. Try again a little later." }, 429);
+  if ((recent?.n ?? 0) >= PER_HOUR) return json({ error: "That's a lot of reports in an hour. It will go by itself a little later." }, 429);
 
   const files = cleanFiles(body.attachments);
+  const day = await today(env);
+  if (day.reports >= PER_DAY || day.files + stored(files) > FILES_PER_DAY) return json({ error: FULL }, 429);
   const token = randomToken();
   const now = Date.now();
   const { attachments, ...rest } = body;
@@ -72,14 +101,17 @@ async function create(req, env) {
     .bind(await hash(token), now, now, str(body.kind, 20), str(body.title, 200), str(body.app, 20), sender, JSON.stringify(rest))
     .first();
   await saveFiles(env, row.id, files);
+  alert(env, ctx, `New report #${row.id}`, `${KIND_NAMES[body.kind] ?? "A report"}, from AionComics ${str(body.app, 20) || "?"}`, `${url.origin}/admin/#/report/${row.id}`);
   return json({ id: row.id, token });
 }
 
-async function answer(req, env, report) {
+async function answer(req, env, ctx, url, report) {
   const body = await readBody(req);
   const text = str(body.text, 8000);
   if (!text.trim()) return json({ error: "Write something first." }, 400);
   const files = cleanFiles(body.attachments);
+  if (stored(files) && (await today(env)).files + stored(files) > FILES_PER_DAY)
+    return json({ error: "The report service can't take more files today. Send it without them, or try again tomorrow." }, 429);
   await saveFiles(env, report.id, files);
   const now = Date.now();
   await env.DB.prepare("INSERT INTO messages (report, author, text, files, at) VALUES (?, 'you', ?, ?, ?)")
@@ -88,6 +120,7 @@ async function answer(req, env, report) {
   // Answered: no longer waiting on them.
   const status = report.status === "waiting" ? "looking" : report.status;
   await env.DB.prepare("UPDATE reports SET updated = ?, status = ? WHERE id = ?").bind(now, status, report.id).run();
+  alert(env, ctx, `New message on report #${report.id}`, "They answered in AionComics.", `${url.origin}/admin/#/report/${report.id}`);
   return json(await view(env, { ...report, status }));
 }
 
@@ -121,12 +154,64 @@ function cleanFiles(list) {
   });
 }
 
+/** Files that will be stored (some only name one already sent). */
+const stored = (files) => files.filter((f) => f.data).length;
+
+/** Reports and files that came in over the last day, from everyone. */
+async function today(env) {
+  const since = Date.now() - 86400_000;
+  const got = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM reports WHERE created > ?1) AS reports,
+       (SELECT COALESCE(SUM(json_array_length(body, '$.attachments')), 0) FROM reports WHERE created > ?1) +
+       (SELECT COALESCE(SUM(json_array_length(files)), 0) FROM messages WHERE at > ?1 AND author = 'you') AS files`,
+  )
+    .bind(since)
+    .first();
+  return { reports: got?.reports ?? 0, files: got?.files ?? 0 };
+}
+
 async function saveFiles(env, id, files) {
   for (const f of files) {
     if (!f.data) continue;
     const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
     await env.FILES.put(`${id}/${f.name}`, bytes, { metadata: { type: f.type } });
   }
+}
+
+// ---------- once a day: removing files of reports long done ----------
+
+async function cleanup(env) {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    `SELECT id, body FROM reports WHERE cleared = 0 AND
+       ((status IN (${DONE.map(() => "?").join(", ")}) AND updated < ?) OR updated < ?)
+     ORDER BY updated LIMIT 100`,
+  )
+    .bind(...DONE, now - KEEP_DONE_DAYS * 86400_000, now - KEEP_ANY_DAYS * 86400_000)
+    .all();
+  // The free plan allows 1,000 removals a day: what's left waits for tomorrow.
+  let budget = 900;
+  for (const r of results) {
+    const { results: msgs } = await env.DB.prepare("SELECT files FROM messages WHERE report = ?").bind(r.id).all();
+    const names = [...(parse(r.body).attachments ?? []).map((a) => a.name), ...msgs.flatMap((m) => parse(m.files, []))];
+    if (names.length > budget) break;
+    await Promise.all(names.map((n) => env.FILES.delete(`${r.id}/${n}`)));
+    budget -= names.length;
+    await env.DB.prepare("UPDATE reports SET cleared = ? WHERE id = ?").bind(now, r.id).run();
+  }
+}
+
+// ---------- alerts on the phone (ntfy.sh) ----------
+
+/** Says that something came in, never what it says: the alert goes through ntfy.sh. */
+function alert(env, ctx, title, text, click) {
+  if (!env.NTFY_TOPIC) return;
+  const sent = fetch(`https://ntfy.sh/${encodeURIComponent(env.NTFY_TOPIC)}`, {
+    method: "POST",
+    headers: { Title: title, Click: click, Tags: "speech_balloon" },
+    body: text,
+  }).catch((e) => console.error("alert", e));
+  ctx?.waitUntil?.(sent);
 }
 
 // ---------- the maintainer's dashboard ----------
@@ -187,7 +272,7 @@ async function admin(req, env, parts, url) {
 
 async function listReports(env) {
   const { results } = await env.DB.prepare(
-    `SELECT r.id, r.status, r.version, r.kind, r.title, r.app, r.created, r.updated, r.seen, r.body,
+    `SELECT r.id, r.status, r.version, r.kind, r.title, r.app, r.created, r.updated, r.seen, r.cleared, r.body,
        (SELECT COUNT(*) FROM messages m WHERE m.report = r.id) AS messages,
        (SELECT MAX(at) FROM messages m WHERE m.report = r.id AND m.author = 'you') AS lastFromThem
      FROM reports r ORDER BY r.updated DESC LIMIT 1000`,
@@ -209,7 +294,7 @@ async function listReports(env) {
         updated: r.updated,
         messages: r.messages,
         files: (body.attachments ?? []).length,
-        picture: pictures[0]?.name ?? null,
+        picture: r.cleared ? null : (pictures[0]?.name ?? null),
         unread: !r.seen || r.seen < r.created || (r.lastFromThem ?? 0) > r.seen,
         line: Object.values(body.answers ?? {})[0] ?? "",
       };
@@ -228,6 +313,7 @@ async function reportDetail(env, r) {
     app: r.app,
     created: r.created,
     updated: r.updated,
+    cleared: r.cleared || null,
     body: parse(r.body),
     messages: results.map((m) => ({ from: m.author, text: m.text, at: m.at, files: parse(m.files, []) })),
   };

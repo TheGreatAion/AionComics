@@ -346,7 +346,7 @@ function conversation(d) {
   return `<div class="talk">${d.messages
     .map((m) => {
       const team = m.from === "team";
-      const files = (m.files ?? []).length
+      const files = (m.files ?? []).length && !d.cleared
         ? `<div class="files">${m.files.map((f) => `<a href="${fileUrl(d.id, f)}" target="_blank" rel="noopener">${icon("clip", 13)} ${esc(f)}</a>`).join("")}</div>`
         : "";
       return `<div class="say ${team ? "team" : ""}">
@@ -434,7 +434,13 @@ function drawDetail() {
           </div>
           ${facts.length ? `<div class="block"><div class="eyebrow">About it</div><div class="facts">${facts.map(([k2, v]) => `<div><span>${esc(k2)}</span><span>${esc(v)}</span></div>`).join("")}</div></div>` : ""}
         </div>
-        ${b.attachments?.length ? `<div class="block"><div class="eyebrow">What came with it</div>${cells(d)}</div>` : ""}
+        ${
+          !b.attachments?.length
+            ? ""
+            : d.cleared
+              ? `<div class="block"><div class="eyebrow">What came with it</div><p class="said">${b.attachments.length} ${b.attachments.length === 1 ? "file was" : "files were"} removed on ${esc(stamp(d.cleared))}, long after the report was done.</p></div>`
+              : `<div class="block"><div class="eyebrow">What came with it</div>${cells(d)}</div>`
+        }
         ${details(d)}
         <div class="block"><div class="eyebrow">Conversation</div>${conversation(d)}</div>
       </div>

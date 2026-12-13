@@ -43,6 +43,18 @@ npx wrangler dev
 
 Then start AionComics with `AION_REPORT_URL=http://localhost:8787`.
 
+## Alerts on your phone
+
+Install the ntfy app (Android or iPhone), subscribe to a topic name only you know, and give the service the same name:
+
+```
+npx wrangler secret put NTFY_TOPIC
+```
+
+A new report or a new message then sends an alert that opens the report in the dashboard. Alerts say only that something came in (report number, kind and app version), never what it says, since they pass through ntfy.sh. Anyone who knows the topic name can read those alerts, so make it long and random.
+
 ## Limits
 
-A report carries 30 MB of files at most (25 MB for any one), and one place can send 8 reports an hour. The free plan allows 1,000 new files and 100,000 requests a day.
+A report carries 30 MB of files at most (25 MB for any one). One place can send 8 reports an hour, and everyone together 300 reports and 800 files a day, which keeps the service inside the free plan's 1,000 new files a day. A report turned away for either reason waits in AionComics and goes by itself later.
+
+Once a day the service removes the files (pictures, clips, steps) of reports marked done more than 90 days ago, and of any report nobody has touched in a year. The words and the conversation stay.

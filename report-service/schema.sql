@@ -11,9 +11,12 @@ CREATE TABLE IF NOT EXISTS reports (
   sender TEXT NOT NULL,
   body TEXT NOT NULL,
   -- When the maintainer last read it.
-  seen INTEGER NOT NULL DEFAULT 0
+  seen INTEGER NOT NULL DEFAULT 0,
+  -- When its files were removed, long after it was done (0: still kept).
+  cleared INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS reports_sender ON reports (sender, created);
+CREATE INDEX IF NOT EXISTS reports_created ON reports (created);
 
 CREATE TABLE IF NOT EXISTS messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
