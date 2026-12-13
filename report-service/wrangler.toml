@@ -6,12 +6,12 @@ compatibility_date = "2026-12-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "aioncomics-reports"
-database_id = "PUT-THE-D1-ID-HERE"
+database_id = "f9407158-1bcb-4d31-be3b-199cdde79389"
 
 # Pictures, clips and files sent with reports.
 [[kv_namespaces]]
 binding = "FILES"
-id = "PUT-THE-KV-ID-HERE"
+id = "74f9be6d0cb742f8bf1a83c8d3469070"
 
 # The dashboard's page, fonts and icons.
 [assets]
