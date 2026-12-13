@@ -6,7 +6,8 @@
 //   POST /api/reports                  a new report        -> { id, token }
 //   GET  /api/reports/:id              where it stands     (Authorization: Bearer <token>)
 //   POST /api/reports/:id/messages     an answer           (Authorization: Bearer <token>)
-//   GET  /admin ...                    the maintainer's pages (password: the ADMIN_PASSWORD secret)
+//   /admin/                            the maintainer's dashboard (public/admin), signed in with the
+//                                      ADMIN_PASSWORD secret; its data comes from /admin/api
 
 const MOST_BODY = 45 << 20; // a report as sent: 30 MB of files, in base64, and the rest
 const MOST_FILE = 25 << 20; // one file, as stored
@@ -128,97 +129,134 @@ async function saveFiles(env, id, files) {
   }
 }
 
-// ---------- the maintainer's pages ----------
+// ---------- the maintainer's dashboard ----------
+// The page itself is in public/admin (served as it is); what it shows comes from /admin/api, for
+// whoever has signed in with the ADMIN_PASSWORD.
+
+const SESSION_DAYS = 30;
 
 async function admin(req, env, parts, url) {
-  if (!env.ADMIN_PASSWORD) return new Response("Set the ADMIN_PASSWORD secret first.", { status: 503 });
-  const auth = req.headers.get("Authorization") ?? "";
-  const [, given] = atob(auth.replace(/^Basic\s+/i, "") || "Og==").split(":");
-  if (!(await same(given ?? "", env.ADMIN_PASSWORD)))
-    return new Response("Password needed.", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="AionComics reports"' } });
+  if (parts[0] !== "api") return new Response("Not here.", { status: 404 });
+  if (!env.ADMIN_PASSWORD) return json({ error: "Set the ADMIN_PASSWORD secret first." }, 503);
+  const [, what, idText, ...rest] = parts;
 
-  if (parts.length === 0) return page("Reports", await list(env, url.searchParams.get("status")));
-  const id = Number(parts[0]);
+  if (what === "login" && req.method === "POST") {
+    const body = await readBody(req);
+    if (!(await same(str(body.password, 200), env.ADMIN_PASSWORD))) return json({ error: "That's not the password." }, 401);
+    const until = Date.now() + SESSION_DAYS * 86400_000;
+    return json({ ok: true }, 200, { "Set-Cookie": cookie(`${until}.${await sign(env, String(until))}`, SESSION_DAYS * 86400, url) });
+  }
+  if (what === "logout") return json({ ok: true }, 200, { "Set-Cookie": cookie("", 0, url) });
+  if (!(await signedIn(req, env))) return json({ error: "Sign in first." }, 401);
+
+  if (what === "me") return json({ ok: true });
+  if (what !== "reports") return json({ error: "Not here." }, 404);
+  if (!idText) return json(await listReports(env));
+
+  const id = Number(idText);
   const report = Number.isInteger(id) ? await env.DB.prepare("SELECT * FROM reports WHERE id = ?").bind(id).first() : null;
-  if (!report) return page("Not found", "<p>No such report.</p>", 404);
-  if (parts[1] === "file" && parts[2]) {
-    const got = await env.FILES.getWithMetadata(`${id}/${parts.slice(2).join("/")}`, { type: "arrayBuffer" });
+  if (!report) return json({ error: "No such report." }, 404);
+
+  if (rest[0] === "file" && rest[1]) {
+    const got = await env.FILES.getWithMetadata(`${id}/${decodeURIComponent(rest.slice(1).join("/"))}`, { type: "arrayBuffer" });
     if (!got.value) return new Response("Not found", { status: 404 });
-    return new Response(got.value, { headers: { "Content-Type": got.metadata?.type ?? "application/octet-stream" } });
+    return new Response(got.value, { headers: { "Content-Type": got.metadata?.type ?? "application/octet-stream", "Cache-Control": "private, max-age=86400" } });
+  }
+  if (req.method === "DELETE") {
+    const keys = await env.FILES.list({ prefix: `${id}/` });
+    await Promise.all(keys.keys.map((k) => env.FILES.delete(k.name)));
+    await env.DB.prepare("DELETE FROM messages WHERE report = ?").bind(id).run();
+    await env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(id).run();
+    return json({ ok: true });
   }
   if (req.method === "POST") {
-    const form = await req.formData();
+    const body = await readBody(req);
     const now = Date.now();
-    const status = STATUSES[form.get("status")] ? form.get("status") : report.status;
-    const version = str(form.get("version"), 20) || null;
-    await env.DB.prepare("UPDATE reports SET status = ?, version = ?, updated = ? WHERE id = ?").bind(status, version, now, id).run();
-    const text = str(form.get("reply"), 8000).trim();
+    const status = STATUSES[body.status] ? body.status : report.status;
+    const version = body.version === undefined ? report.version : str(body.version, 20).trim() || null;
+    const text = str(body.reply, 8000).trim();
     if (text) await env.DB.prepare("INSERT INTO messages (report, author, text, files, at) VALUES (?, 'team', ?, '[]', ?)").bind(id, text, now).run();
-    if (form.get("delete") === "yes") {
-      const keys = await env.FILES.list({ prefix: `${id}/` });
-      await Promise.all(keys.keys.map((k) => env.FILES.delete(k.name)));
-      await env.DB.prepare("DELETE FROM messages WHERE report = ?").bind(id).run();
-      await env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(id).run();
-      return Response.redirect(new URL("/admin", url).toString(), 303);
-    }
-    return Response.redirect(new URL(`/admin/${id}`, url).toString(), 303);
+    await env.DB.prepare("UPDATE reports SET status = ?, version = ?, updated = ?, seen = ? WHERE id = ?").bind(status, version, now, now, id).run();
+    return json(await reportDetail(env, { ...report, status, version, seen: now }));
   }
-  return page(`#${id} ${report.title ?? ""}`, await detail(env, report));
+  // Read: it's no longer new to you.
+  const now = Date.now();
+  await env.DB.prepare("UPDATE reports SET seen = ? WHERE id = ?").bind(now, id).run();
+  return json(await reportDetail(env, { ...report, seen: now }));
 }
 
-async function list(env, status) {
-  const q = status ? env.DB.prepare("SELECT * FROM reports WHERE status = ? ORDER BY updated DESC LIMIT 300").bind(status) : env.DB.prepare("SELECT * FROM reports ORDER BY updated DESC LIMIT 300");
-  const { results } = await q.all();
-  const filters = [["", "All"], ...Object.entries(STATUSES)].map(([k, v]) => `<a href="/admin${k ? `?status=${k}` : ""}" class="${k === (status ?? "") ? "on" : ""}">${v}</a>`).join("");
-  const rows = results
-    .map(
-      (r) =>
-        `<tr><td><a href="/admin/${r.id}">#${r.id}</a></td><td><a href="/admin/${r.id}">${esc(r.title ?? "")}</a></td><td>${esc(r.kind ?? "")}</td><td>${esc(STATUSES[r.status] ?? r.status)}</td><td>${esc(r.app ?? "")}</td><td>${when(r.updated)}</td></tr>`,
-    )
-    .join("");
-  return `<nav>${filters}</nav><table><tr><th>No.</th><th>Title</th><th>Kind</th><th>Status</th><th>App</th><th>Changed</th></tr>${rows || '<tr><td colspan="6">Nothing here.</td></tr>'}</table>`;
+async function listReports(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT r.id, r.status, r.version, r.kind, r.title, r.app, r.created, r.updated, r.seen, r.body,
+       (SELECT COUNT(*) FROM messages m WHERE m.report = r.id) AS messages,
+       (SELECT MAX(at) FROM messages m WHERE m.report = r.id AND m.author = 'you') AS lastFromThem
+     FROM reports r ORDER BY r.updated DESC LIMIT 1000`,
+  ).all();
+  return {
+    statuses: STATUSES,
+    reports: results.map((r) => {
+      const body = parse(r.body);
+      const pictures = (body.attachments ?? []).filter((a) => /\.(png|jpe?g|gif|webp)$/i.test(a.name));
+      return {
+        id: r.id,
+        status: r.status,
+        version: r.version,
+        kind: r.kind,
+        family: body.family ?? "bug",
+        title: r.title || "Untitled report",
+        app: r.app,
+        created: r.created,
+        updated: r.updated,
+        messages: r.messages,
+        files: (body.attachments ?? []).length,
+        picture: pictures[0]?.name ?? null,
+        unread: !r.seen || r.seen < r.created || (r.lastFromThem ?? 0) > r.seen,
+        line: Object.values(body.answers ?? {})[0] ?? "",
+      };
+    }),
+  };
 }
 
-async function detail(env, r) {
-  const body = JSON.parse(r.body);
-  const { results } = await env.DB.prepare("SELECT * FROM messages WHERE report = ? ORDER BY at").bind(r.id).all();
-  const files = (body.attachments ?? [])
-    .map((a) => {
-      const href = `/admin/${r.id}/file/${encodeURIComponent(a.name)}`;
-      const pic = /\.(png|jpe?g|gif|webp)$/i.test(a.name) ? `<img src="${href}" alt="">` : /\.(webm|mp4)$/i.test(a.name) ? `<video src="${href}" controls></video>` : "";
-      return `<figure>${pic}<figcaption><a href="${href}" target="_blank">${esc(a.label || a.name)}</a> ${esc(a.note ?? "")}</figcaption></figure>`;
-    })
-    .join("");
-  const thread = results
-    .map((m) => `<div class="msg ${m.author}"><b>${m.author === "team" ? "You (AionComics)" : "Them"}</b> · ${when(m.at)}<p>${esc(m.text)}</p>${JSON.parse(m.files).map((f) => `<a href="/admin/${r.id}/file/${encodeURIComponent(f)}" target="_blank">${esc(f)}</a>`).join(" ")}</div>`)
-    .join("");
-  const options = Object.entries(STATUSES).map(([k, v]) => `<option value="${k}" ${k === r.status ? "selected" : ""}>${v}</option>`).join("");
-  return `<p><a href="/admin">All reports</a></p>
-<p class="meta">${esc(body.family ?? "")} · ${esc(body.kind ?? "")} · AionComics ${esc(r.app ?? "")} · sent ${when(r.created)}</p>
-<pre>${esc(JSON.stringify({ ...body, attachments: undefined }, null, 2))}</pre>
-<div class="files">${files}</div>
-<h2>Replies</h2>${thread || "<p>None yet.</p>"}
-<form method="post">
-  <label>Status <select name="status">${options}</select></label>
-  <label>Fixed in version <input name="version" value="${esc(r.version ?? "")}" placeholder="1.6.0"></label>
-  <label>Reply <textarea name="reply" rows="5"></textarea></label>
-  <button>Save</button>
-  <label class="danger"><input type="checkbox" name="delete" value="yes"> Delete this report and its files</label>
-</form>`;
+async function reportDetail(env, r) {
+  const { results } = await env.DB.prepare("SELECT author, text, files, at FROM messages WHERE report = ? ORDER BY at").bind(r.id).all();
+  return {
+    id: r.id,
+    status: r.status,
+    version: r.version,
+    kind: r.kind,
+    title: r.title,
+    app: r.app,
+    created: r.created,
+    updated: r.updated,
+    body: parse(r.body),
+    messages: results.map((m) => ({ from: m.author, text: m.text, at: m.at, files: parse(m.files, []) })),
+  };
 }
 
-function page(title, html, status = 200) {
-  return new Response(
-    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(title)}</title>
-<style>body{font:15px/1.5 system-ui,sans-serif;margin:32px auto;max-width:1100px;padding:0 20px;background:#141414;color:#e8e8e8}a{color:#f2c230}h1{font-size:26px}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid #333}nav{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}nav a.on{color:#fff;font-weight:600}
-pre{background:#0b0b0b;padding:16px;overflow:auto;white-space:pre-wrap}.files{display:flex;flex-wrap:wrap;gap:16px}figure{margin:0;max-width:340px}figure img,figure video{max-width:340px;max-height:260px;display:block;background:#000}
-.msg{padding:12px 14px;margin:10px 0;background:#1e1e1e;border-radius:8px}.msg.team{background:#2a2614}.msg p{white-space:pre-wrap;margin:6px 0}
-form{display:grid;gap:12px;margin-top:24px;max-width:640px}label{display:grid;gap:4px}textarea,input,select{font:inherit;padding:8px;background:#0b0b0b;color:#eee;border:1px solid #444}
-button{font:inherit;padding:10px 18px;background:#f2c230;border:0;font-weight:600;cursor:pointer;justify-self:start}.danger{display:flex;gap:8px;color:#bbb}.meta{color:#999}</style>
-<h1>${esc(title)}</h1>${html}`,
-    { status, headers: { "Content-Type": "text/html; charset=utf-8" } },
-  );
+async function signedIn(req, env) {
+  const raw = (req.headers.get("Cookie") ?? "").split(/;\s*/).find((c) => c.startsWith("aion_admin="))?.slice(11) ?? "";
+  const [until, mac] = raw.split(".");
+  if (!until || !mac || Number(until) < Date.now()) return false;
+  return same(mac, await sign(env, until));
+}
+
+async function sign(env, text) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(`${env.ADMIN_PASSWORD}|${env.SALT ?? ""}`), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text));
+  return [...new Uint8Array(mac)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+
+function cookie(value, maxAge, url) {
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  return `aion_admin=${value}; Path=/admin; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
+}
+
+function parse(text, fallback = {}) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return fallback;
+  }
 }
 
 // ---------- small helpers ----------
@@ -235,10 +273,8 @@ async function readBody(req) {
   throw json({ error: "That report couldn't be read." }, 400);
 }
 
-const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json", ...headers } });
 const str = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const when = (ms) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 
 function randomToken() {
   const b = crypto.getRandomValues(new Uint8Array(24));

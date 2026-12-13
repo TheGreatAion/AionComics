@@ -9,7 +9,9 @@ CREATE TABLE IF NOT EXISTS reports (
   title TEXT,
   app TEXT,
   sender TEXT NOT NULL,
-  body TEXT NOT NULL
+  body TEXT NOT NULL,
+  -- When the maintainer last read it.
+  seen INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS reports_sender ON reports (sender, created);
 
