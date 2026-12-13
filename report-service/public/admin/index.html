@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>AionComics reports</title>
+    <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/bebas-neue-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/admin/style.css" />
+    <script>
+      document.documentElement.dataset.theme = localStorage.getItem("aion.reportsTheme") ?? "dark";
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/admin/app.js"></script>
+  </body>
+</html>
