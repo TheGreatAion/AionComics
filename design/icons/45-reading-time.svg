@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>An hourglass formed by the pages of two open books.</desc>
+  <rect x="5" y="5" width="118" height="118" rx="20" fill="#1a1b1d" stroke="#ebe5da" stroke-width="3"/>
+  <g fill="#ebe5da">
+    <path id="pages" d="M20 17Q43 16 64 27Q85 16 108 17V27Q84 26 64 36Q44 26 20 27Z
+      M22 33Q41 33 60 42V56Q39 51 22 33Z M106 33Q87 33 68 42V56Q89 51 106 33Z"/>
+    <use href="#pages" transform="rotate(180 64 64)"/>
+  </g>
+  <path d="M64 50Q65 62 82 64Q65 66 64 78Q63 66 46 64Q63 62 64 50Z" fill="#ffc254"/>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>An AC cover curls back to reveal a corner of the next page.</desc>
+  <path d="M14 7H114V121H14Z" stroke="#1a1b1d" stroke-width="5" stroke-linejoin="round" fill="#ebe5da"/>
+  <path d="M14 7H114V68Q86 107 14 121Z"/>
+  <path stroke="#ebe5da" stroke-width="2.5" fill="none" d="M16 119V9H112V119Z"/>
+  <path transform="matrix(.84 -.09 0 .80 10 4)" fill="#ebe5da" fill-rule="evenodd" d="M13 100L29 26H50L61 100H46L44 86H32L29 100Z M34 72H42L38 42Z
+    M114 55H96V47Q96 41 90 41T84 47V80Q84 86 90 86T96 80V70H114V80Q114 102 90 102T65 80V47Q65 25 90 25T114 47Z"/>
+  <path d="M106 75V112H48Z" fill="#e14e38"/>
+  <path stroke-linejoin="round" stroke="#1a1b1d" stroke-width="5" fill="#ebe5da" d="M14 121Q66 109 62 81Q102 84 114 61Q112 108 14 121Z"/>
+  <path d="M20 89L52 85L20 99Z M20 105L40 98L20 112Z" fill="#ebe5da"/>
+</svg>

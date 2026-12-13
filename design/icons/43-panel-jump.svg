@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A lightning bolt leaps from the selected comic panel.</desc>
+  <rect x="6" y="12" width="105" height="104" rx="10" stroke="#1a1b1d" stroke-width="5" fill="#ebe5da"/>
+  <path d="M14 21H102V42H14Z M14 49H102V107H14Z"/>
+  <path fill="#ebe5da" stroke="#1a1b1d" stroke-width="5" stroke-linejoin="round" d="M39 34L123 22L114 94L30 103Z"/>
+  <path d="M46 42L114 32L107 87L40 94Z"/>
+  <path fill="#ffb931" stroke="#1a1b1d" stroke-width="3.5" stroke-linejoin="round" d="M100 6L48 70L70 66L48 121L108 51L83 54Z"/>
+</svg>
