@@ -11,6 +11,8 @@
   import { lib, menu, reader, showMenu } from "$lib/state.svelte";
   import { ACTIONS, chapterName, keysFor, menuItems } from "./actions";
   import { Ctl, FIT_LABEL, type Step } from "./ctl.svelte";
+  import { live } from "./live.svelte";
+  import { reportUp } from "$lib/report/report.svelte";
   import GuidedView from "./GuidedView.svelte";
   import { chord, loadOverrides, pretty } from "./keys";
   import Lazy from "$lib/components/Lazy.svelte";
@@ -38,6 +40,10 @@
       wake();
       tick().then(() => pageBox?.focus());
     },
+  });
+  live.c = c;
+  $effect(() => () => {
+    if (live.c === c) live.c = null;
   });
   let overrides = $state(loadOverrides());
   let pageImg = $state<HTMLImageElement>();
@@ -321,7 +327,8 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (menu.open || leaving) return;
+    // A box over the reader (a report) has the keyboard.
+    if (menu.open || leaving || reportUp()) return;
     if (c.error) {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -709,7 +716,7 @@
       {/await}
     {/if}
     {#if c.overlay === "editor"}
-      <Lazy load={loadPanelEditor} props={{ c, onsaved: () => (forget(), panelsRev++) }} />
+      <Lazy load={loadPanelEditor} props={{ c, report: c.reporting, onsaved: () => (forget(), panelsRev++) }} />
     {/if}
 
     <div class="note glass" class:on={!!c.note}>{c.note}</div>

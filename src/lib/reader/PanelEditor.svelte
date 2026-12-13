@@ -1,11 +1,14 @@
 <script lang="ts">
   import { api, pageUrl, type Panel } from "$lib/api";
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { modal } from "$lib/modal";
+  import { addPanels, blobData, finishPanels } from "$lib/report/report.svelte";
   import type { Ctl } from "./ctl.svelte";
 
-  let { c, onsaved }: { c: Ctl; onsaved: () => void } = $props();
+  /** `report`: showing a report what's wrong with the page's panels; nothing is saved. */
+  let { c, onsaved, report = false }: { c: Ctl; onsaved: () => void; report?: boolean } = $props();
+  const reporting = untrack(() => report);
 
   // The page being edited stays fixed even if the reader moves underneath.
   const page = untrack(() => c.page);
@@ -33,11 +36,13 @@
     return { w: natural.w * s, h: natural.h * s };
   });
 
+  /** The panels as AionComics found them, for a report to compare with. */
+  let found: Panel[] = [];
   function load() {
     loading = true;
     api
       .pagePanels(c.id, page, c.rtl)
-      .then((p) => (panels = p))
+      .then((p) => ((panels = p), (found = structuredClone(p))))
       .catch(() => (panels = []))
       .finally(() => (loading = false));
   }
@@ -291,7 +296,39 @@
     panels = [...first.map((k) => panels[k]), ...panels.filter((_, k) => !first.includes(k))];
   }
 
+  // ---------- showing a report ----------
+  const PROBLEMS = ["Missed a panel", "Joined two panels", "Split a panel", "Wrong order", "Cuts off words", "Too close", "Wrong direction"];
+  let problems = $state<string[]>([]);
+  let sendPage = $state(false);
+  let adding = $state(false);
+  let added = false;
+  const same = (a: Panel, b: Panel) => Math.abs(a.x - b.x) < 0.012 && Math.abs(a.y - b.y) < 0.012 && Math.abs(a.w - b.w) < 0.012 && Math.abs(a.h - b.h) < 0.012;
+  /** Panels drawn or changed by you: not among those found. */
+  const yours = $derived(reporting ? panels.map((p, i) => (found.some((f) => same(f, p)) ? -1 : i)).filter((i) => i >= 0) : []);
+
+  async function addToReport() {
+    if (adding) return;
+    adding = true;
+    let picture: string | null = null;
+    if (sendPage) picture = await fetch(pageUrl(c.id, page)).then((r) => r.blob()).then(blobData).catch(() => null);
+    added = true;
+    await addPanels({
+      page,
+      aspect: natural.w && natural.h ? natural.w / natural.h : 0.7,
+      panels: $state.snapshot(panels) as Panel[],
+      found,
+      added: yours,
+      problems: [...problems],
+      picture,
+    });
+  }
+  onDestroy(() => {
+    // Closed some other way (Esc): back to the report as it was.
+    if (reporting && !added) finishPanels();
+  });
+
   async function save() {
+    if (reporting) return addToReport();
     try {
       await api.setUserPanels(c.id, page, panels);
       onsaved();
@@ -303,6 +340,12 @@
   }
 
   async function reset() {
+    if (reporting) {
+      remember();
+      panels = structuredClone(found);
+      picked = [];
+      return;
+    }
     try {
       await api.setUserPanels(c.id, page, null);
       onsaved();
@@ -343,7 +386,7 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-<div class="editor" role="dialog" aria-modal="true" tabindex="-1" aria-label="Edit panels" use:modal onpointermove={move} onpointerup={end}>
+<div class="editor" class:reporting role="dialog" aria-modal="true" tabindex="-1" aria-label={reporting ? "Show which panels are wrong" : "Edit panels"} use:modal onpointermove={move} onpointerup={end}>
   <div class="frame-wrap" bind:clientWidth={ww} bind:clientHeight={wh}>
     <div
       class="frame"
@@ -378,6 +421,7 @@
           class:shaped={!!p.poly}
           class:sel={picked.includes(i)}
           class:numbered={ordering?.includes(i)}
+          class:yours={yours.includes(i)}
           style:left="{p.x * 100}%"
           style:top="{p.y * 100}%"
           style:width="{p.w * 100}%"
@@ -446,10 +490,45 @@
         <Icon name="order" size={18} />
       </button>
       <button class="ico" title="Start over from the panels AionComics found" aria-label="Start over" onclick={reset}><Icon name="undo" size={17} /></button>
-      <button class="ico" title="Cancel (Esc)" aria-label="Cancel" onclick={() => (c.overlay = null)}><Icon name="close" size={16} /></button>
-      <button class="btn" onclick={save} disabled={loading}>{dirty ? "Save" : "Done"}</button>
+      {#if !reporting}
+        <button class="ico" title="Cancel (Esc)" aria-label="Cancel" onclick={() => (c.overlay = null)}><Icon name="close" size={16} /></button>
+        <button class="btn" onclick={save} disabled={loading}>{dirty ? "Save" : "Done"}</button>
+      {/if}
     </div>
   </div>
+
+  {#if reporting}
+    <aside class="side glass rp-glass">
+      <h3><Icon name="guided" size={18} />Report this page</h3>
+      <div class="sub">{c.info?.comic.seriesName} {c.info?.comic.label} · page {page + 1}</div>
+      <div>
+        <div class="lbl">What's wrong</div>
+        <div class="chips">
+          {#each PROBLEMS as p (p)}
+            <button class:on={problems.includes(p)} aria-pressed={problems.includes(p)} onclick={() => (problems = problems.includes(p) ? problems.filter((x) => x !== p) : [...problems, p])}>{p}</button>
+          {/each}
+        </div>
+      </div>
+      <div>
+        <div class="lbl">Show the right panels</div>
+        <div class="note"><Icon name="pointer" size={14} /><span>Drag on the art to draw a panel it missed. Fix the others the same way as editing panels; nothing is saved to the book.</span></div>
+      </div>
+      <ol class="plist">
+        {#each panels as p, i (i)}
+          <li class:yours={yours.includes(i)}><i>{i + 1}</i>{yours.includes(i) ? "Added or changed by you" : "As found"}</li>
+        {/each}
+      </ol>
+      <button class="sendpage" role="switch" aria-checked={sendPage} onclick={() => (sendPage = !sendPage)}>
+        <span>Send the page picture<small>Off: only the panel boxes are sent, never the art</small></span>
+        <span class="rp-tog" class:on={sendPage}></span>
+      </button>
+      <div class="foot">
+        <button class="link" onclick={() => (c.overlay = null)}>Cancel</button>
+        <span class="grow"></span>
+        <button class="pill" onclick={addToReport} disabled={loading || adding}><Icon name="check" size={16} />Add to report</button>
+      </div>
+    </aside>
+  {/if}
 </div>
 
 <style>
@@ -466,6 +545,152 @@
     min-height: 0;
     display: grid;
     place-items: center;
+  }
+  .reporting .frame-wrap,
+  .reporting .bar {
+    margin-right: 392px;
+  }
+  .box.yours {
+    border: 2px dashed #f2c230;
+    background: rgba(242, 194, 48, 0.12);
+  }
+  .box.yours .num {
+    background: #f2c230;
+  }
+  .side {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    bottom: 16px;
+    width: 360px;
+    padding: 22px 22px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    font-size: 14px;
+    overflow-y: auto;
+  }
+  .side h3 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .side .sub {
+    font-size: 12px;
+    color: var(--text-3);
+    margin-top: -12px;
+  }
+  .side .lbl {
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 9px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .chips button {
+    padding: 6px 11px;
+    border-radius: var(--r-full);
+    font-size: 13px;
+    background: rgb(255 255 255 / 0.07);
+    color: var(--text-2);
+  }
+  .chips button:hover {
+    color: var(--text);
+  }
+  .chips button.on {
+    background: #ececec;
+    color: #111;
+    font-weight: 500;
+  }
+  .side .note {
+    display: flex;
+    gap: 9px;
+    font-size: 13px;
+    color: var(--text-2);
+    line-height: 1.45;
+  }
+  .side .note :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--text-3);
+  }
+  .plist {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .plist li {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .plist li.yours {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--text);
+  }
+  .plist i {
+    font-style: normal;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    background: #141414;
+    color: #fff;
+    box-shadow: 0 0 0 1.5px #fff;
+  }
+  .plist .yours i {
+    background: #f2c230;
+    color: #111;
+    box-shadow: 0 0 0 1.5px #111;
+  }
+  .sendpage {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    text-align: left;
+    color: var(--text);
+  }
+  .sendpage > span:first-child {
+    flex: 1;
+  }
+  .sendpage small {
+    display: block;
+    font-size: 12px;
+    color: var(--text-3);
+    margin-top: 3px;
+    line-height: 1.4;
+  }
+  .side .foot {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .side .foot .grow {
+    flex: 1;
+  }
+  .side .pill {
+    background: #ececec;
+    color: #111;
   }
   .frame {
     position: relative;

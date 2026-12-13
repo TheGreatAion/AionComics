@@ -72,6 +72,8 @@ export class Ctl {
   /** A double-clicked point (page, and 0–1 across and down it) to zoom into once its panels load. */
   zoomAt: { page: number; x: number; y: number } | null = null;
   overlay = $state<Overlay>(null);
+  /** The panel editor is showing a report what's wrong with a page's panels, not saving them. */
+  reporting = $state(false);
   bookmarks = $state<number[]>([]);
   endCard = $state(false);
   /** At the end of a series, the book the end card offers from your pile (set by the reader). */
