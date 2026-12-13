@@ -493,7 +493,7 @@ export async function addPanels(got: { page: number; aspect: number; panels: Pan
   finishPanels();
   if (!r) return;
   const name = nextName(`panels-p${got.page + 1}`, "json");
-  const json = JSON.stringify({ page: got.page + 1, problems: got.problems, found: got.found, right: got.panels, added: got.added.map((i) => i + 1) }, null, 1);
+  const json = JSON.stringify({ page: got.page + 1, aspect: got.aspect, problems: got.problems, found: got.found, right: got.panels, added: got.added.map((i) => i + 1) }, null, 1);
   const what = got.problems.length ? got.problems.join(", ") : `${got.panels.length} panels`;
   await addAtt(
     {
