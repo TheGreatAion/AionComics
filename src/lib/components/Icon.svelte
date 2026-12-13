@@ -77,12 +77,41 @@
     keyboard: "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M8 14h8",
     storage: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
     phone: "M7 2.5h10v19H7zM11 18.5h2",
+    // Reports: kinds of problem, ways to show one, and the marking-up tools.
+    bug: "M8 9h8v6a4 4 0 0 1-8 0zM9.5 9V8a2.5 2.5 0 0 1 5 0v1M4 13h4M16 13h4M5 8l3 2M19 8l-3 2M5 19l3-2M19 19l-3-2M12 11v8",
+    crashed: "M3 4h18v13H3zM9 21h6M12 17v4M9.5 8l5 5M14.5 8l-5 5",
+    tag: "M3 12V4h8l9 9-8 8zM7.5 8h.01",
+    layout: "M3 4h18v16H3zM3 9h18M9 9v11",
+    frown: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 16.5a4.5 4.5 0 0 1 7 0M9 10h.01M15 10h.01",
+    idea: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z",
+    camera: "M3 8h4l2-3h6l2 3h4v11H3zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+    pointer: "M5 3l14 7-6.2 1.8L11 18z",
+    steps: "M10 6h10M10 12h10M10 18h10M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+    film: "M3 6h12v12H3zM15 10l6-3.5v11L15 14",
+    clip: "M20 11.5l-8.2 8.2a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L14.5 7.6",
+    drawArrow: "M5 19L19 5M10 5h9v9",
+    drawBox: "M4 6h16v12H4z",
+    drawCircle: "M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16z",
+    pen: "M3 18c3-1 4-7 7.5-7S12 17 15 16.5 18.5 9 21 8",
+    drawText: "M5 7V4h14v3M12 4v16M9 20h6",
+    drawNumber: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM10.5 9l2-1.5V16",
+    highlight: "M4 20h8M14.5 4.5l5 5L11 18H6v-5z",
+    hide: "M4 4h5v5H4zM15 4h5v5h-5zM9.5 9.5h5v5h-5zM4 15h5v5H4zM15 15h5v5h-5z",
+    crop: "M6 2v16h16M2 6h16v16",
+    redo: "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3",
+    send: "M21 3L3 10.5l7.5 3L14 21zM21 3l-10.5 10.5",
+    download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+    help: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01",
+    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+    grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
+    stop: "M7 7h10v10H7z",
+    image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01",
   } as const;
   export type IconName = keyof typeof PATHS;
 
   // Shapes with lines drawn inside them (a panel divider, the "!" of a warning, a window frame)
   // stay outlines: filled, the inside would vanish.
-  const OUTLINE = new Set<string>(["bookmarkOutline", "options", "sidebar", "editPanels", "cutPanel", "mergePanels", "alert", "maximize", "doubleRtl", "fullSize", "keyboard", "storage", "phone"]);
+  const OUTLINE = new Set<string>(["bookmarkOutline", "options", "sidebar", "editPanels", "cutPanel", "mergePanels", "alert", "maximize", "doubleRtl", "fullSize", "keyboard", "storage", "phone", "crashed", "tag", "layout", "camera", "drawBox", "image", "eye"]);
 
   // Each icon's pieces, and which are closed shapes to fill (curved ones, like a lens, stay lines).
   const PIECES = Object.fromEntries(

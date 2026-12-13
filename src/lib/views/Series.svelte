@@ -10,6 +10,7 @@
   import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
+  import { rep, startReport } from "$lib/report/report.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter, nearest } from "$lib/keynav";
   import { motionMs } from "$lib/look.svelte";
@@ -683,7 +684,18 @@
       "separator",
       // Its format, when its name gave the wrong idea. Kept in AionComics; the file isn't touched.
       formatMenu([c], name),
+      "separator",
+      { label: "Report a bug with this book…", icon: "alert", action: () => reportBook(c, name) },
     ]);
+  }
+
+  /** A report about this book: it's what the report is about, and its name goes with it if you like. */
+  function reportBook(c: ComicCard, name: string) {
+    startReport("bug");
+    if (!rep.report) return;
+    rep.report.context.book = { id: c.id, name, page: c.currentPage + 1, pages: c.numPages ?? 0, external: false };
+    rep.report.about = [{ id: "book", icon: "fitPage", label: name }];
+    rep.report.steps = [`Open ${name}`];
   }
 
   // The format list, for one book or several: "Format › Volume, Issue, … Sort automatically".

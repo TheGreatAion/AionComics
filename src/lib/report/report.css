@@ -1,0 +1,285 @@
+/* The report box and its tools. Shared by the components in this folder. */
+
+/* While a screenshot is taken, nothing of the report shows. */
+:root.rp-shooting .rp-hide-shot {
+  visibility: hidden !important;
+}
+
+.rp-steps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-3);
+  flex: none;
+}
+.rp-steps span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rp-steps i {
+  font-style: normal;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.rp-steps .done {
+  color: var(--text-2);
+}
+.rp-steps .done i {
+  background: var(--text-2);
+  color: var(--raised);
+  border-color: transparent;
+}
+.rp-steps .now {
+  color: var(--text);
+  font-weight: 600;
+}
+.rp-steps .now i {
+  background: var(--text);
+  color: var(--raised);
+  border-color: transparent;
+}
+.rp-steps b {
+  width: 18px;
+  height: 1px;
+  background: var(--line);
+  display: inline-block;
+}
+
+.rp-lbl {
+  display: block;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 9px;
+}
+.rp-lbl .fine {
+  font-weight: 400;
+  color: var(--text-3);
+  margin-left: 8px;
+  font-size: 12px;
+}
+.rp-ta {
+  display: block;
+  width: 100%;
+  resize: none;
+  line-height: 1.5;
+  min-height: 64px;
+  font-size: 14px;
+  field-sizing: content;
+  max-height: 180px;
+}
+
+.rp-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-md);
+  overflow: hidden;
+  width: fit-content;
+}
+.rp-seg button {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-2);
+  border-left: 1px solid var(--field-edge);
+}
+.rp-seg button:first-child {
+  border-left: 0;
+}
+.rp-seg button:hover:not(.on) {
+  color: var(--text);
+}
+.rp-seg button.on {
+  background: var(--text);
+  color: var(--bg);
+  font-weight: 500;
+}
+
+.rp-opts {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.rp-opt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  font-size: 14px;
+  color: var(--text-2);
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.rp-opt:first-child {
+  border-top: 0;
+}
+.rp-opt:hover {
+  color: var(--text);
+}
+.rp-opt i {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--field-edge);
+  flex: none;
+}
+.rp-opt.on {
+  color: var(--text);
+}
+.rp-opt.on i {
+  border: 5px solid var(--text);
+}
+
+.rp-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.4;
+  text-align: left;
+}
+.rp-check > i {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-sm);
+  border: 1.5px solid var(--field-edge);
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+}
+.rp-check.on {
+  color: var(--text);
+}
+.rp-check.on > i {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}
+.rp-check small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-3);
+  margin-top: 2px;
+}
+
+.rp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--field-edge);
+  border-radius: var(--r-full);
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.rp-chip button {
+  display: grid;
+  color: var(--text-3);
+  margin-right: -4px;
+}
+.rp-chip button:hover {
+  color: var(--text);
+}
+button.rp-chip:hover {
+  color: var(--text);
+}
+.rp-chip.on {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+  font-weight: 500;
+}
+.rp-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 14px;
+  padding: 9px 4px;
+}
+.rp-add:hover {
+  color: var(--text);
+}
+
+.rp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: var(--r-full);
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--field-edge);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.rp-status.you {
+  background: var(--text);
+  color: var(--bg);
+  border-color: var(--text);
+}
+.rp-status.done {
+  border-color: transparent;
+  background: rgb(var(--fg) / 0.08);
+  color: var(--text);
+}
+.rp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  display: inline-block;
+}
+
+.rp-tog {
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: rgb(var(--fg) / 0.16);
+  position: relative;
+  flex: none;
+  transition: background var(--normal);
+}
+.rp-tog::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-2);
+  transition:
+    transform var(--normal) var(--ease),
+    background var(--normal);
+}
+.rp-tog.on {
+  background: var(--text);
+}
+.rp-tog.on::after {
+  transform: translateX(18px);
+  background: var(--bg);
+}
+
+/* The reader's dark glass: light on dark whatever the theme. */
+.rp-glass {
+  --fg: 255 255 255;
+  --text: #ececec;
+  --text-2: #c4c4c4;
+  --text-3: #9a9a9a;
+  --bg: #141414;
+  --line: rgb(255 255 255 / 0.1);
+  --field-edge: rgb(255 255 255 / 0.22);
+  color: var(--text);
+}
