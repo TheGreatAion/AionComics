@@ -16,3 +16,7 @@ id = "74f9be6d0cb742f8bf1a83c8d3469070"
 # The dashboard's page, fonts and icons.
 [assets]
 directory = "./public"
+
+# Once a day: removing the files of reports long done.
+[triggers]
+crons = ["17 4 * * *"]
