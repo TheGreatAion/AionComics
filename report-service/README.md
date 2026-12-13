@@ -31,7 +31,7 @@ To try a copy of AionComics against a service without building it in, start Aion
 
 ## Reading reports
 
-Open `/admin` on the service's address and sign in with any user name and the `ADMIN_PASSWORD`. Each report shows what was sent, its pictures, clips and files, and a form to set where it stands (Looking into it, Waiting on you, Fixed, In an update with the version, and so on) and to reply. The person who sent it sees the status and replies in AionComics.
+Open `/admin/` on the service's address and sign in with the `ADMIN_PASSWORD` (you stay signed in for 30 days on that browser). Reports are listed on the left, newest activity first, with the ones you haven't read marked New; filter them by where they stand or by kind, or search. Opening one shows what was written, the steps, screenshots and clips, any panels the person fixed in Guided View drawn as boxes, their PC and recent errors. Below that you set where it stands (Looking into it, Waiting on them, Fixed, In an update and so on), fill in the version it was fixed in and reply. The person who sent it sees the status and replies in AionComics. Keys: `j` and `k` move through the list, `/` searches, Ctrl+Enter sends a reply.
 
 ## Trying it on this PC
 
