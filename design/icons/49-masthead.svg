@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>AC sits above the mountains like a title on a comic cover.</desc>
+  <defs>
+    <path id="ac" fill-rule="evenodd" clip-rule="evenodd"
+      d="M126,700L275,700L389,0L279,0L259,139L259,137L134,137L114,0L12,0ZM246,232L197,578L195,578L147,232Z M597 -10Q518 -10 476.5 35Q435 80 435 162V538Q435 620 476.5 665Q518 710 597 710Q676 710 717.5 665Q759 620 759 538V464H655V545Q655 610 600 610T545 545V154Q545 90 600 90T655 154V261H759V162Q759 80 717.5 35Q676 -10 597 -10Z"/>
+  </defs>
+  <rect x="5" y="5" width="118" height="118" fill="#ebe5da" stroke="#0d0c0b" stroke-width="5"/>
+  <circle cx="93" cy="53" r="18" fill="#d75236"/>
+  <path d="M70 49L97 46L78 50Z" fill="#ebe5da"/>
+  <path d="M11 97L33 81L48 87L80 59L88 67L102 56L117 70V117H11Z" fill="#aaa394"/>
+  <path d="M11 97L33 81L47 87L72 70L78 77L82 75L91 89L117 66V117H11Z"/>
+  <path fill="#ebe5da" d="M36 104L72 70L59 86L71 81L53 98L56 90Z M96 93L117 66L110 84Z M59 117L82 101L66 96L82 90L76 95L95 100L79 117Z"/>
+  <use href="#ac" transform="translate(42 42) scale(0.071 -0.071) translate(-385.5 -350)" fill="#0d0c0b"/>
+</svg>

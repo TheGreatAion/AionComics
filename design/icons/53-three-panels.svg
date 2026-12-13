@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
+  <title>AionComics</title>
+  <desc>A cover cut into three comic panels.</desc>
+  <rect x="5" y="5" width="118" height="118" fill="#ebe5da" stroke="#0d0c0b" stroke-width="5"/>
+  <g transform="translate(11 11) scale(1.06)">
+    <rect width="100" height="100" fill="#ebe5da"/>
+    <circle cx="73" cy="26" r="18" fill="#d75236"/>
+    <path fill="#ebe5da" d="M40 22L74 19L56 23Z M78 32L100 27V30Z"/>
+    <path d="M0 54L22 38L48 50L67 34L81 49L100 38V100H0Z" fill="#aaa394"/>
+    <path d="M0 69L35 29L58 56L65 53L76 66L100 42V100H0Z"/>
+    <path fill="#ebe5da" d="M5 71L35 29L22 55L35 43L25 63L44 47L37 62L10 80L20 60Z M76 76L100 42L88 66L93 65Z"/>
+    <path d="M0 71L39 66L57 75L100 65V100H0Z"/>
+    <path fill="#ebe5da" d="M23 100L64 77L44 72L64 62L54 71L76 75L47 100Z"/>
+    <path d="M4 20Q13 17 18 23Q21 15 32 14Q22 19 19 29Q13 22 4 20Z M23 6L30 8L38 4L30 12Z"/>
+  </g>
+  <path fill="#0d0c0b" d="M11 81L53 72V11H61V70L117 58V66L11 89Z"/>
+  <path fill="#ebe5da" d="M11 83L55 73.5V11H59V72.6L117 60V64L11 87Z"/>
+</svg>
