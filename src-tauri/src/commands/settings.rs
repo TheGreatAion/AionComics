@@ -90,42 +90,6 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
     Ok(())
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Storage {
-    /// Covers and collection backgrounds kept for library browsing.
-    prints: u64,
-    /// CBR page lists and Comic Vine answers.
-    lists: u64,
-}
-
-pub(crate) fn dir_size(dir: &Path) -> u64 {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| match e.file_type() {
-            Ok(t) if t.is_dir() => dir_size(&e.path()),
-            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
-        })
-        .sum()
-}
-
-/// How much room AionComics' cache takes, by kind.
-#[tauri::command]
-pub(crate) async fn storage(state: State<'_, Shared>) -> CmdResult<Storage> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let cache = state.thumbs_dir.parent().unwrap_or(&state.thumbs_dir).to_path_buf();
-        Storage {
-            prints: dir_size(&state.thumbs_dir),
-            lists: dir_size(&cache.join("listings")) + dir_size(&cache.join("comicvine")),
-        }
-    })
-    .await
-    .map_err(err)
-}
-
 /// Show the folder with the library database and backups in Explorer.
 #[tauri::command]
 pub(crate) fn open_data_folder(state: State<Shared>) -> CmdResult<()> {

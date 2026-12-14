@@ -230,6 +230,7 @@ impl PageCache {
         true
     }
 
+    #[cfg(test)]
     pub fn has_session(&self, id: i64) -> bool {
         self.inner.lock().unwrap().sessions.contains_key(&id)
     }

@@ -1085,7 +1085,6 @@ pub fn run() {
             commands::comicvine::comic_meta,
             commands::comicvine::casts,
             commands::settings::set_options,
-            commands::settings::storage,
             commands::settings::open_data_folder,
             commands::comicvine::edit_comic_meta,
             commands::comicvine::cv_status,

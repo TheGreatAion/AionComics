@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings, type Storage } from "$lib/api";
+  import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings } from "$lib/api";
   import { files } from "$lib/files.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
@@ -29,7 +29,6 @@
   // The backup you've asked to restore, waiting for a yes.
   let confirming = $state<string | null>(null);
   let showAll = $state(false);
-  let storage = $state<Storage | null>(null);
   let version = $state("");
   // Books taken off Continue reading, to put back.
   let taken = $state<ComicCard[]>([]);
@@ -119,9 +118,6 @@
     getVersion().then((v) => (version = v));
   });
   $effect(() => {
-    if (shown === "storage") api.storage().then((v) => (storage = v));
-  });
-  $effect(() => {
     // Here to add a Comic Vine key: that section. From the gear's dot: the update.
     if (files.toDetails) {
       files.toDetails = false;
@@ -145,7 +141,6 @@
     { id: "details", icon: "fetch", name: "Comic Vine" },
     { id: "updates", icon: "update", name: "Updates" },
     { id: "remote", icon: "phone", name: "Other devices" },
-    { id: "storage", icon: "storage", name: "Storage" },
     { id: "backups", icon: "undo", name: "Backups" },
     { id: "help", icon: "help", name: "Help & feedback" },
   ];
@@ -280,17 +275,6 @@
       cvBusy = false;
     }
   }
-
-  // ---------- storage ----------
-  const used = $derived(storage ? storage.prints + storage.lists : 0);
-  const PARTS = $derived(
-    storage
-      ? [
-          { label: "Covers and collection backgrounds", bytes: storage.prints, shade: 1 },
-          { label: "Book lists and Comic Vine details", bytes: storage.lists, shade: 0.45 },
-        ]
-      : [],
-  );
 
   // ---------- backups ----------
   async function backupNow() {
@@ -787,27 +771,6 @@
               <p class="hint">If Windows asks whether AionComics may use your network, choose Allow.</p>
             {/if}
           </section>
-
-          <section class:shown={shown === "storage"}>
-            <div class="caption">Storage</div>
-            <div class="meter big">
-              <div class="used">
-                <b>{storage ? bytes(used) : "…"}</b>
-                <span class="fine">kept for covers and library details</span>
-              </div>
-              <div class="bar stack">
-                {#each PARTS as p (p.label)}
-                  {#if p.bytes}<i style:flex-grow={p.bytes} style:opacity={p.shade}></i>{/if}
-                {/each}
-              </div>
-              <div class="legend fine">
-                {#each PARTS as p (p.label)}
-                  <span><b style:opacity={p.shade}></b>{p.label} {bytes(p.bytes)}</span>
-                {/each}
-              </div>
-            </div>
-            <p class="hint">Book pages load directly into memory while you read and are released when you close the book, so nothing piles up on your drive.</p>
-          </section>
         </div>
       </div>
 
@@ -1285,7 +1248,7 @@
     font-size: var(--u-fine);
   }
 
-  /* Bars: Comic Vine's matching, and what the cache holds. */
+  /* Bar: Comic Vine's matching progress. */
   .meter {
     display: grid;
     gap: 10px;
@@ -1310,52 +1273,6 @@
     display: block;
     height: 100%;
     background: var(--text);
-  }
-  .bar.stack {
-    height: 14px;
-    gap: 2px;
-    background: none;
-  }
-  .bar.stack i {
-    flex-basis: 0;
-    min-width: 3px;
-  }
-  .bar.stack i:first-child {
-    border-radius: var(--r-sm) 0 0 var(--r-sm);
-  }
-  .bar.stack i:last-child {
-    border-radius: 0 var(--r-sm) var(--r-sm) 0;
-  }
-  .used {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-  }
-  .used b {
-    font: 400 var(--t-mid)/0.95 var(--display);
-    letter-spacing: 0.02em;
-  }
-  .used span {
-    font-size: 12px;
-    color: var(--text-3);
-  }
-  .legend {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 22px;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  .legend span {
-    white-space: nowrap;
-  }
-  .legend b {
-    display: inline-block;
-    width: 9px;
-    height: 9px;
-    border-radius: var(--r-xs);
-    background: var(--text);
-    margin-right: 7px;
   }
 
   .keyfield {
