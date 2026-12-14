@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#ebe5da">
+  <title>AionComics</title>
+  <desc>The backs of three hares flow into the C, leaving an A between their heads.</desc>
+  <defs>
+    <g id="hare" fill="#1a1b1d">
+      <path d="M235 315Q215 275 181 298L159 318Q174 340 208 334Q208 347 198 355L184 350Q171 347 184 359L202 373C236 399 339 425 398 341L358 333Q323 353 301 354Q257 370 235 315Z"/>
+      <path d="M293 363C262 334 302 320 304 357Z"/>
+      <path fill="#ebe5da" d="M203 334Q216 329 221 319Q219 348 250 363Q221 361 203 334Z M179 312Q194 292 208 307Q194 323 179 312Z M255 369Q298 393 346 354Q296 411 255 369Z"/>
+    </g>
+    <path id="paw" fill="#ebe5da" d="M205 351Q168 333 172 354Q178 372 228 385L223 366Z"/>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="25" stroke="#1a1b1d" stroke-width="4"/>
+  <g fill="#1a1b1d" transform="translate(65 64) scale(0.313) translate(-272 -274)">
+    <path d="M432 205A174 174 0 1 0 432 343L378 320A115 115 0 1 1 378 228Z"/>
+    <use href="#paw"/>
+    <use href="#paw" transform="rotate(120 272 274)"/>
+    <use href="#hare"/>
+    <use href="#hare" transform="rotate(120 272 274)"/>
+    <use href="#hare" transform="rotate(240 272 274)"/>
+    <path d="M211 309Q229 244 263 207H281Q315 244 333 309L325 327H301L291 299H253L243 327H221Z"/>
+    <path fill="#ebe5da" d="M255 272L272 227L289 272Z M219 308Q233 256 260 224Q242 274 219 308Z M325 308Q311 256 284 224Q302 274 325 308Z M242 286Q272 272 302 286Q272 299 242 286Z"/>
+  </g>
+</svg>
