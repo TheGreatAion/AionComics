@@ -48,7 +48,7 @@ pub(crate) async fn cv_set_key(state: State<'_, Shared>, key: String) -> CmdResu
             let probe = cv::Client::new(&std::env::temp_dir(), Some(key.clone()));
             probe.get("search", &[("resources", "volume".into()), ("query", "batman".into()), ("limit", "1".into())], 0, false)?;
         }
-        db::set_setting(&state.conn.lock().unwrap(), "cv_api_key", &key)?;
+        secrets::set_key(&state.data_dir, &key)?;
         state.comicvine.set_key(Some(key));
         Ok(())
     })

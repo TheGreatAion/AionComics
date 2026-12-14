@@ -94,11 +94,23 @@
   }
   // ---------- other devices ----------
   let remoteSt = $state<RemoteStatus | null>(null);
+  let selectedAddress = $state("");
   let remoteBusy = $state(false);
   let remoteError = $state("");
   $effect(() => {
     if (shown !== "remote") return;
-    api.remoteStatus().then((v) => (remoteSt = v)).catch(() => {});
+    let disposed = false;
+    const refresh = async () => {
+      if (remoteBusy) return;
+      const status = await api.remoteStatus().catch(() => null);
+      if (disposed || !status || remoteBusy) return;
+      remoteSt = status;
+      if (status.address || !status.addresses.includes(selectedAddress))
+        selectedAddress = status.address ?? status.addresses[0] ?? "";
+    };
+    void refresh();
+    const timer = setInterval(refresh, 5000);
+    return () => { disposed = true; clearInterval(timer); };
   });
   async function remoteDo(change: () => Promise<RemoteStatus>) {
     if (remoteBusy) return;
@@ -740,35 +752,36 @@
           <section class:shown={shown === "remote"}>
             <div class="caption">Other devices</div>
             <div class="row">
-              <div class="lbl">Read on another device<small>A phone, tablet or another computer, in its web browser, while AionComics is open here</small></div>
-              {@render toggle(!!remoteSt?.on, () => remoteDo(() => api.setRemote(!remoteSt?.on)), "Read on another device")}
+              <div class="lbl">Network address<small>Choose the one network to share with. Tailscale works away from home.</small></div>
+              <select aria-label="Network address" class="network" bind:value={selectedAddress} disabled={remoteBusy || !!remoteSt?.on}>
+                {#each remoteSt?.addresses ?? [] as ip}
+                  <option value={ip}>{ip.startsWith("100.") ? "Tailscale" : "Local"} · {ip}</option>
+                {:else}
+                  <option value="">No network available</option>
+                {/each}
+              </select>
+            </div>
+            <div class="row">
+              <div class="lbl">Read on another device<small>Share your library until you turn this off or close AionComics.</small></div>
+              {@render toggle(!!remoteSt?.on, () => remoteDo(() => api.setRemote(!remoteSt?.on, selectedAddress)), "Read on another device")}
             </div>
             {#if remoteError || remoteSt?.problem}<p class="err"><Icon name="alert" size={14} />{remoteError || remoteSt?.problem}</p>{/if}
             {#if remoteSt?.on}
-              {#each [{ url: remoteSt.home, qr: remoteSt.homeQr, name: "On your home Wi-Fi", note: "Scan the square with the device's camera, or type the address" }, { url: remoteSt.away, qr: remoteSt.awayQr, name: "Anywhere, through Tailscale", note: "Works away from home too, on devices signed in to your Tailscale" }] as a (a.name)}
-                {#if a.url}
-                  <div class="row addr">
-                    <div class="qr">{@html a.qr}</div>
-                    <div class="lbl">{a.name}<small>{a.note}</small><span class="addr-url">{a.url}</span></div>
-                  </div>
-                {/if}
-              {/each}
-              {#if !remoteSt.home && !remoteSt.away}
-                <p class="hint">This PC isn't on a network right now. Its address shows here once it is.</p>
-              {/if}
+              <div class="row addr">
+                <div class="qr">{@html remoteSt.qr ?? ""}</div>
+                <div class="lbl">Open on your device<small>Scan with your camera or enter this address.</small><span class="addr-url">{remoteSt.url}</span></div>
+              </div>
+              <p class="hint">This PC uses its own certificate. Before entering the code, compare the browser’s SHA-256 certificate fingerprint with the one below. If you can’t verify it, stop.</p>
+              <div class="addr-url fingerprint">{remoteSt.fingerprint}</div>
               <div class="row">
-                <div class="lbl">Code to get in<small>{deviceCount(remoteSt.devices)} · each device types it once</small></div>
+                <div class="lbl">One-time code<small>{deviceCount(remoteSt.devices)} · code expires in 10 minutes. Devices stay signed in for up to 24 hours.</small></div>
                 <div class="ctl">
                   <span class="pin">{remoteSt.code}</span>
-                  <button class="ico" title="New code: every device has to type it again" aria-label="New code" disabled={remoteBusy} onclick={() => remoteDo(api.newRemoteCode)}>
+                  <button class="ico" title="Sign out all devices and get a new code" aria-label="Sign out all devices and get a new code" disabled={remoteBusy} onclick={() => remoteDo(api.newRemoteCode)}>
                     <Icon name="rescan" size={16} />
                   </button>
                 </div>
               </div>
-              {#if !remoteSt.away}
-                <p class="hint">To read away from home too, install Tailscale on this PC and on the device, signed in to the same account. A second address then shows here.</p>
-              {/if}
-              <p class="hint">If Windows asks whether AionComics may use your network, choose Allow.</p>
             {/if}
           </section>
         </div>
@@ -1365,6 +1378,14 @@
     width: 100%;
     height: 100%;
   }
+  .network {
+    background: var(--bg);
+    color: inherit;
+    font: inherit;
+    padding: 6px;
+    max-width: 55%;
+  }
+  .fingerprint { overflow-wrap: anywhere; }
   .addr-url {
     display: block;
     margin-top: 10px;

@@ -52,7 +52,7 @@
       />
     </label>
     {#if problem}<p class="problem">{problem}</p>{/if}
-    <p class="fine note">You only type it once on each device.</p>
+    <p class="fine note">Use a new code for each device. Closing AionComics signs you out.</p>
   {/if}
 </div>
 

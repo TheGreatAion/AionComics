@@ -60,6 +60,16 @@ pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
     Ok(settings)
 }
 
+pub(crate) fn reader_settings(state: State<Shared>) -> CmdResult<serde_json::Value> {
+    let conn = state.read();
+    Ok(serde_json::json!({
+        "libraryRoot": db::get_setting(&conn, "library_root").map_err(err)?.map(|_| "library"),
+        "scanning": state.scanning.load(Ordering::SeqCst),
+        "options": Options::load(&conn),
+        "testHome": false,
+    }))
+}
+
 /// Save the Settings page's choices, and act on the ones that change something now.
 #[tauri::command(async)]
 pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options) -> CmdResult<()> {
@@ -238,12 +248,11 @@ pub(crate) fn remote_status(state: State<Shared>) -> CmdResult<remote::Status> {
     remote::status(&state.conn.lock().unwrap(), None).map_err(err)
 }
 
-/// Switch reading from another device on or off; it stays that way across restarts.
+/// Share only on the selected adapter until switched off or the app closes.
 #[tauri::command(async)]
-pub(crate) fn set_remote(app: AppHandle, state: State<Shared>, on: bool) -> CmdResult<remote::Status> {
+pub(crate) fn set_remote(app: AppHandle, state: State<Shared>, on: bool, address: Option<String>) -> CmdResult<remote::Status> {
     let conn = state.conn.lock().unwrap();
-    db::set_setting(&conn, remote::SETTING, if on { "1" } else { "0" }).map_err(err)?;
-    let problem = if on { remote::start(&app, &conn).err().map(|e| e.to_string()) } else { remote::stop(); None };
+    let problem = if on { remote::start(&app, &conn, address.as_deref()).err().map(|e| e.to_string()) } else { remote::stop(); None };
     remote::status(&conn, problem).map_err(err)
 }
 
@@ -251,6 +260,6 @@ pub(crate) fn set_remote(app: AppHandle, state: State<Shared>, on: bool) -> CmdR
 #[tauri::command(async)]
 pub(crate) fn new_remote_code(state: State<Shared>) -> CmdResult<remote::Status> {
     let conn = state.conn.lock().unwrap();
-    remote::new_code(&conn).map_err(err)?;
+    remote::new_code().map_err(err)?;
     remote::status(&conn, None).map_err(err)
 }

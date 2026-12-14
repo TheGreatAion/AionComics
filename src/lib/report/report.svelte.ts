@@ -86,7 +86,7 @@ export type Report = {
   email?: string;
   context: Context;
   /** From the service, once sent. */
-  remote?: { id: number | string; token: string };
+  remote?: { id: number | string };
   server?: Server;
   sentAt?: number;
   queued?: string | null;
@@ -553,7 +553,7 @@ export function items(r: Report, d: Diagnostics | null): Item[] {
     key: "system",
     label: d ? `AionComics ${d.version} and ${d.windows.replace(/ \(.*$/, "")}` : "AionComics and Windows versions",
     sub: `Screen ${r.context.screen}${d ? ` · ${d.books.toLocaleString()} books` : ""}`,
-    on: inc("system"),
+    on: inc("system", false),
     peek: () => JSON.stringify(system(r, d), null, 2),
   });
   if (r.context.reader)
@@ -587,8 +587,8 @@ export function items(r: Report, d: Diagnostics | null): Item[] {
     out.push({
       key: "errors",
       label: "Recent errors",
-      sub: `${errs} from lately, names of your folders removed`,
-      on: inc("errors"),
+      sub: `${errs} recent errors. Review before sending`,
+      on: inc("errors", false),
       peek: () => errorLines(r, d).join("\n\n"),
     });
   return out;
@@ -684,14 +684,14 @@ export function markdown(p: ReturnType<typeof payload>) {
   return out.join("\n");
 }
 
-export async function sendReport() {
+export async function sendReport(reviewed: ReturnType<typeof payload>) {
   const r = rep.report;
   if (!r || rep.busy) return;
   rep.busy = true;
   rep.trouble = "";
   try {
     await call("report_save", { report: $state.snapshot(r) });
-    const sent = await call<Report>("report_send", { id: r.id, payload: payload(r, rep.diag) });
+    const sent = await call<Report>("report_send", { id: r.id, payload: reviewed });
     rep.report = null;
     await loadList();
     rep.thread = sent;
