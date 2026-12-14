@@ -43,6 +43,10 @@ export function report(what: unknown) {
 
 /** On another device: whether it's in yet, and typing the code to get in. */
 export const door = {
+  logout: async () => {
+    await call("logout", {});
+    location.reload();
+  },
   check: async () => {
     const res = await fetch("/api/hello", { cache: "no-store" });
     gate.locked = res.status === 401;
@@ -860,20 +864,18 @@ export const api = {
   dismissBackfill: (seriesId: number) => call<void>("dismiss_backfill", { seriesId }),
   reveal: (id: number) => call<void>("reveal", { id }),
   remoteStatus: () => call<RemoteStatus>("remote_status"),
-  setRemote: (on: boolean) => call<RemoteStatus>("set_remote", { on }),
+  setRemote: (on: boolean, address: string) => call<RemoteStatus>("set_remote", { on, address }),
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
 };
 
 /** Reading from another device, as Settings shows it. */
 export interface RemoteStatus {
   on: boolean;
-  /** "http://192.168.1.20:8642": on the same Wi-Fi. */
-  home: string | null;
-  /** Through Tailscale: works away from home too. */
-  away: string | null;
-  /** Square codes for a phone's camera (SVG). */
-  homeQr: string | null;
-  awayQr: string | null;
+  addresses: string[];
+  address: string | null;
+  url: string | null;
+  qr: string | null;
+  fingerprint: string | null;
   code: string;
   devices: number;
   problem: string | null;

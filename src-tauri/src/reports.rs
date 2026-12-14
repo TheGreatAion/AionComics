@@ -17,11 +17,42 @@ const MOST_FILE: u64 = 25 << 20;
 const FILE_TYPES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "mp4", "webm", "mkv", "mov", "txt", "log", "json"];
 
 fn service() -> Option<String> {
-    std::env::var("AION_REPORT_URL")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| (!REPORT_URL.is_empty()).then(|| REPORT_URL.to_string()))
-        .map(|s| s.trim().trim_end_matches('/').to_string())
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("AION_REPORT_URL") {
+        let url = url.trim().trim_end_matches('/');
+        if !url.is_empty() {
+            let parsed = tauri::Url::parse(url).ok()?;
+            return (parsed.scheme() == "http" && matches!(parsed.host_str(),Some("127.0.0.1" | "localhost" | "[::1]"))
+                && parsed.origin().ascii_serialization() == url).then(|| url.to_string());
+        }
+    }
+    Some(REPORT_URL.to_string())
+}
+
+fn bound_service(report: &serde_json::Value) -> CmdResult<String> {
+    let endpoint = service().ok_or("Sending is unavailable.")?;
+    if report["service"].as_str().unwrap_or(REPORT_URL) != endpoint {
+        return Err("This report belongs to a different service.".into());
+    }
+    Ok(endpoint)
+}
+
+fn public_report(mut report: serde_json::Value) -> serde_json::Value {
+    if let Some(remote) = report["remote"].as_object_mut() {
+        remote.remove("token");
+        remote.remove("protected");
+    }
+    report
+}
+
+fn protect_token(report: &mut serde_json::Value) -> CmdResult<()> {
+    if let Some(token) = report["remote"]["token"].as_str() {
+        let sealed = B64.encode(secrets::seal(token.as_bytes()).map_err(err)?);
+        let remote = report["remote"].as_object_mut().unwrap();
+        remote.remove("token");
+        remote.insert("protected".into(), sealed.into());
+    }
+    Ok(())
 }
 
 fn folder(state: &AppState) -> PathBuf {
@@ -67,7 +98,11 @@ fn mime(name: &str) -> &'static str {
 }
 
 fn read_report(dir: &Path) -> Option<serde_json::Value> {
-    serde_json::from_slice(&std::fs::read(dir.join("report.json")).ok()?).ok()
+    let mut report: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("report.json")).ok()?).ok()?;
+    if report["remote"]["token"].is_string() && protect_token(&mut report).is_ok() {
+        let _ = write_report(dir, &report);
+    }
+    Some(report)
 }
 
 fn write_report(dir: &Path, report: &serde_json::Value) -> CmdResult<()> {
@@ -97,9 +132,15 @@ fn private_paths(state: &AppState) -> Vec<(String, &'static str)> {
     out
 }
 
+pub(crate) fn redact_credentials(text: &str) -> String {
+    static SECRET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(||
+        regex::Regex::new(r"(?i)(?:api[_-]?key|token|password|aion_key|aion_admin)\s*(?:=|:|%3d)\s*[^\s&#,;]+|bearer\s+[^\s,;]+").unwrap());
+    SECRET.replace_all(text, "[redacted]").into_owned()
+}
+
 /// Takes your folders and Windows user name out of a piece of text, whichever way its slashes go.
 fn scrub_text(text: &str, paths: &[(String, &'static str)]) -> String {
-    let mut text = text.to_string();
+    let mut text = redact_credentials(text);
     for (p, as_) in paths {
         let pattern = regex::escape(p).replace(r"\\", r"[\\/]+");
         if let Ok(re) = regex::Regex::new(&format!("(?i){pattern}")) {
@@ -113,13 +154,23 @@ fn scrub(v: &mut serde_json::Value, paths: &[(String, &'static str)]) {
     match v {
         serde_json::Value::String(s) => *s = scrub_text(s, paths),
         serde_json::Value::Array(a) => a.iter_mut().for_each(|x| scrub(x, paths)),
-        serde_json::Value::Object(o) => o.values_mut().for_each(|x| scrub(x, paths)),
+        serde_json::Value::Object(o) => {
+            for (k, value) in o {
+                match k.to_ascii_lowercase().as_str() {
+                    "api_key" | "apikey" | "cv_api_key" | "access_token" | "authorization" | "password" | "token" | "cookie" => {
+                        *value = "[redacted]".into();
+                    }
+                    _ => scrub(value, paths),
+                }
+            }
+        }
         _ => {}
     }
 }
 
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(90))
         .user_agent(&format!("AionComics/{}", env!("CARGO_PKG_VERSION")))
@@ -144,19 +195,46 @@ fn ask(req: ureq::Request, body: Option<&serde_json::Value>) -> Result<serde_jso
     }
 }
 
+fn cleaned_file(dir: &Path, name: &str, paths: &[(String, &'static str)]) -> CmdResult<Vec<u8>> {
+    let path = dir.join(clean_name(name));
+    let ext = ext_of(name);
+    if !FILE_TYPES.contains(&ext.as_str()) || std::fs::metadata(&path).map_err(err)?.len() > MOST_FILE {
+        return Err("Choose a supported attachment up to 25 MB.".into());
+    }
+    let bytes = std::fs::read(path).map_err(err)?;
+    if matches!(ext.as_str(),"txt"|"log"|"json") {
+        if bytes.len() > 512 * 1024 { return Err("Text attachments can be up to 512 KB.".into()); }
+        let text = std::str::from_utf8(&bytes).map_err(|_| "Save text files as UTF-8.")?;
+        if ext == "json" {
+            let mut value = serde_json::from_str(text).map_err(|_| "That JSON file couldn't be read.")?;
+            scrub(&mut value,paths);
+            return serde_json::to_vec(&value).map_err(err);
+        }
+        return Ok(scrub_text(text,paths).into_bytes());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command(async)]
+pub(crate) fn report_preview(state: State<Shared>, mut payload: serde_json::Value) -> serde_json::Value {
+    scrub(&mut payload, &private_paths(&state));
+    payload
+}
+
 /// The files a payload names (from a report's files folder, `dir`), read in and added to it, under the size limit.
-fn with_files(dir: &Path, list: &serde_json::Value) -> CmdResult<Vec<serde_json::Value>> {
+fn with_files(dir: &Path, list: &serde_json::Value, paths: &[(String, &'static str)]) -> CmdResult<Vec<serde_json::Value>> {
     let mut total = 0;
     let mut out = Vec::new();
     for a in list.as_array().into_iter().flatten() {
         let Some(name) = a["name"].as_str() else { continue };
-        let path = dir.join(clean_name(name));
-        let bytes = std::fs::read(&path).map_err(|_| format!("{name} is no longer with the report."))?;
+        if out.len() >= 12 { return Err("Choose up to 12 attachments.".into()); }
+        let bytes = cleaned_file(dir,name,paths)?;
         total += bytes.len() as u64;
         if total > MOST_SENT {
             return Err("That's too much to send at once (30 MB at most). Leave out a clip or a file.".into());
         }
         let mut a = a.clone();
+        scrub(&mut a, paths);
         a["type"] = mime(name).into();
         a["data"] = B64.encode(&bytes).into();
         out.push(a);
@@ -172,7 +250,7 @@ pub(crate) fn report_list(state: State<Shared>) -> Vec<serde_json::Value> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| read_report(&e.path()))
+        .filter_map(|e| read_report(&e.path()).map(public_report))
         .collect();
     list.sort_by_key(|r| std::cmp::Reverse(r["updatedAt"].as_i64().unwrap_or(0)));
     list
@@ -183,9 +261,13 @@ pub(crate) fn report_save(state: State<Shared>, report: serde_json::Value) -> Cm
     let id = report["id"].as_str().unwrap_or_default().to_string();
     let dir = report_dir(&state, &id)?;
     let mut report = report;
+    if let Some(obj) = report.as_object_mut() {
+        obj.remove("remote");
+        obj.remove("service");
+    }
     // What the service said stays as it was: only sending and asking it change those.
     if let Some(kept) = read_report(&dir) {
-        for k in ["remote", "server", "sentAt", "queued", "payload"] {
+        for k in ["service", "remote", "server", "sentAt", "queued", "payload"] {
             if !kept[k].is_null() {
                 report[k] = kept[k].clone();
             }
@@ -197,7 +279,7 @@ pub(crate) fn report_save(state: State<Shared>, report: serde_json::Value) -> Cm
     }
     report["updatedAt"] = (scan::now() * 1000).into();
     write_report(&dir, &report)?;
-    Ok(report)
+    Ok(public_report(report))
 }
 
 #[tauri::command(async)]
@@ -282,6 +364,7 @@ pub(crate) fn report_export(state: State<Shared>, id: String, path: String, text
     let dir = report_dir(&state, &id)?;
     let paths = private_paths(&state);
     let mut payload = payload;
+    let originals = payload["attachments"].clone();
     scrub(&mut payload, &paths);
     let mut z = zip::ZipWriter::new(std::fs::File::create(&path).map_err(err)?);
     let opts = zip::write::SimpleFileOptions::default();
@@ -289,12 +372,11 @@ pub(crate) fn report_export(state: State<Shared>, id: String, path: String, text
     z.write_all(scrub_text(&text, &paths).as_bytes()).map_err(err)?;
     z.start_file("report.json", opts).map_err(err)?;
     z.write_all(&serde_json::to_vec_pretty(&payload).map_err(err)?).map_err(err)?;
-    for a in payload["attachments"].as_array().into_iter().flatten() {
+    for a in originals.as_array().into_iter().flatten() {
         let Some(name) = a["name"].as_str() else { continue };
-        if let Ok(bytes) = std::fs::read(dir.join("files").join(clean_name(name))) {
-            z.start_file(format!("files/{}", clean_name(name)), opts).map_err(err)?;
-            z.write_all(&bytes).map_err(err)?;
-        }
+        let bytes = cleaned_file(&dir.join("files"), name, &paths)?;
+        z.start_file(format!("files/{}", clean_name(&scrub_text(name, &paths))), opts).map_err(err)?;
+        z.write_all(&bytes).map_err(err)?;
     }
     z.finish().map_err(err)?;
     Ok(())
@@ -400,76 +482,36 @@ pub(crate) fn report_crash_seen(state: State<Shared>, at: i64) -> CmdResult<()> 
 
 // ---------- a picture of the window ----------
 
-/// The window as it is on screen, as a PNG data address. Whatever is over AionComics is in it too,
-/// so the window is brought to the front first.
+/// Capture only the webview surface, even when another window covers it.
 #[tauri::command(async)]
 pub(crate) fn report_screenshot(window: tauri::WebviewWindow) -> CmdResult<String> {
-    let _ = window.set_focus();
-    std::thread::sleep(std::time::Duration::from_millis(60));
-    let pos = window.inner_position().map_err(err)?;
-    let size = window.inner_size().map_err(err)?;
-    let (mut x, mut y, mut w, mut h) = (pos.x, pos.y, size.width as i32, size.height as i32);
-    // A maximized window reaches a little past its screen's edges: keep to the screen.
-    if let Ok(Some(m)) = window.current_monitor() {
-        let (mx, my) = (m.position().x, m.position().y);
-        let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-        let (x2, y2) = ((x + w).min(mx + mw), (y + h).min(my + mh));
-        x = x.max(mx);
-        y = y.max(my);
-        w = x2 - x;
-        h = y2 - y;
+    #[cfg(windows)]
+    {
+        use webview2_com::{CapturePreviewCompletedHandler, Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG};
+        use windows::Win32::UI::Shell::{IStream_Read, IStream_Reset, IStream_Size, SHCreateMemStream};
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.with_webview(move |view| unsafe {
+            let Some(stream) = SHCreateMemStream(None) else { return };
+            let Ok(web) = view.controller().CoreWebView2() else { return };
+            let source = stream.clone();
+            let done = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+                let png = result.and_then(|_| {
+                    let n = IStream_Size(&source)?;
+                    if n == 0 || n > MOST_FILE { return Err(windows::core::Error::from_hresult(windows::core::HRESULT(-1))); }
+                    IStream_Reset(&source)?;
+                    let mut data = vec![0u8; n as usize];
+                    IStream_Read(&source, data.as_mut_ptr().cast(), n as u32)?;
+                    Ok(data)
+                });
+                let _ = tx.send(png.map_err(err));
+                Ok(())
+            }));
+            let _ = web.CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, &stream, &done);
+        }).map_err(err)?;
+        let png = rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|_| "Couldn't capture the app window.")??;
+        Ok(format!("data:image/png;base64,{}", B64.encode(png)))
     }
-    if w <= 0 || h <= 0 {
-        return Err("The window isn't on screen.".into());
-    }
-    let rgba = grab(x, y, w, h)?;
-    let img = image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or("Couldn't make the picture.")?;
-    let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).map_err(err)?;
-    Ok(format!("data:image/png;base64,{}", B64.encode(png)))
-}
-
-#[cfg(windows)]
-fn grab(x: i32, y: i32, w: i32, h: i32) -> CmdResult<Vec<u8>> {
-    use windows::Win32::Graphics::Gdi::*;
-    unsafe {
-        let screen = GetDC(None);
-        let mem = CreateCompatibleDC(Some(screen));
-        let bmp = CreateCompatibleBitmap(screen, w, h);
-        let old = SelectObject(mem, bmp.into());
-        let copied = BitBlt(mem, 0, 0, w, h, Some(screen), x, y, SRCCOPY | CAPTUREBLT);
-        let mut info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut px = vec![0u8; (w * h * 4) as usize];
-        SelectObject(mem, old);
-        let lines = GetDIBits(mem, bmp, 0, h as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
-        let _ = DeleteObject(bmp.into());
-        let _ = DeleteDC(mem);
-        ReleaseDC(None, screen);
-        copied.map_err(err)?;
-        if lines == 0 {
-            return Err("Couldn't take the picture.".into());
-        }
-        // Blue, green, red, nothing → red, green, blue, solid.
-        for p in px.chunks_exact_mut(4) {
-            p.swap(0, 2);
-            p[3] = 255;
-        }
-        Ok(px)
-    }
-}
-#[cfg(not(windows))]
-fn grab(_: i32, _: i32, _: i32, _: i32) -> CmdResult<Vec<u8>> {
+    #[cfg(not(windows))]
     Err("Screenshots work on Windows only.".into())
 }
 
@@ -482,35 +524,39 @@ pub(crate) fn report_send(state: State<Shared>, id: String, payload: serde_json:
     let dir = report_dir(&state, &id)?;
     let mut report = read_report(&dir).ok_or("That report isn't here.")?;
     let mut payload = payload;
+    // Keep the local lookup names only in the outbox. Scrub before transmission.
+    let files = payload["attachments"].take();
     scrub(&mut payload, &private_paths(&state));
+    payload["attachments"] = files;
+    report["service"] = service().ok_or("Sending is unavailable.")?.into();
     report["payload"] = payload;
     report["status"] = "queued".into();
-    write_report(&dir, &report)?;
-    send_one(&dir, report)
+    send_one(&state, &dir, report)
 }
 
-fn send_one(dir: &Path, mut report: serde_json::Value) -> CmdResult<serde_json::Value> {
-    let Some(url) = service() else {
-        return Err("Sending isn't set up in this version of AionComics yet. Save the report as a file instead.".into());
-    };
+fn send_one(state: &AppState, dir: &Path, mut report: serde_json::Value) -> CmdResult<serde_json::Value> {
+    let url = bound_service(&report)?;
     let mut body = report["payload"].clone();
-    body["attachments"] = with_files(&dir.join("files"), &report["payload"]["attachments"])?.into();
+    body["attachments"] = with_files(&dir.join("files"), &report["payload"]["attachments"], &private_paths(state))?.into();
     body["app"] = env!("CARGO_PKG_VERSION").into();
+    write_report(dir, &report)?;
     match ask(agent().post(&format!("{url}/api/reports")), Some(&body)) {
         Ok(got) => {
             report["remote"] = serde_json::json!({ "id": got["id"], "token": got["token"] });
+            protect_token(&mut report)?;
+            remote_of(&report)?;
             report["status"] = "sent".into();
             report["sentAt"] = (scan::now() * 1000).into();
             report["server"] = serde_json::json!({ "status": "new", "messages": [] });
             report["queued"] = serde_json::Value::Null;
             write_report(dir, &report)?;
-            Ok(report)
+            Ok(public_report(report))
         }
         Err((offline, why)) => {
             if offline {
                 report["queued"] = why.clone().into();
                 write_report(dir, &report)?;
-                Ok(report)
+                Ok(public_report(report))
             } else {
                 report["status"] = "draft".into();
                 write_report(dir, &report)?;
@@ -528,7 +574,7 @@ pub(crate) fn report_send_waiting(state: State<Shared>) -> usize {
         let dir = e.path();
         let Some(r) = read_report(&dir) else { continue };
         if r["status"] == "queued" {
-            match send_one(&dir, r) {
+            match send_one(&state, &dir, r) {
                 Ok(r) if r["status"] == "sent" => sent += 1,
                 // Still can't reach it: the rest won't either.
                 Ok(_) => break,
@@ -540,10 +586,11 @@ pub(crate) fn report_send_waiting(state: State<Shared>) -> usize {
 }
 
 fn remote_of(report: &serde_json::Value) -> CmdResult<(String, String)> {
-    let id = report["remote"]["id"].to_string().trim_matches('"').to_string();
-    let token = report["remote"]["token"].as_str().unwrap_or_default().to_string();
-    if id.is_empty() || id == "null" || token.is_empty() {
-        return Err("This report hasn't been sent.".into());
+    let id = report["remote"]["id"].as_u64().ok_or("Missing report number.")?.to_string();
+    let encoded = report["remote"]["protected"].as_str().ok_or("Missing report key.")?;
+    let token = String::from_utf8(secrets::open(&B64.decode(encoded).map_err(err)?).map_err(err)?).map_err(err)?;
+    if token.len()!=48 || !token.bytes().all(|b|b.is_ascii_hexdigit()) {
+        return Err("Invalid report key.".into());
     }
     Ok((id, token))
 }
@@ -553,12 +600,12 @@ fn remote_of(report: &serde_json::Value) -> CmdResult<(String, String)> {
 pub(crate) fn report_refresh(state: State<Shared>, id: String) -> CmdResult<serde_json::Value> {
     let dir = report_dir(&state, &id)?;
     let mut report = read_report(&dir).ok_or("That report isn't here.")?;
-    let url = service().ok_or("Sending isn't set up in this version of AionComics.")?;
+    let url = bound_service(&report)?;
     let (rid, token) = remote_of(&report)?;
     let got = ask(agent().get(&format!("{url}/api/reports/{rid}")).set("Authorization", &format!("Bearer {token}")), None).map_err(|(_, w)| w)?;
     report["server"] = got;
     write_report(&dir, &report)?;
-    Ok(report)
+    Ok(public_report(report))
 }
 
 /// An answer to a reply, with any pictures or files added to it.
@@ -566,10 +613,10 @@ pub(crate) fn report_refresh(state: State<Shared>, id: String) -> CmdResult<serd
 pub(crate) fn report_reply(state: State<Shared>, id: String, text: String, files: serde_json::Value) -> CmdResult<serde_json::Value> {
     let dir = report_dir(&state, &id)?;
     let mut report = read_report(&dir).ok_or("That report isn't here.")?;
-    let url = service().ok_or("Sending isn't set up in this version of AionComics.")?;
+    let url = bound_service(&report)?;
     let (rid, token) = remote_of(&report)?;
     let paths = private_paths(&state);
-    let body = serde_json::json!({ "text": scrub_text(&text, &paths), "attachments": with_files(&dir.join("files"), &files)? });
+    let body = serde_json::json!({ "text": scrub_text(&text, &paths), "attachments": with_files(&dir.join("files"), &files, &paths)? });
     let got = ask(
         agent().post(&format!("{url}/api/reports/{rid}/messages")).set("Authorization", &format!("Bearer {token}")),
         Some(&body),
@@ -577,7 +624,7 @@ pub(crate) fn report_reply(state: State<Shared>, id: String, text: String, files
     .map_err(|(_, w)| w)?;
     report["server"] = got;
     write_report(&dir, &report)?;
-    Ok(report)
+    Ok(public_report(report))
 }
 
 #[cfg(test)]
@@ -591,6 +638,27 @@ mod tests {
         paths.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
         let said = scrub_text(r"open c:/users/sam/appdata/roaming/com.aion.comics/library.db failed; C:\Users\Sam\Comics\x.cbz; hi Sam", &paths);
         assert_eq!(said, r"open <AionComics data>/library.db failed; <home>\Comics\x.cbz; hi <user>");
+    }
+
+    #[test]
+    fn credentials_do_not_reach_the_preview() {
+        let text = "https://example.org/?api_key=secret&x=1 Authorization: Bearer private";
+        assert_eq!(redact_credentials(text), "https://example.org/?[redacted]&x=1 Authorization: [redacted]");
+        let mut data = serde_json::json!({"nested":{"api_key":"private"}});
+        scrub(&mut data,&[]);
+        assert_eq!(data["nested"]["api_key"],"[redacted]");
+        assert!(bound_service(&serde_json::json!({"service":"https://other.invalid"})).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn private_reply_key_stays_in_rust() {
+        let token = "b".repeat(48);
+        let mut r = serde_json::json!({"remote":{"id": 4, "token":token}});
+        protect_token(&mut r).unwrap();
+        assert!(!r.to_string().contains(&token));
+        assert_eq!(remote_of(&r).unwrap().1,token);
+        assert_eq!(public_report(r)["remote"],serde_json::json!({"id":4}));
     }
 
     #[test]

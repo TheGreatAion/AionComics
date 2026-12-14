@@ -101,7 +101,7 @@ impl Client {
         *self.last.lock().unwrap() = Some(Instant::now());
         self.used.lock().unwrap().entry(resource.clone()).or_default().push_back(Instant::now());
 
-        let mut req = ureq::get(&format!("{BASE}/{path}/"))
+        let mut req = ureq::AgentBuilder::new().redirects(0).build().get(&format!("{BASE}/{path}/"))
             .timeout(Duration::from_secs(30))
             .set("User-Agent", AGENT)
             .query("api_key", &key)
@@ -111,21 +111,20 @@ impl Client {
         }
         let body: Value = match req.call() {
             Ok(r) => serde_json::from_str(&r.into_string()?)?,
-            Err(ureq::Error::Status(code, r)) => {
-                let text = r.into_string().unwrap_or_default();
+            Err(ureq::Error::Status(code, _)) => {
                 match code {
                     401 => bail!("Comic Vine didn't accept the API key."),
                     420 | 429 => bail!("Comic Vine says we're asking too often. It will continue later."),
-                    _ => bail!("Comic Vine answered {code}: {}", text.chars().take(160).collect::<String>()),
+                    _ => bail!("Comic Vine answered {code}."),
                 }
             }
-            Err(e) => bail!("Couldn't reach Comic Vine: {e}"),
+            Err(_) => bail!("Couldn't reach Comic Vine. Check your connection."),
         };
         match body.get("status_code").and_then(|v| v.as_i64()) {
             Some(1) => {}
             Some(100) => bail!("Comic Vine didn't accept the API key."),
             Some(107) => bail!("Comic Vine's rate limit was reached. It will continue later."),
-            _ => bail!("Comic Vine: {}", body.get("error").and_then(|v| v.as_str()).unwrap_or("unexpected answer")),
+            _ => bail!("Comic Vine gave an unexpected answer."),
         }
         let _ = std::fs::write(&cache, serde_json::to_vec(&body)?);
         Ok(body)

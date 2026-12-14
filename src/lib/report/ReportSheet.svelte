@@ -1,5 +1,6 @@
 <script lang="ts">
   // The report box: what it's about, the details, showing it, and reading it back before it goes.
+  import { invoke } from "@tauri-apps/api/core";
   import Sheet from "$lib/components/Sheet.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import {
@@ -129,7 +130,19 @@
 
   // ---------- ready to send ----------
   const list = $derived(items(r, rep.diag));
+  type Payload = ReturnType<typeof payload>;
   const sent = $derived(payload(r, rep.diag));
+  let reviewed = $state.raw<{ original: Payload; preview: Payload } | null>(null);
+  $effect(() => {
+    if (rep.step !== 4) return;
+    const original = $state.snapshot(sent) as Payload;
+    let current = true;
+    reviewed = null;
+    invoke<Payload>("report_preview", { payload: original }).then((preview) => {
+      if (current) reviewed = { original, preview };
+    }).catch(() => { if (current) rep.trouble = "Couldn't prepare the report preview."; });
+    return () => { current = false; };
+  });
   let peeking = $state<Item | null>(null);
   const peekValue = $derived(peeking ? peeking.peek() : null);
   function flip(i: Item) {
@@ -390,10 +403,13 @@
         </div>
         <div class="col sw-list">
           <span class="rp-lbl">Sent with it</span>
+          {#if reviewed}
+            <button class="link" onclick={() => { const text = JSON.stringify(reviewed?.preview, null, 2); peeking = { key: "preview", label: "Report text and attachment details", sub: "", on: true, peek: () => text }; }}>Review the filtered report</button>
+          {/if}
           {#each list as i (i.key)}
             <div class="sw">
               <div>{i.label}<small>{i.sub}</small></div>
-              <button class="ico eye" title="See exactly what's sent" aria-label="See what's sent for {i.label}" onclick={() => (peeking = i)}><Icon name="eye" size={16} /></button>
+              <button class="ico eye" title="Review this item" aria-label="See what's sent for {i.label}" onclick={() => (peeking = i)}><Icon name="eye" size={16} /></button>
               <button class="rp-tog" class:on={i.on} role="switch" aria-checked={i.on} aria-label={i.label} onclick={() => flip(i)}></button>
             </div>
           {/each}
@@ -413,7 +429,7 @@
           {/if}
           <div class="never">
             <Icon name="lock" size={16} />
-            <div><b>Never sent:</b> your comic files, folder names, reading history, Comic Vine key or anything typed outside this box.</div>
+            <div>Check files and pictures for personal details. Selected attachments can include visible text, comic pages and metadata. Files are kept for up to a year. Text and replies stay on the service after you delete local copies. Ask for removal in a reply.</div>
           </div>
         </div>
       </div>
@@ -433,7 +449,7 @@
     {#if rep.step < 4}
       <button class="pill" disabled={!canNext} onclick={() => go(rep.step + 1)}>Next <Icon name="chevronRight" size={16} /></button>
     {:else if canSend}
-      <button class="pill" disabled={rep.busy} onclick={sendReport}><Icon name="send" size={16} />{rep.busy ? "Sending…" : "Send"}</button>
+      <button class="pill" disabled={rep.busy || !reviewed} onclick={() => reviewed && sendReport(reviewed.original)}><Icon name="send" size={16} />{rep.busy ? "Sending…" : "Send"}</button>
     {:else}
       <button class="pill" onclick={saveFile}><Icon name="download" size={16} />Save as a file</button>
     {/if}
@@ -441,7 +457,7 @@
 </Sheet>
 
 {#if peeking}
-  <Sheet label="What's sent" caption="Sent as it is" title={peeking.label} size={typeof peekValue === "string" ? "medium" : "large"} top onclose={() => (peeking = null)}>
+  <Sheet label="What's sent" caption="Review" title={peeking.label} size={typeof peekValue === "string" ? "medium" : "large"} top onclose={() => (peeking = null)}>
     <div class="peek">
       {#if typeof peekValue === "string"}
         <pre>{peekValue}</pre>
@@ -795,10 +811,6 @@
     font-size: 13px;
     color: var(--text-2);
     line-height: 1.45;
-  }
-  .never b {
-    color: var(--text);
-    font-weight: 600;
   }
   .never :global(svg) {
     flex: none;
