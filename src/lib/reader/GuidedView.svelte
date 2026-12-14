@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pageUrl, type Panel } from "$lib/api";
+  import { pageUrl, remote, type Panel } from "$lib/api";
   import { untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import type { Ctl } from "./ctl.svelte";
@@ -78,7 +78,7 @@
     if (!order.every((i) => painted[i])) return;
     const p = c.page;
     c.settleAt(p);
-    for (const d of [1, 2, -1, 3, -2]) c.measure(p + d);
+    for (const d of remote ? [1, -1] : [1, 2, -1, 3, -2]) c.measure(p + d);
   });
 
   // Which way the pages last turned, for the slide between them.
@@ -249,9 +249,19 @@
 
   function loaded(i: number, e: Event) {
     const el = e.currentTarget as HTMLImageElement;
-    if (!c.dims[i]) c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+    const url = pageUrl(c.id, i);
+    c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+    if (c.isWarm(i, url)) {
+      c.noteDecoded(i, url, el, true);
+      painted[i] = true;
+      return;
+    }
     el.decode().then(
-      () => requestAnimationFrame(() => (painted[i] = true)),
+      () =>
+        requestAnimationFrame(() => {
+          c.noteDecoded(i, url, el, true);
+          painted[i] = true;
+        }),
       () => (painted[i] = true),
     );
   }
@@ -379,7 +389,7 @@
         {#each order as i (i)}
           <img
             src={pageUrl(c.id, i) + (retry ? `?retry=${retry}` : "")}
-            decoding="async"
+            decoding={c.isWarm(i, pageUrl(c.id, i)) ? "sync" : "async"}
             alt="Page {i + 1}"
             draggable="false"
             style:left="{(layout?.pages[i]?.x ?? 0) * k}px"

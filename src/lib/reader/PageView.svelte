@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { pageUrl, previewUrl } from "$lib/api";
+  import { pageUrl, remote } from "$lib/api";
   import type { Ctl } from "./ctl.svelte";
   import PageStatus from "./PageStatus.svelte";
   import { DOUBLE_CLICK_MS, prefs } from "./prefs.svelte";
@@ -7,7 +7,7 @@
 
   /** Turns this close together are skipping; loading waits until none came for QUIET_MS. */
   const SKIPPING_MS = 90;
-  const QUIET_MS = 70;
+  const QUIET_MS = 35;
 
   let {
     c,
@@ -40,12 +40,7 @@
   const shown = $derived(c.shown);
   // On screen left to right: a right-to-left spread puts the second page on the left.
   const order = $derived(c.flipped && shown.length === 2 ? [shown[1], shown[0]] : shown);
-  // A page still loading is laid out by its preview, which is drawn in its place.
-  const dims = $derived(order.map((i) => c.dims[i] ?? c.hints[i]));
-  $effect(() => {
-    for (const i of order) if (!c.dims[i]) c.preview(i);
-  });
-  const behind = (i: number) => (c.hints[i] ? `url(${previewUrl(c.id, i)})` : undefined);
+  const dims = $derived(order.map((i) => c.dims[i]));
   const ready = $derived(dims.every(Boolean));
   // Lay pages out at a common height of 1000 units, side by side.
   const unitW = $derived(dims.reduce((s, d) => s + (d ? (d.w * 1000) / d.h : 0), 0));
@@ -90,11 +85,11 @@
     const t = setTimeout(() => (quiet = true), QUIET_MS);
     return () => clearTimeout(t);
   });
-  const live = (i: number) => quiet || !!c.dims[i];
+  const warm = (i: number) => c.isWarm(i);
+  const live = (i: number) => quiet || !!c.dims[i] || warm(i);
 
-  // Once the pages themselves are on screen (not just their previews), look a few pages ahead and
-  // one spread behind so pairing and page turns are instant, even turning quickly. Not before:
-  // they'd hold up the page itself.
+  // Once the pages themselves are on screen, look ahead and one spread behind so pairing and
+  // page turns are instant, even turning quickly.
   let painted = $state<Record<number, boolean>>({});
   $effect(() => {
     void c.id;
@@ -104,7 +99,7 @@
     if (!quiet || !order.every((i) => painted[i])) return;
     const p = c.page;
     c.settleAt(p);
-    for (const d of [1, 2, -1, 3, 4, -2, 5]) c.measure(p + d);
+    for (const d of remote ? [1, 2, -1] : [1, 2, -1, 3, 4, -2, 5]) c.measure(p + d);
   });
 
   // New page: back to the top, and to the right-hand edge when reading right to left.
@@ -121,21 +116,37 @@
     if (performance.getEntriesByType("mark").length > 400) performance.clearMarks();
   });
 
-  function loaded(i: number, e: Event) {
-    const el = e.currentTarget as HTMLImageElement;
-    el.decode().then(
-      () =>
-        requestAnimationFrame(() => {
-          painted[i] = true;
-          performance.mark("aion:shown", { detail: i });
-        }),
-      () => {},
-    );
-    c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+  function markShown(i: number, el: HTMLImageElement) {
+    const url = c.src(i);
+    c.noteDecoded(i, url, el, url.includes("/page/"));
+    painted[i] = true;
+    performance.mark("aion:shown", { detail: i });
     if (!announced) {
       announced = true;
       requestAnimationFrame(() => img && onready(img));
     }
+  }
+
+  /** Frame-0 handoff: if a pre-decoded warm image is already complete on mount, mark it shown immediately. */
+  function syncReady(el: HTMLImageElement, i: number) {
+    if (el.complete && el.naturalWidth > 0 && c.isWarm(i)) {
+      markShown(i, el);
+    }
+  }
+
+  function loaded(i: number, e: Event) {
+    const el = e.currentTarget as HTMLImageElement;
+    const url = c.src(i);
+    const isFull = url.includes("/page/");
+    if (isFull || !c.dims[i]) c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+    if (c.isWarm(i, url)) {
+      markShown(i, el);
+      return;
+    }
+    el.decode().then(
+      () => requestAnimationFrame(() => markShown(i, el)),
+      () => requestAnimationFrame(() => markShown(i, el)),
+    );
   }
 
   // ---------- pointer: click zones, drag to pan, magnifier; on a touch screen, flick and pinch ----------
@@ -305,9 +316,9 @@
     >
       {#each order as i, k (i)}
         {#if k === 0}
-          <img bind:this={img} src={live(i) ? src(i) : undefined} style:width={width(k)} style:background-image={behind(i)} data-page={i} alt="Page {i + 1}" draggable="false" decoding="async" onload={(e) => loaded(i, e)} onerror={() => (failed = i)} />
+          <img bind:this={img} use:syncReady={i} src={live(i) ? src(i) : undefined} style:width={width(k)} data-page={i} alt="Page {i + 1}" draggable="false" decoding={warm(i) ? "sync" : "async"} onload={(e) => loaded(i, e)} onerror={() => (failed = i)} />
         {:else}
-          <img src={live(i) ? src(i) : undefined} style:width={width(k)} style:background-image={behind(i)} data-page={i} alt="Page {i + 1}" draggable="false" decoding="async" onload={(e) => loaded(i, e)} onerror={() => (failed = i)} />
+          <img use:syncReady={i} src={live(i) ? src(i) : undefined} style:width={width(k)} data-page={i} alt="Page {i + 1}" draggable="false" decoding={warm(i) ? "sync" : "async"} onload={(e) => loaded(i, e)} onerror={() => (failed = i)} />
         {/if}
       {/each}
     </div>
@@ -391,9 +402,6 @@
   .content img,
   .lens-turn img {
     filter: var(--page-filter, none);
-  }
-  .content img {
-    background-size: 100% 100%;
   }
   .lens {
     position: fixed;

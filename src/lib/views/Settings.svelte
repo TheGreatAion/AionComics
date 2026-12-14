@@ -30,7 +30,6 @@
   let confirming = $state<string | null>(null);
   let showAll = $state(false);
   let storage = $state<Storage | null>(null);
-  let clearing = $state(false);
   let version = $state("");
   // Books taken off Continue reading, to put back.
   let taken = $state<ComicCard[]>([]);
@@ -283,25 +282,15 @@
   }
 
   // ---------- storage ----------
-  const used = $derived(storage ? storage.pages + storage.prints + storage.lists : 0);
+  const used = $derived(storage ? storage.prints + storage.lists : 0);
   const PARTS = $derived(
     storage
       ? [
-          { label: "Pages ready to read", bytes: storage.pages, shade: 1 },
-          { label: "Collection backgrounds", bytes: storage.prints, shade: 0.6 },
-          { label: "Page lists and details", bytes: storage.lists, shade: 0.3 },
+          { label: "Covers and collection backgrounds", bytes: storage.prints, shade: 1 },
+          { label: "Book lists and Comic Vine details", bytes: storage.lists, shade: 0.45 },
         ]
       : [],
   );
-  async function clearPages() {
-    clearing = true;
-    try {
-      await api.clearPages();
-      storage = await api.storage();
-    } finally {
-      clearing = false;
-    }
-  }
 
   // ---------- backups ----------
   async function backupNow() {
@@ -804,7 +793,7 @@
             <div class="meter big">
               <div class="used">
                 <b>{storage ? bytes(used) : "…"}</b>
-                <span class="fine">kept so books open instantly</span>
+                <span class="fine">kept for covers and library details</span>
               </div>
               <div class="bar stack">
                 {#each PARTS as p (p.label)}
@@ -817,28 +806,7 @@
                 {/each}
               </div>
             </div>
-            <div class="row">
-              <div class="lbl">Keep books ready to open for<small>A book not opened in that long has its saved pages cleared. Opening it brings them back</small></div>
-              {@render choice(
-                [
-                  { key: 7, label: "7 days" },
-                  { key: 30, label: "30 days" },
-                  { key: 90, label: "90 days" },
-                ],
-                s.options.cacheDays,
-                (v) => setOption("cacheDays", v),
-                "Keep pages for",
-              )}
-            </div>
-            <div class="row">
-              <div class="lbl">
-                Clear saved pages
-                <small>{storage ? `Frees ${bytes(storage.pages)}; ` : ""}books open a little slower the first time</small>
-              </div>
-              <button class="clear" disabled={clearing || !storage?.pages} onclick={clearPages}>
-                {#if clearing}<span class="spin"><Icon name="rescan" size={14} /></span>{/if}Clear
-              </button>
-            </div>
+            <p class="hint">Book pages load directly into memory while you read and are released when you close the book, so nothing piles up on your drive.</p>
           </section>
         </div>
       </div>
@@ -1388,26 +1356,6 @@
     border-radius: var(--r-xs);
     background: var(--text);
     margin-right: 7px;
-  }
-  .clear {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 16px;
-    border: 1px solid var(--text-2);
-    border-radius: var(--r-sm);
-    color: var(--text);
-    font-size: var(--u-body);
-    transition: background var(--quick);
-  }
-  .clear:hover:not(:disabled) {
-    background: rgb(var(--fg) / 0.07);
-  }
-  .clear:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
 
   .keyfield {
