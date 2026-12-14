@@ -183,8 +183,8 @@ pub fn status(state: &Shared) -> Result<Status> {
 /// Check one book again (after fixing it in Explorer): it leaves the list if it's fine now.
 pub fn recheck(state: &Shared, id: i64) -> Result<Option<Kind>> {
     let (path, _) = state.comic_path(id)?;
-    // Whatever was kept of the old file is stale now.
-    state.archives.forget_book(id);
+    // Whatever was kept of the old file (handles, RAM cache, saved listing) is stale now.
+    state.archives.release(id);
     let kind = check_book(&state.archives, id, &path);
     let mut h = state.health.lock().unwrap();
     match kind {

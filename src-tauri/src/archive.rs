@@ -1,39 +1,30 @@
 //! Reading pages out of comic archives (CBZ/ZIP, CBR/RAR, CB7/7z, EPUB, PDF) and plain folders of images.
 //!
-//! ZIP archives support random access, so pages are read on demand from a
-//! small pool of open archives. unrar can only read a RAR front to back, but
-//! the RAR headers say where each page sits, so a page of any CBR that isn't
-//! solid is unpacked by itself from its own block (see rarindex.rs). Only a
-//! CBR whose pages can't be is unpacked whole into a cache folder by a
-//! background thread, from the page you're on to the end and then the start,
-//! and kept between sessions, up to PAGES_CAP. Page lists are remembered on
-//! disk, because listing a big CBR means reading through it. A CB7 is treated like a solid CBR, an
-//! EPUB is a ZIP with its pages in the order its contents say, and PDF pages are drawn by Windows
-//! (see pdf.rs) and kept in the same cache folder.
+//! ZIP archives, non-solid/multi-block CB7s, folders, PDFs, and non-solid CBRs are read on demand
+//! into a unified byte-budgeted RAM cache (`pagecache.rs`) with zero persistent per-book disk
+//! cache. Truly single-stream solid CBR/CB7 archives unpack straight into RAM first, spilling to
+//! a per-session OS temp folder only when an archive exceeds the RAM budget (deleted on close/exit).
+//! CBR header listings are kept on disk (`cache/listings/`) because listing a large CBR seeks
+//! through every file header.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-/// What's kept in books' cache folders (unpacked CBR pages, screen copies, page previews), all
-/// books together; the books opened longest ago go first.
-const PAGES_CAP: u64 = 5 << 30;
-/// A page the unpacking is at most this many pages short of is waited for rather than read on
+use crate::pagecache::{FileStamp, PageCache, Priority, RawPage, Scheduler, SOLID_RAM_BUDGET};
+
+/// A page the solid unpacking is at most this many pages short of is waited for rather than read on
 /// its own (which means reading through the archive up to it).
 const RAR_SOON: usize = 6;
-/// Page requests for one book served at once (see `Archives::page_first`).
-const PAGE_READERS: usize = 2;
-/// A waiting request this many pages or more from the newest one is dropped: skipped past.
-const STALE: usize = 4;
 /// Open copies of one ZIP kept for reading pages side by side.
-const ZIP_SPARE: usize = 3;
+const ZIP_SPARE: usize = 4;
 
 /// The kinds of file that are comics.
 pub const EXTENSIONS: [&str; 8] = ["cbz", "cbr", "cb7", "zip", "rar", "7z", "pdf", "epub"];
@@ -270,7 +261,7 @@ pub fn list(path: &Path) -> Result<Listing> {
         Kind::SevenZ => {
             let arc = sevenz_rust2::Archive::open(path)?;
             pages = arc.files.iter().filter(|f| !f.is_directory() && is_image(f.name())).map(|f| f.name().to_string()).collect();
-            solid = true;
+            solid = arc.is_solid && arc.blocks.len() <= 1;
             parts = vec![None; pages.len()];
         }
         Kind::Pdf => {
@@ -413,20 +404,56 @@ impl<V: Clone> Lru<V> {
     }
 }
 
-/// Unpacking one CBR into its cache folder, a file per page (named by its reading-order index).
-struct RarJob {
-    dir: PathBuf,
-    state: Mutex<RarState>,
+/// Unpacking a truly solid CBR/CB7 straight into RAM first, spilling overflow pages to a
+/// per-session temp folder deleted automatically on book close / release / app exit.
+struct SolidJob {
+    id: i64,
+    stamp: FileStamp,
+    temp_dir: Mutex<Option<PathBuf>>,
+    state: Mutex<SolidState>,
     cv: Condvar,
     cancel: AtomicBool,
 }
 
+impl SolidJob {
+    fn spill_dir(&self) -> Result<PathBuf> {
+        let mut guard = self.temp_dir.lock().unwrap();
+        if let Some(ref d) = *guard {
+            return Ok(d.clone());
+        }
+        let d = std::env::temp_dir().join(format!("aion-solid-{}-{}", std::process::id(), self.id));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d)?;
+        *guard = Some(d.clone());
+        Ok(d)
+    }
+
+    fn read_spill(&self, index: usize) -> Option<Vec<u8>> {
+        let dir = self.temp_dir.lock().unwrap().clone()?;
+        fs::read(dir.join(index.to_string())).ok()
+    }
+
+    fn cleanup_spill(&self) {
+        if let Some(dir) = self.temp_dir.lock().unwrap().take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+impl Drop for SolidJob {
+    fn drop(&mut self) {
+        self.cleanup_spill();
+    }
+}
+
 #[derive(Default)]
-struct RarState {
+struct SolidState {
     done: bool,
     error: Option<String>,
     /// The page unpacked last.
     last: Option<usize>,
+    /// Pages unpacked so far (either in RAM cache or spill dir).
+    ready: HashSet<usize>,
 }
 
 /// A remembered page list, valid while the file's size and modification time match.
@@ -437,7 +464,7 @@ struct SavedListing {
     listing: Listing,
 }
 
-fn stamp(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
     let m = fs::metadata(path).ok()?;
     let mtime = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     Some((m.len(), mtime))
@@ -446,119 +473,81 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
 /// Open copies of one ZIP, free for the taking: each read takes one, so reads run side by side.
 type ZipHandle = Arc<Mutex<Vec<Zip>>>;
 
-/// The reader's page requests for one book, newest first.
-/// Requests arriving within this window belong to the same page-turn prefetch burst
-/// (e.g. `[+1..+5, -1, -2]` fired together), so they don't drop or preempt each other.
-const BURST_WINDOW: Duration = Duration::from_millis(20);
-
-#[derive(Default)]
-struct Gate {
-    state: Mutex<GateState>,
-    cv: Condvar,
-}
-
-#[derive(Default)]
-struct GateState {
-    next: u64,
-    running: usize,
-    /// (ticket, page, arrived) of requests waiting their turn; higher tickets are newer.
-    waiting: Vec<(u64, usize, Instant)>,
-    /// The page asked for last, and when it arrived.
-    latest: usize,
-    latest_at: Option<Instant>,
-}
-
-/// A request's turn at the archive; the next waiting one goes when it's dropped.
-struct Turn<'a>(&'a Gate);
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        self.0.state.lock().unwrap().running -= 1;
-        self.0.cv.notify_all();
-    }
-}
-
-impl Gate {
-    /// Wait for this request's turn: the newest burst goes next (in arrival order within a burst,
-    /// so forward prefetches run ahead of backward ones), and a request from an earlier turn that
-    /// is STALE pages or more from the newest gets none (None) — the reader has skipped past it.
-    fn enter(&self, page: usize) -> Option<Turn<'_>> {
-        let mut st = self.state.lock().unwrap();
-        let now = Instant::now();
-        let ticket = st.next;
-        st.next += 1;
-        st.waiting.push((ticket, page, now));
-        st.latest = page;
-        st.latest_at = Some(now);
-        self.cv.notify_all();
-        loop {
-            let newest_at = st.waiting.iter().map(|w| w.2).max();
-            let pick = newest_at.and_then(|top| {
-                st.waiting
-                    .iter()
-                    .filter(|w| top.saturating_duration_since(w.2) <= BURST_WINDOW)
-                    .map(|w| w.0)
-                    .min()
-            });
-            if st.running < PAGE_READERS && pick == Some(ticket) {
-                st.waiting.retain(|w| w.0 != ticket);
-                st.running += 1;
-                return Some(Turn(self));
-            }
-            let same_burst = st
-                .latest_at
-                .is_some_and(|la| la.saturating_duration_since(now) <= BURST_WINDOW);
-            if !same_burst && page.abs_diff(st.latest) >= STALE {
-                st.waiting.retain(|w| w.0 != ticket);
-                self.cv.notify_all();
-                return None;
-            }
-            st = self.cv.wait(st).unwrap();
-        }
-    }
-}
-
 pub struct Archives {
-    pages_dir: PathBuf,
     listings_dir: PathBuf,
     listings: Mutex<Lru<Arc<Listing>>>,
     zips: Mutex<Lru<ZipHandle>>,
-    rars: Mutex<Lru<Arc<RarJob>>>,
-    gates: Mutex<Lru<Arc<Gate>>>,
-    /// Books whose cache folder was checked against their file this session.
-    checked: Mutex<HashSet<i64>>,
-    /// Numbers the tiny archives single CBR pages are unpacked from (see `rar_direct`).
-    scratch: std::sync::atomic::AtomicU64,
-    /// CBRs whose old unpacked pages were cleared away this session (see `drop_unpacked`).
-    trimmed: Mutex<HashSet<i64>>,
+    solids: Mutex<Lru<Arc<SolidJob>>>,
+    /// Cached RAR opening header bytes (tiny, ~20-60 bytes) so `rar_direct` skips re-reading them.
+    rar_heads: Mutex<Lru<Arc<[u8]>>>,
+    pub cache: Arc<PageCache>,
+    pub sched: Arc<Scheduler>,
+    /// Numbers ephemeral temp files used by the rare `unrar` fallback.
+    scratch: AtomicU64,
 }
 
 impl Archives {
     pub fn new(cache_dir: &Path) -> Self {
-        let pages_dir = cache_dir.join("pages");
-        // Books opened from outside the library get new ids each session: their pages are no use.
-        // Nor are tiny archives left over from unpacking single pages.
-        for e in fs::read_dir(&pages_dir).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('-') {
-                let _ = fs::remove_dir_all(e.path());
-            } else if name.starts_with("one-") || name.starts_with("cover-") {
-                let _ = fs::remove_file(e.path());
-            }
-        }
         let listings_dir = cache_dir.join("listings");
         let _ = fs::create_dir_all(&listings_dir);
+        // Clean up any stale session temp dirs/files from a previous crashed run.
+        cleanup_stale_temp();
         Self {
-            pages_dir,
             listings_dir,
             listings: Mutex::new(Lru::new(16)),
             zips: Mutex::new(Lru::new(4)),
-            rars: Mutex::new(Lru::new(4)),
-            gates: Mutex::new(Lru::new(8)),
-            checked: Mutex::new(HashSet::new()),
-            scratch: Default::default(),
-            trimmed: Mutex::new(HashSet::new()),
+            solids: Mutex::new(Lru::new(4)),
+            rar_heads: Mutex::new(Lru::new(8)),
+            cache: Arc::new(PageCache::new()),
+            sched: Arc::new(Scheduler::new()),
+            scratch: AtomicU64::new(0),
         }
+    }
+
+    /// Clean up all per-session solid temp folders owned by this process (called on app exit).
+    pub fn cleanup_temp(&self) {
+        let jobs: Vec<Arc<SolidJob>> = {
+            let mut solids = self.solids.lock().unwrap();
+            let list = solids.items.drain(..).map(|(_, j)| j).collect();
+            list
+        };
+        for job in jobs {
+            job.cancel.store(true, Ordering::Relaxed);
+            job.cv.notify_all();
+            job.cleanup_spill();
+        }
+        let prefix = format!("aion-solid-{}-", std::process::id());
+        let rar_prefix = format!("aion-rar-{}-", std::process::id());
+        for e in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) {
+                let _ = fs::remove_dir_all(e.path());
+            } else if name.starts_with(&rar_prefix) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+
+    pub fn open_session(&self, id: i64) {
+        self.cache.open_session(id);
+    }
+
+    pub fn close_session(&self, id: i64) {
+        if self.cache.close_session(id) {
+            self.zips.lock().unwrap().remove(id);
+            crate::pdf::release(id);
+            if let Some(job) = self.solids.lock().unwrap().remove(id) {
+                job.cancel.store(true, Ordering::Relaxed);
+                job.cv.notify_all();
+                job.cleanup_spill();
+            }
+            self.sched.clear_book(id);
+        }
+    }
+
+    /// Store an already-parsed listing (e.g. from `open_path`) so `open_comic` doesn't re-list it.
+    pub fn cache_listing(&self, id: i64, listing: Listing) {
+        self.listings.lock().unwrap().put(id, Arc::new(listing));
     }
 
     pub fn listing(&self, id: i64, path: &Path) -> Result<Arc<Listing>> {
@@ -577,19 +566,22 @@ impl Archives {
         Ok(l)
     }
 
-    // Books opened from outside the library get new ids every session, so only library books are remembered.
+    // Only CBR header listings are kept on disk: listing a large CBR seeks every header, whereas
+    // CBZ, CB7, PDF, and folders list in a few milliseconds without disk state.
     fn saved_listing(&self, id: i64, path: &Path) -> Option<Listing> {
         if id < 0 {
             return None;
         }
         let saved: SavedListing = serde_json::from_slice(&fs::read(self.listings_dir.join(format!("{id}.json"))).ok()?).ok()?;
-        // A CBR listed before pages had parts gets listed again, once.
-        let current = saved.listing.kind != Kind::Rar || saved.listing.parts.len() == saved.listing.pages.len();
-        (current && stamp(path)? == (saved.size, saved.mtime)).then_some(saved.listing)
+        let current = saved.listing.kind == Kind::Rar && saved.listing.parts.len() == saved.listing.pages.len();
+        (current && file_stamp(path)? == (saved.size, saved.mtime)).then_some(saved.listing)
     }
 
     fn save_listing(&self, id: i64, path: &Path, listing: &Listing) {
-        let Some((size, mtime)) = stamp(path).filter(|_| id > 0) else { return };
+        if listing.kind != Kind::Rar {
+            return;
+        }
+        let Some((size, mtime)) = file_stamp(path).filter(|_| id > 0) else { return };
         let saved = SavedListing {
             size,
             mtime,
@@ -606,63 +598,189 @@ impl Archives {
         }
     }
 
-    pub fn page(&self, id: i64, path: &Path, index: usize) -> Result<(Vec<u8>, &'static str)> {
+    /// Prune legacy non-CBR listing JSONs from `cache/listings/` (called off the startup path).
+    pub fn prune_non_rar_listings(&self) {
+        for e in fs::read_dir(&self.listings_dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.extension().is_some_and(|x| x == "json")
+                && let Ok(bytes) = fs::read(&p)
+                && let Ok(saved) = serde_json::from_slice::<SavedListing>(&bytes)
+                && saved.listing.kind != Kind::Rar
+            {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+
+    /// Read a page with full-resolution bytes, backed by the unified RAM cache and `SingleFlight`.
+    pub fn raw_page(&self, id: i64, path: &Path, index: usize, priority: Priority) -> Result<RawPage> {
+        let stamp = file_stamp(path).unwrap_or((0, 0));
+        if let Some(hit) = self.cache.get_raw(id, stamp, index) {
+            return Ok(hit);
+        }
+        let Some(_permit) = self.sched.enter(id, index, priority) else {
+            bail!("skipped")
+        };
         let listing = self.listing(id, path)?;
         let name = listing
             .pages
             .get(index)
             .ok_or_else(|| anyhow!("page {index} out of range"))?;
-        let data = match listing.kind {
-            Kind::Zip => self.zip_read(id, path, name)?,
-            Kind::Rar | Kind::SevenZ => self.rar_read(id, path, &listing, index)?,
-            Kind::Folder => fs::read(path.join(name))?,
-            Kind::Pdf => self.pdf_read(id, path, index)?,
-        };
-        Ok((data, mime_for(name)))
+        let mime = mime_for(name);
+        self.cache.get_or_load_raw(id, stamp, index, || {
+            let data = match listing.kind {
+                Kind::Zip => self.zip_read(id, path, name)?,
+                Kind::Rar => self.rar_read(id, path, stamp, &listing, index)?,
+                Kind::SevenZ => self.sevenz_read(id, path, stamp, &listing, index)?,
+                Kind::Folder => fs::read(path.join(name))?,
+                Kind::Pdf => crate::pdf::page_png_for(id, path, index)?,
+            };
+            let dims = page_size(&data).ok();
+            Ok(RawPage { bytes: Arc::from(data), mime, dims })
+        })
     }
 
-    /// A page the reader is waiting for: the newest request for a book is served first, and ones
-    /// it has skipped past (STALE pages or more from the newest) are dropped with an error.
+    pub fn page(&self, id: i64, path: &Path, index: usize) -> Result<(Vec<u8>, &'static str)> {
+        let raw = self.raw_page(id, path, index, Priority::Foreground)?;
+        Ok((raw.bytes.to_vec(), raw.mime))
+    }
+
+    /// Foreground page request used by the reader's `/page/` route.
     pub fn page_first(&self, id: i64, path: &Path, index: usize) -> Result<(Vec<u8>, &'static str)> {
-        let gate = {
-            let mut gates = self.gates.lock().unwrap();
-            gates.get(id).unwrap_or_else(|| {
-                let g = Arc::new(Gate::default());
-                gates.put(id, g.clone());
-                g
-            })
-        };
-        let Some(_turn) = gate.enter(index) else { bail!("skipped") };
-        self.page(id, path, index)
+        let raw = self.raw_page(id, path, index, Priority::Foreground)?;
+        Ok((raw.bytes.to_vec(), raw.mime))
     }
 
-    /// A page for background work, without starting to unpack a CBR: CBZ and folder pages are
-    /// read, a CBR's once unpacked or when they can be got at directly (None otherwise).
-    pub fn page_if_ready(&self, id: i64, path: &Path, index: usize) -> Result<Option<Vec<u8>>> {
+    /// Screen-height page for `/screen/{id}/{n}/{h}`: renders PDFs directly at screen height as
+    /// JPEG, passes normal-sized scans through unchanged, and SIMD-resizes oversized scans in RAM.
+    pub fn screen_page(&self, id: i64, path: &Path, index: usize, height: u32, priority: Priority) -> Result<(Vec<u8>, &'static str, Option<(u32, u32)>)> {
+        let stamp = file_stamp(path).unwrap_or((0, 0));
+        if let Some(cached) = self.cache.get_screen(id, stamp, index, height) {
+            let dims = self.cache.get_dims(id, stamp, index);
+            match cached {
+                Some(copy) => return Ok((copy.to_vec(), "image/jpeg", dims)),
+                None => {
+                    if let Some(raw) = self.cache.get_raw(id, stamp, index) {
+                        return Ok((raw.bytes.to_vec(), raw.mime, raw.dims.or(dims)));
+                    }
+                }
+            }
+        }
         let listing = self.listing(id, path)?;
-        match listing.kind {
-            Kind::Rar | Kind::SevenZ => match fs::read(self.book_dir(id, path)?.join(index.to_string())) {
-                Ok(data) => Ok(Some(data)),
-                Err(_) => Ok(self.rar_direct(path, &listing, index)),
-            },
-            _ => self.page(id, path, index).map(|p| Some(p.0)),
+        if listing.kind == Kind::Pdf {
+            if index >= listing.pages.len() {
+                bail!("page {index} out of range");
+            }
+            let Some(_permit) = self.sched.enter(id, index, priority) else {
+                bail!("skipped")
+            };
+            if let Some(Some(copy)) = self.cache.get_screen(id, stamp, index, height) {
+                return Ok((copy.to_vec(), "image/jpeg", self.cache.get_dims(id, stamp, index)));
+            }
+            let (bytes, mime, dims) = crate::pdf::page_screen_for(id, path, index, height)?;
+            self.cache.put_dims(id, stamp, index, dims);
+            if mime == "image/jpeg" {
+                self.cache.put_screen(id, stamp, index, height, Some(Arc::from(bytes.as_slice())));
+            }
+            return Ok((bytes, mime, Some(dims)));
+        }
+        let raw = self.raw_page(id, path, index, priority)?;
+        let dims = raw.dims.or_else(|| page_size(&raw.bytes).ok());
+        if let Some(d) = dims {
+            self.cache.put_dims(id, stamp, index, d);
+        }
+        if let Some(copy) = make_screen_copy_fast(&raw.bytes, height, dims)? {
+            let arc: Arc<[u8]> = Arc::from(copy);
+            self.cache.put_screen(id, stamp, index, height, Some(arc.clone()));
+            Ok((arc.to_vec(), "image/jpeg", dims))
+        } else {
+            self.cache.put_screen(id, stamp, index, height, None);
+            Ok((raw.bytes.to_vec(), raw.mime, dims))
         }
     }
 
-    /// Where page `n`'s copy for a screen `h` pixels tall goes (see `make_screen_copy`).
-    pub fn screen_copy_path(&self, id: i64, path: &Path, n: usize, h: u32) -> Result<PathBuf> {
-        Ok(self.book_dir(id, path)?.join(format!("screen-{n}-{h}.jpg")))
+    /// Small 320x480 JPEG thumbnail backed by the RAM cache at Background priority.
+    pub fn thumb_page(&self, id: i64, path: &Path, index: usize, priority: Priority) -> Result<Vec<u8>> {
+        let stamp = file_stamp(path).unwrap_or((0, 0));
+        if let Some(hit) = self.cache.get_thumb(id, stamp, index) {
+            return Ok(hit.to_vec());
+        }
+        let listing = self.listing(id, path)?;
+        let bytes = if listing.kind == Kind::Pdf {
+            self.screen_page(id, path, index, 480, priority)?.0
+        } else {
+            self.raw_page(id, path, index, priority)?.bytes.to_vec()
+        };
+        let thumb = make_page_thumb(&bytes)?;
+        self.cache.put_thumb(id, stamp, index, Arc::from(thumb.as_slice()));
+        Ok(thumb)
     }
 
-    /// Keep the cache under PAGES_CAP now (it's also kept so after each CBR is unpacked).
-    pub fn prune_now(&self) {
-        let busy: Vec<PathBuf> = self.rars.lock().unwrap().items.iter().map(|(_, j)| j.dir.clone()).collect();
-        prune(&self.pages_dir, &busy);
+    /// Original page dimensions from cache, PDF metadata, or the page's first 64 KB (no full decode).
+    pub fn peek_dims(&self, id: i64, path: &Path, index: usize) -> Option<(u32, u32)> {
+        let stamp = file_stamp(path).unwrap_or((0, 0));
+        if let Some(d) = self.cache.get_dims(id, stamp, index) {
+            return Some(d);
+        }
+        if let Some(raw) = self.cache.get_raw(id, stamp, index) {
+            let d = raw.dims.or_else(|| page_size(&raw.bytes).ok())?;
+            self.cache.put_dims(id, stamp, index, d);
+            return Some(d);
+        }
+        let listing = self.listing(id, path).ok()?;
+        let d = match listing.kind {
+            Kind::Pdf => crate::pdf::page_dims_for(id, path, index).ok()?,
+            _ => {
+                let head = self.page_head(id, path, &listing, index)?;
+                page_size(&head).ok()?
+            }
+        };
+        self.cache.put_dims(id, stamp, index, d);
+        Some(d)
     }
 
-    /// A CBR page got at directly (see rarindex.rs): read straight from the file if it's stored
-    /// as it is, else unpacked from its block alone. None if it can't be, or doesn't check out.
-    fn rar_direct(&self, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
+    /// A page for background work (panels, Home resume thumbs) without starting a solid unpack.
+    pub fn page_if_ready(&self, id: i64, path: &Path, index: usize) -> Result<Option<Vec<u8>>> {
+        let stamp = file_stamp(path).unwrap_or((0, 0));
+        if let Some(hit) = self.cache.get_raw(id, stamp, index) {
+            return Ok(Some(hit.bytes.to_vec()));
+        }
+        let listing = self.listing(id, path)?;
+        match listing.kind {
+            Kind::Rar => {
+                if let Some(job) = self.solids.lock().unwrap().get(id)
+                    && let Some(data) = job.read_spill(index)
+                {
+                    return Ok(Some(data));
+                }
+                if listing.parts.get(index).is_some_and(|p| p.is_some()) {
+                    return Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec()));
+                }
+                Ok(None)
+            }
+            Kind::SevenZ => {
+                if listing.solid {
+                    if let Some(job) = self.solids.lock().unwrap().get(id)
+                        && let Some(data) = job.read_spill(index)
+                    {
+                        return Ok(Some(data));
+                    }
+                    return Ok(None);
+                }
+                Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec()))
+            }
+            _ => Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec())),
+        }
+    }
+
+    /// Whether a book requires single-stream solid unpacking (used to avoid unpacking on Home / idle).
+    pub fn is_solid_book(&self, id: i64, path: &Path) -> bool {
+        self.listing(id, path).is_ok_and(|l| l.solid)
+    }
+
+    /// A CBR page got at directly (see rarindex.rs): read straight from the file if stored as-is,
+    /// else unpacked purely in memory via `rar-reader` (falling back to `unrar` in OS temp).
+    fn rar_direct(&self, id: i64, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
         let part = listing.parts.get(index).copied().flatten()?;
         match part.data {
@@ -674,30 +792,41 @@ impl Archives {
                 (crc32fast::hash(&buf) == part.crc).then_some(buf)
             }
             None => {
-                // unrar verifies the entry CRC while unpacking; no need to re-hash the bytes.
+                let mut f = File::open(path).ok()?;
+                let head_bytes = self.rar_head_bytes(id, &mut f, listing.head)?;
                 let n = self.scratch.fetch_add(1, Ordering::Relaxed);
-                let _ = fs::create_dir_all(&self.pages_dir);
-                let tmp = self.pages_dir.join(format!("one-{n}.rar"));
-                crate::rarindex::unpack_alone(path, listing.head, part.block, &tmp).ok()
+                let tmp = std::env::temp_dir().join(format!("aion-rar-{}-{n}.rar", std::process::id()));
+                crate::rarindex::unpack_alone_with_head(&mut f, &head_bytes, part.block, &tmp).ok()
             }
         }
     }
 
+    fn rar_head_bytes(&self, id: i64, f: &mut File, head: u64) -> Option<Arc<[u8]>> {
+        if let Some(h) = self.rar_heads.lock().unwrap().get(id)
+            && h.len() as u64 == head
+        {
+            return Some(h);
+        }
+        let mut buf = vec![0u8; head as usize];
+        f.read_exact(&mut buf).ok()?;
+        let arc: Arc<[u8]> = Arc::from(buf);
+        self.rar_heads.lock().unwrap().put(id, arc.clone());
+        Some(arc)
+    }
+
     /// First page without kicking off a full RAR extraction (used for covers).
-    /// The page a cover is made from. A RAR not opened yet isn't listed in full for it: a listing
-    /// reads every page's header twice (once by unrar for the names, once more for where each page
-    /// sits), a seek apiece on a hard drive. Its headers are read once instead, names and all, and
-    /// the first page by name taken straight out: the same page a listing starts with. (Its first
-    /// few headers alone won't do: many CBRs keep their cover further in.)
     pub fn cover_page(&self, id: i64, path: &Path) -> Result<Vec<u8>> {
         let mut listed = self.listings.lock().unwrap().get(id).is_some();
         if !listed
-            && let Some(saved) = self.saved_listing(id, path) {
+            && let Some(saved) = self.saved_listing(id, path)
+        {
             self.listings.lock().unwrap().put(id, Arc::new(saved));
             listed = true;
         }
-        if !listed && detect(path).ok() == Some(Kind::Rar)
-            && let Some(page) = self.rar_cover(id, path) {
+        if !listed
+            && detect(path).ok() == Some(Kind::Rar)
+            && let Some(page) = self.rar_cover(id, path)
+        {
             return Ok(page);
         }
         self.first_page(id, path)
@@ -712,9 +841,9 @@ impl Archives {
             .filter(|e| is_image(&e.name))
             .min_by(|a, b| natord::compare_ignore_case(&a.name, &b.name))?;
         let (stored, alone, block, head) = (first.stored, first.alone, first.block, ix.head);
-        // Keep the full listing we just parsed so opening the CBR doesn't re-scan its headers.
         if let Some((pages, solid, parts, lhead)) = rar_listing(ix)
-            && !pages.is_empty() {
+            && !pages.is_empty()
+        {
             let listing = Listing { kind: Kind::Rar, solid, pages, parts, head: lhead };
             self.save_listing(id, path, &listing);
             self.listings.lock().unwrap().put(id, Arc::new(listing));
@@ -729,11 +858,9 @@ impl Archives {
             }
             (None, true) => {
                 let n = self.scratch.fetch_add(1, Ordering::Relaxed);
-                let _ = fs::create_dir_all(&self.pages_dir);
-                let tmp = self.pages_dir.join(format!("cover-{n}.rar"));
+                let tmp = std::env::temp_dir().join(format!("aion-rar-{}-cover-{n}.rar", std::process::id()));
                 crate::rarindex::unpack_alone(path, head, block, &tmp).ok()
             }
-            // Solid: unpacking means starting from the top anyway.
             (None, false) => None,
         }
     }
@@ -742,28 +869,14 @@ impl Archives {
         let listing = self.listing(id, path)?;
         match listing.kind {
             Kind::Zip => self.zip_read(id, path, &listing.pages[0]),
-            Kind::Rar => match self.rar_direct(path, &listing, 0) {
+            Kind::Rar => match self.rar_direct(id, path, &listing, 0) {
                 Some(data) => Ok(data),
                 None => rar_read_one(path, &listing.pages[0]),
             },
             Kind::Folder => Ok(fs::read(path.join(&listing.pages[0]))?),
             Kind::SevenZ => Ok(sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?.read_file(&listing.pages[0])?),
-            Kind::Pdf => self.pdf_read(id, path, 0),
+            Kind::Pdf => crate::pdf::page_png_for(id, path, 0),
         }
-    }
-
-    /// A PDF page, drawn once and kept in the book's cache folder.
-    fn pdf_read(&self, id: i64, path: &Path, index: usize) -> Result<Vec<u8>> {
-        let file = self.book_dir(id, path)?.join(index.to_string());
-        if let Ok(data) = fs::read(&file) {
-            return Ok(data);
-        }
-        let data = crate::pdf::page_png_for(id, path, index)?;
-        let tmp = file.with_extension(format!("{}.part", self.scratch.fetch_add(1, Ordering::Relaxed)));
-        if fs::write(&tmp, &data).is_ok() && fs::rename(&tmp, &file).is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        Ok(data)
     }
 
     /// Whether a book's pages are the long kind a webtoon is made of, from a few in the middle.
@@ -776,9 +889,6 @@ impl Archives {
             return false;
         }
         let size = |bytes: Vec<u8>| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok();
-        // A page's size is in its first few KB: reading three whole pages off the drive held up the
-        // first opening of every book. The whole page only if its start doesn't say.
-        // The three side by side: a CBR's compressed pages each need unpacking.
         let ratios: Vec<f64> = std::thread::scope(|s| {
             let looks: Vec<_> = [n / 3, n / 2, n * 2 / 3]
                 .into_iter()
@@ -796,24 +906,36 @@ impl Archives {
         ratios.iter().filter(|r| **r >= TALL).count() * 2 > ratios.len()
     }
 
-    /// Let go of a book's file, so it can be deleted: open copies, unpacking and its cache folder.
+    /// Let go of a book's file handles, RAM entries, solid temp dir, and saved listing.
     pub fn release(&self, id: i64) {
         self.zips.lock().unwrap().remove(id);
         crate::pdf::release(id);
         self.listings.lock().unwrap().remove(id);
-        self.gates.lock().unwrap().remove(id);
-        if let Some(job) = self.rars.lock().unwrap().remove(id) {
+        self.rar_heads.lock().unwrap().remove(id);
+        self.sched.clear_book(id);
+        if let Some(job) = self.solids.lock().unwrap().remove(id) {
             job.cancel.store(true, Ordering::Relaxed);
             job.cv.notify_all();
             let st = job.state.lock().unwrap();
             let _ = job.cv.wait_timeout_while(st, Duration::from_secs(5), |s| !s.done);
+            job.cleanup_spill();
         }
-        self.forget_book(id);
+        self.cache.evict_book(id);
         let _ = fs::remove_file(self.listings_dir.join(format!("{id}.json")));
     }
 
+    /// Evict all open file handles and RAM page entries (e.g. after root/path invalidation).
+    pub fn release_all(&self) {
+        self.zips.lock().unwrap().items.clear();
+        crate::pdf::release_all();
+        self.listings.lock().unwrap().items.clear();
+        self.rar_heads.lock().unwrap().items.clear();
+        self.cleanup_temp();
+        self.cache.clear();
+    }
+
     /// The first HEAD bytes of a page, without reading the rest: enough for its size. None when it
-    /// can't be got at that way (a CBR page that would need unpacking, a PDF).
+    /// can't be got at that way (a compressed CBR page, a solid CB7, a PDF).
     fn page_head(&self, id: i64, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
         const HEAD: u64 = 64 * 1024;
@@ -827,14 +949,11 @@ impl Archives {
         match listing.kind {
             Kind::Zip => self.zip_read_upto(id, path, name, Some(HEAD)).ok(),
             Kind::Folder => start(File::open(path.join(name)).ok()?, 0, HEAD),
-            Kind::Rar | Kind::SevenZ => {
-                if let Some(f) = self.book_dir(id, path).ok().and_then(|d| File::open(d.join(index.to_string())).ok()) {
-                    return start(f, 0, HEAD);
-                }
+            Kind::Rar => {
                 let (at, len) = listing.parts.get(index).copied().flatten()?.data?;
                 start(File::open(path).ok()?, at, len)
             }
-            Kind::Pdf => None,
+            Kind::SevenZ | Kind::Pdf => None,
         }
     }
 
@@ -871,146 +990,180 @@ impl Archives {
         Ok(buf)
     }
 
-    fn rar_read(&self, id: i64, path: &Path, listing: &Arc<Listing>, index: usize) -> Result<Vec<u8>> {
-        // Every page can be got at by itself: nothing needs unpacking whole, or keeping unpacked.
+    fn rar_read(&self, id: i64, path: &Path, stamp: FileStamp, listing: &Arc<Listing>, index: usize) -> Result<Vec<u8>> {
+        // Every page can be got at by itself: zero full-book unpacking.
         if listing.parts.iter().all(|p| p.is_some()) {
-            self.drop_unpacked(id, path);
-            if let Some(data) = self.rar_direct(path, listing, index) {
+            if let Some(data) = self.rar_direct(id, path, listing, index) {
                 return Ok(data);
             }
             return rar_read_one(path, &listing.pages[index]);
         }
-        let job = self.rar_job(id, path, listing, index)?;
-        let target = job.dir.join(index.to_string());
+        self.solid_read(id, path, stamp, listing, index)
+    }
+
+    /// CB7 reading: direct random access for non-solid CB7, single-block decode into RAM for
+    /// multi-block solid CB7, and RAM-first + per-session temp spill for single-stream solid CB7.
+    fn sevenz_read(&self, id: i64, path: &Path, stamp: FileStamp, listing: &Arc<Listing>, index: usize) -> Result<Vec<u8>> {
+        if listing.solid {
+            return self.solid_read(id, path, stamp, listing, index);
+        }
+        let target_name = &listing.pages[index];
+        let arc = sevenz_rust2::Archive::open(path)?;
+        if !arc.is_solid {
+            let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?;
+            return Ok(reader.read_file(target_name)?);
+        }
+        // Multi-block solid 7z: decode only the single block containing `target_name` into RAM.
+        let file_idx = arc
+            .files
+            .iter()
+            .position(|f| f.name() == target_name)
+            .ok_or_else(|| anyhow!("{target_name} not found in archive"))?;
+        let Some(block_idx) = arc.stream_map.file_block_index.get(file_idx).copied().flatten() else {
+            return Ok(Vec::new());
+        };
+        let page_map: HashMap<&str, usize> = listing.pages.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+        let mut f = File::open(path)?;
+        let pw = sevenz_rust2::Password::empty();
+        let mut target_data: Option<Vec<u8>> = None;
+        sevenz_rust2::BlockDecoder::new(1, block_idx, &arc, &pw, &mut f).for_each_entries(&mut |entry, reader| {
+            let Some(&pi) = page_map.get(entry.name()) else {
+                std::io::copy(reader, &mut std::io::sink())?;
+                return Ok(true);
+            };
+            let mut data = Vec::with_capacity(entry.size.min(16 << 20) as usize);
+            reader.read_to_end(&mut data)?;
+            if pi == index {
+                target_data = Some(data);
+            } else {
+                let dims = page_size(&data).ok();
+                let mime = mime_for(&listing.pages[pi]);
+                self.cache.put_raw(id, stamp, pi, RawPage { bytes: Arc::from(data), mime, dims });
+            }
+            Ok(true)
+        })?;
+        target_data.ok_or_else(|| anyhow!("{target_name} not found in block"))
+    }
+
+    fn solid_read(&self, id: i64, path: &Path, stamp: FileStamp, listing: &Arc<Listing>, index: usize) -> Result<Vec<u8>> {
+        let job = self.solid_job(id, path, stamp, listing, index);
+        if let Some(hit) = self.cache.get_raw(id, stamp, index) {
+            return Ok(hit.bytes.to_vec());
+        }
+        if let Some(data) = job.read_spill(index) {
+            return Ok(data);
+        }
         let mut st = job.state.lock().unwrap();
-        // A solid archive can only be read front to back, so the unpacking is the only way to the
-        // page. Otherwise wait only if it's about to get there, and the page can't be got at
-        // directly.
-        let direct = listing.parts.get(index).is_some_and(|p| p.is_some());
-        let soon = |st: &RarState| !direct && st.last.is_some_and(|l| l < index && index - l <= RAR_SOON);
+        let direct = listing.kind == Kind::Rar && listing.parts.get(index).is_some_and(|p| p.is_some());
+        let soon = |st: &SolidState| !direct && st.last.is_some_and(|l| l < index && index - l <= RAR_SOON);
         let deadline = std::time::Instant::now() + Duration::from_millis(400);
-        while !target.exists() && !st.done && (listing.solid || soon(&st) && std::time::Instant::now() < deadline) {
+        while !st.ready.contains(&index) && !st.done && (listing.solid || (soon(&st) && std::time::Instant::now() < deadline)) {
             st = job.cv.wait_timeout(st, Duration::from_millis(50)).unwrap().0;
         }
         let err = st.error.clone();
         drop(st);
-        if let Ok(data) = fs::read(&target) {
+        if let Some(hit) = self.cache.get_raw(id, stamp, index) {
+            return Ok(hit.bytes.to_vec());
+        }
+        if let Some(data) = job.read_spill(index) {
             return Ok(data);
         }
-        if let Some(data) = self.rar_direct(path, listing, index) {
-            return Ok(data);
-        }
-        if !listing.solid {
-            return rar_read_one(path, &listing.pages[index]);
+        if listing.kind == Kind::Rar {
+            if let Some(data) = self.rar_direct(id, path, listing, index) {
+                return Ok(data);
+            }
+            if !listing.solid {
+                return rar_read_one(path, &listing.pages[index]);
+            }
         }
         bail!(err.unwrap_or_else(|| "page missing from archive".into()))
     }
 
-    /// Library books with a cache folder, and when each was last opened.
-    pub fn cached_books(&self) -> Vec<(i64, std::time::SystemTime)> {
-        fs::read_dir(&self.pages_dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| {
-                let id: i64 = e.file_name().to_string_lossy().parse().ok().filter(|&id| id > 0)?;
-                let used = fs::metadata(e.path().join("stamp")).and_then(|m| m.modified()).ok()?;
-                Some((id, used))
-            })
-            .collect()
-    }
-
-    /// Clear a book's cache folder (it's made again if the book is opened again), unless its
-    /// CBR is being unpacked right now.
-    pub fn forget_book(&self, id: i64) {
+    fn solid_job(&self, id: i64, path: &Path, stamp: FileStamp, listing: &Arc<Listing>, from: usize) -> Arc<SolidJob> {
+        let mut solids = self.solids.lock().unwrap();
+        if let Some(j) = solids.get(id)
+            && j.stamp == stamp
         {
-            let mut rars = self.rars.lock().unwrap();
-            if rars.items.iter().any(|(k, j)| *k == id && !j.state.lock().unwrap().done) {
-                return;
-            }
-            // Its finished unpacking goes too, or opening it again would find no pages and no job to make them.
-            rars.remove(id);
+            return j;
         }
-        let _ = fs::remove_dir_all(self.pages_dir.join(id.to_string()));
-        self.checked.lock().unwrap().remove(&id);
-        self.trimmed.lock().unwrap().remove(&id);
-    }
-
-    /// Clear away a CBR's pages unpacked whole, if every one of its pages can be got at by itself.
-    pub fn trim_unpacked(&self, id: i64, path: &Path) {
-        let Ok(listing) = self.listing(id, path) else { return };
-        if listing.kind == Kind::Rar && listing.parts.iter().all(|p| p.is_some()) {
-            self.drop_unpacked(id, path);
-        }
-    }
-
-    /// A CBR's pages unpacked whole before its pages could be got at one by one: no use now.
-    /// Looked at once a session.
-    fn drop_unpacked(&self, id: i64, path: &Path) {
-        if !self.trimmed.lock().unwrap().insert(id) {
-            return;
-        }
-        let Ok(dir) = self.book_dir(id, path) else { return };
-        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.split('.').next().is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
-                let _ = fs::remove_file(e.path());
-            }
-        }
-    }
-
-    /// The book's cache folder (a CBR's unpacked pages, any book's screen copies), emptied first
-    /// if what's in it came from an earlier version of the file. Checking it marks the book used,
-    /// for PAGES_CAP.
-    pub fn book_dir(&self, id: i64, path: &Path) -> Result<PathBuf> {
-        let dir = self.pages_dir.join(id.to_string());
-        if self.checked.lock().unwrap().insert(id) {
-            let (size, mtime) = stamp(path).ok_or_else(|| anyhow!("can't read {}", path.display()))?;
-            let mark = format!("{size} {mtime}");
-            let file = dir.join("stamp");
-            if fs::read_to_string(&file).ok().as_deref() != Some(mark.as_str()) {
-                let _ = fs::remove_dir_all(&dir);
-            }
-            fs::create_dir_all(&dir)?;
-            fs::write(&file, mark)?;
-        }
-        Ok(dir)
-    }
-
-    /// The unpacking job for this book, started (from page `from`) if it isn't running or finished.
-    fn rar_job(&self, id: i64, path: &Path, listing: &Arc<Listing>, from: usize) -> Result<Arc<RarJob>> {
-        let dir = self.book_dir(id, path)?;
-        let mut rars = self.rars.lock().unwrap();
-        if let Some(j) = rars.get(id) {
-            return Ok(j);
-        }
-        let job = Arc::new(RarJob { dir, state: Mutex::default(), cv: Condvar::new(), cancel: AtomicBool::new(false) });
-        if let Some(old) = rars.put(id, job.clone()) {
-            // Another book fell out: stop unpacking it (what it unpacked stays).
+        self.cache.mark_solid_active(id, true);
+        let job = Arc::new(SolidJob {
+            id,
+            stamp,
+            temp_dir: Mutex::new(None),
+            state: Mutex::default(),
+            cv: Condvar::new(),
+            cancel: AtomicBool::new(false),
+        });
+        if let Some(old) = solids.put(id, job.clone()) {
             old.cancel.store(true, Ordering::Relaxed);
             old.cv.notify_all();
+            old.cleanup_spill();
         }
-        let busy: Vec<PathBuf> = rars.items.iter().map(|(_, j)| j.dir.clone()).collect();
-        drop(rars);
-        let (j, path, listing, pages_dir) = (job.clone(), path.to_path_buf(), listing.clone(), self.pages_dir.clone());
+        drop(solids);
+        let (j, path, listing, cache) = (job.clone(), path.to_path_buf(), listing.clone(), self.cache.clone());
         std::thread::spawn(move || {
-            let res = if listing.kind == Kind::SevenZ { extract_7z(&j, &path, &listing) } else { extract_rar(&j, &path, &listing, from) };
+            let res = if listing.kind == Kind::SevenZ {
+                extract_7z(&j, &path, &listing, &cache)
+            } else {
+                extract_rar(&j, &path, &listing, from, &cache)
+            };
             let mut st = j.state.lock().unwrap();
             st.done = true;
             st.error = res.err().map(|e| e.to_string());
             drop(st);
             j.cv.notify_all();
-            prune(&pages_dir, &busy);
         });
-        Ok(job)
+        job
     }
 }
 
-fn extract_rar(job: &RarJob, path: &Path, listing: &Listing, from: usize) -> Result<()> {
+fn cleanup_stale_temp() {
+    let my_pid = std::process::id().to_string();
+    for e in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix("aion-solid-") {
+            let pid = rest.split('-').next().unwrap_or("");
+            if pid != my_pid && is_older_than(&e.path(), Duration::from_secs(3600)) {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        } else if let Some(rest) = name.strip_prefix("aion-rar-") {
+            let pid = rest.split('-').next().unwrap_or("");
+            if pid != my_pid && is_older_than(&e.path(), Duration::from_secs(3600)) {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+fn is_older_than(p: &Path, age: Duration) -> bool {
+    fs::metadata(p).and_then(|m| m.modified()).and_then(|t| t.elapsed().map_err(|_| std::io::Error::other("clock"))).is_ok_and(|e| e > age)
+}
+
+fn store_solid_page(job: &SolidJob, cache: &PageCache, listing: &Listing, i: usize, data: Vec<u8>) -> Result<()> {
+    let mime = mime_for(&listing.pages[i]);
+    let dims = page_size(&data).ok();
+    if cache.total_bytes() + data.len() <= SOLID_RAM_BUDGET {
+        cache.put_raw(job.id, job.stamp, i, RawPage { bytes: Arc::from(data), mime, dims });
+    } else {
+        if let Some(d) = dims {
+            cache.put_dims(job.id, job.stamp, i, d);
+        }
+        let dir = job.spill_dir()?;
+        let tmp = dir.join(format!("{i}.part"));
+        fs::write(&tmp, &data)?;
+        fs::rename(&tmp, dir.join(i.to_string()))?;
+    }
+    let mut st = job.state.lock().unwrap();
+    st.last = Some(i);
+    st.ready.insert(i);
+    drop(st);
+    job.cv.notify_all();
+    Ok(())
+}
+
+fn extract_rar(job: &SolidJob, path: &Path, listing: &Listing, from: usize, cache: &PageCache) -> Result<()> {
     let index: HashMap<&str, usize> = listing.pages.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
-    let have = |i: usize| job.dir.join(i.to_string()).exists();
-    // From the page the reader opened on to the end first (a non-solid archive skips past the
-    // pages before it cheaply), then the start. A solid one has to be decoded in order.
     let from = if listing.solid { 0 } else { from };
     for first_pass in [true, false] {
         if !first_pass && from == 0 {
@@ -1022,75 +1175,67 @@ fn extract_rar(job: &RarJob, path: &Path, listing: &Listing, from: usize) -> Res
                 return Ok(());
             }
             let page = index.get(rar_name(h.entry()).as_str()).copied();
-            let Some(i) = page.filter(|&i| (i >= from) == first_pass && !have(i)) else {
+            let already = page.is_some_and(|i| job.state.lock().unwrap().ready.contains(&i));
+            let Some(i) = page.filter(|&i| (i >= from) == first_pass && !already) else {
                 arc = if listing.solid { h.read()?.1 } else { h.skip()? };
                 continue;
             };
             let (data, next) = h.read()?;
-            let tmp = job.dir.join(format!("{i}.part"));
-            fs::write(&tmp, &data)?;
-            fs::rename(&tmp, job.dir.join(i.to_string()))?;
-            job.state.lock().unwrap().last = Some(i);
-            job.cv.notify_all();
+            store_solid_page(job, cache, listing, i, data)?;
             arc = next;
         }
     }
     Ok(())
 }
 
-/// A CB7 unpacked front to back, the only way most can be.
-fn extract_7z(job: &RarJob, path: &Path, listing: &Listing) -> Result<()> {
+/// A single-stream solid CB7 unpacked front to back into RAM (spilling to session temp if oversized).
+fn extract_7z(job: &SolidJob, path: &Path, listing: &Listing, cache: &PageCache) -> Result<()> {
     let index: HashMap<&str, usize> = listing.pages.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
     let mut arc = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?;
     arc.for_each_entries(|entry, reader| {
         if job.cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        let page = index.get(entry.name()).copied().filter(|i| !job.dir.join(i.to_string()).exists());
+        let page = index.get(entry.name()).copied().filter(|i| !job.state.lock().unwrap().ready.contains(i));
         let Some(i) = page else {
             std::io::copy(reader, &mut std::io::sink())?;
             return Ok(true);
         };
-        let mut data = Vec::new();
+        let mut data = Vec::with_capacity(entry.size.min(16 << 20) as usize);
         reader.read_to_end(&mut data)?;
-        let tmp = job.dir.join(format!("{i}.part"));
-        fs::write(&tmp, &data)?;
-        fs::rename(&tmp, job.dir.join(i.to_string()))?;
-        job.state.lock().unwrap().last = Some(i);
-        job.cv.notify_all();
+        store_solid_page(job, cache, listing, i, data).map_err(|e| sevenz_rust2::Error::Other(e.to_string().into()))?;
         Ok(true)
     })?;
     Ok(())
 }
 
-/// Keep unpacked pages under PAGES_CAP: the books opened longest ago go, except `busy` ones.
-fn prune(pages_dir: &Path, busy: &[PathBuf]) {
-    let size = |d: &Path| fs::read_dir(d).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum::<u64>();
-    let used = |d: &Path| fs::metadata(d.join("stamp")).and_then(|m| m.modified()).ok();
-    let mut books: Vec<(Option<std::time::SystemTime>, u64, PathBuf)> =
-        fs::read_dir(pages_dir).into_iter().flatten().flatten().map(|e| e.path()).map(|d| (used(&d), size(&d), d)).collect();
-    let mut total: u64 = books.iter().map(|b| b.1).sum();
-    books.sort_by_key(|b| b.0);
-    for (_, bytes, dir) in books {
-        if total <= PAGES_CAP {
-            break;
-        }
-        if !busy.contains(&dir) {
-            let _ = fs::remove_dir_all(&dir);
-            total -= bytes;
-        }
-    }
-}
+// ---------- SIMD image decoding, resizing, and JPEG encoding ----------
 
-/// Decode an image no smaller than `long_side` on its long side. JPEGs (nearly every comic page) are
-/// decoded at a reduced scale straight from their compressed data, which is several times faster
-/// than decoding at full size and shrinking afterward.
+/// Decode an image no smaller than `long_side` on its long side.
 pub fn decode_at_least(bytes: &[u8], long_side: u32) -> Result<image::DynamicImage> {
-    if bytes.starts_with(&[0xFF, 0xD8])
-        && let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
-        return Ok(img);
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        if let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
+            return Ok(img);
+        }
+        if let Ok(img) = decode_jpeg_rgb_simd(bytes) {
+            return Ok(img);
+        }
     }
     Ok(image::load_from_memory(bytes)?)
+}
+
+fn decode_jpeg_rgb_simd(bytes: &[u8]) -> Result<image::DynamicImage> {
+    use zune_core::bytestream::ZCursor;
+    use zune_core::colorspace::ColorSpace;
+    use zune_core::options::DecoderOptions;
+    let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut d = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), opts);
+    d.decode_headers().map_err(|e| anyhow!("{e:?}"))?;
+    let px = d.decode().map_err(|e| anyhow!("{e:?}"))?;
+    let info = d.info().ok_or_else(|| anyhow!("no JPEG header"))?;
+    image::RgbImage::from_raw(info.width as u32, info.height as u32, px)
+        .map(image::DynamicImage::ImageRgb8)
+        .ok_or_else(|| anyhow!("invalid RGB buffer"))
 }
 
 fn decode_jpeg_scaled(bytes: &[u8], long_side: u32) -> Result<image::DynamicImage> {
@@ -1103,9 +1248,10 @@ fn decode_jpeg_scaled(bytes: &[u8], long_side: u32) -> Result<image::DynamicImag
     let want = |v: u32| ((v as f64 * s).ceil() as u16).max(1);
     let (sw, sh) = d.scale(want(w), want(h))?;
     let (sw, sh) = (sw as u32, sh as u32);
-    // When IDCT scaling can't shrink the JPEG (8/8 full-size), fall through to SIMD zune-jpeg.
-    if (sw, sh) == (w, h) {
-        bail!("full-size JPEG: use SIMD decoder");
+    // Only use scalar `jpeg-decoder` when IDCT scaling actually shrinks to 1/4 or smaller;
+    // at 1/2 or full size, SIMD `zune-jpeg` + SIMD `fast_image_resize` is faster.
+    if sw * 2 > w {
+        bail!("use SIMD decoder");
     }
     let px = d.decode()?;
     let img = match d.info().map(|i| i.pixel_format) {
@@ -1116,8 +1262,36 @@ fn decode_jpeg_scaled(bytes: &[u8], long_side: u32) -> Result<image::DynamicImag
     img.ok_or_else(|| anyhow!("unsupported JPEG pixel format"))
 }
 
+/// Resize an RGB8 buffer using SIMD (`fast_image_resize` AVX2/SSE4.1 CatmullRom).
+fn resize_rgb_simd(src_rgb: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Result<Vec<u8>> {
+    use fast_image_resize::{images::{Image, ImageRef}, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+    if (sw, sh) == (dw, dh) {
+        return Ok(src_rgb.to_vec());
+    }
+    let src = ImageRef::new(sw, sh, src_rgb, PixelType::U8x3).map_err(|e| anyhow!("{e}"))?;
+    let mut dst = Image::new(dw, dh, PixelType::U8x3);
+    let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom));
+    let mut resizer = Resizer::new();
+    resizer.resize(&src, &mut dst, Some(&opts)).map_err(|e| anyhow!("{e}"))?;
+    Ok(dst.into_vec())
+}
+
+/// Encode an RGB8 buffer as JPEG using AVX2-accelerated `jpeg-encoder`.
+fn encode_jpeg_simd(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(((w as usize * h as usize) / 8).max(4096));
+    if w <= u16::MAX as u32 && h <= u16::MAX as u32 {
+        let enc = jpeg_encoder::Encoder::new(&mut out, quality);
+        enc.encode(rgb, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
+            .map_err(|e| anyhow!("{e}"))?;
+        return Ok(out);
+    }
+    let img = image::RgbImage::from_raw(w, h, rgb.to_vec()).ok_or_else(|| anyhow!("invalid RGB dimensions"))?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&img)?;
+    Ok(out)
+}
+
 /// Decode directly to grayscale (Y-only for full-res JPEGs via SIMD `zune-jpeg`, or IDCT-scaled
-/// when `long_side` allows `jpeg-decoder` to decode at 1/2, 1/4, or 1/8).
+/// when `long_side` allows `jpeg-decoder` to decode at 1/4 or 1/8).
 pub fn decode_luma_at_least(bytes: &[u8], long_side: u32) -> Result<image::GrayImage> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         if let Ok(img) = decode_jpeg_scaled(bytes, long_side) {
@@ -1159,16 +1333,29 @@ fn fit_dims(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 /// A page this much taller than the screen, or more, gets a copy at screen height.
 const SCREEN_SLACK: f64 = 1.25;
 
-/// A copy of a page at screen height `h` (a JPEG), for showing it whole: a big scan takes several
-/// times as long to decode as the screen can show of it. None when the page isn't that much
-/// bigger than the screen, so the page itself does.
+/// A copy of a page at screen height `h` (a JPEG), built on the fly with SIMD resize + encode.
+/// Returns `None` when the page isn't much taller than the screen so raw bytes pass straight through.
+pub fn make_screen_copy_fast(bytes: &[u8], h: u32, known_dims: Option<(u32, u32)>) -> Result<Option<Vec<u8>>> {
+    let Some((pw, ph)) = known_dims.or_else(|| page_size(bytes).ok()) else {
+        return Ok(None);
+    };
+    if h == 0 || (ph as f64) < h as f64 * SCREEN_SLACK {
+        return Ok(None);
+    }
+    let w = ((pw as f64 * h as f64 / ph as f64).round() as u32).max(1);
+    let img = decode_at_least(bytes, w.max(h))?;
+    let rgb = img.to_rgb8();
+    let resized = resize_rgb_simd(rgb.as_raw(), rgb.width(), rgb.height(), w, h)?;
+    Ok(Some(encode_jpeg_simd(&resized, w, h, 85)?))
+}
+
 #[cfg(test)]
 pub fn make_screen_copy(bytes: &[u8], h: u32) -> Result<Option<Vec<u8>>> {
-    Ok(make_warm_copies(bytes, Some(h), true, false)?.screen.flatten())
+    make_screen_copy_fast(bytes, h, None)
 }
 
 /// A page's size from its header, without decoding it.
-fn page_size(bytes: &[u8]) -> Result<(u32, u32)> {
+pub(crate) fn page_size(bytes: &[u8]) -> Result<(u32, u32)> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         let mut d = jpeg_decoder::Decoder::new(bytes);
         d.read_info()?;
@@ -1195,11 +1382,13 @@ pub fn make_thumbnail_with_color(bytes: &[u8]) -> Result<(Vec<u8>, f64, Option<S
         })
         .unwrap_or(900);
     let img = decode_at_least(bytes, long_side)?;
-    let ratio = img.height() as f64 / img.width().max(1) as f64;
-    let thumb = img.thumbnail(400, 900).to_rgb8();
+    let rgb = img.to_rgb8();
+    let ratio = rgb.height() as f64 / rgb.width().max(1) as f64;
+    let (tw, th) = fit_dims(rgb.width(), rgb.height(), 400, 900);
+    let resized = resize_rgb_simd(rgb.as_raw(), rgb.width(), rgb.height(), tw, th)?;
+    let thumb = image::RgbImage::from_raw(tw, th, resized).ok_or_else(|| anyhow!("invalid thumb dimensions"))?;
     let color = Some(cover_color_from_rgb(&thumb));
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84).encode_image(&thumb)?;
+    let out = encode_jpeg_simd(thumb.as_raw(), tw, th, 84)?;
     Ok((out, ratio, color))
 }
 
@@ -1282,64 +1471,7 @@ pub fn make_print(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Result of building a page's background copies in one decode pass.
-pub struct WarmCopies {
-    /// `Some(Some(bytes))` = screen copy JPEG; `Some(None)` = page fits screen (write empty marker);
-    /// `None` = screen copy wasn't requested.
-    pub screen: Option<Option<Vec<u8>>>,
-    /// `Some(bytes)` = page preview JPEG; `None` = preview wasn't requested.
-    pub thumb: Option<Vec<u8>>,
-}
-
-/// Build a page's screen-height copy and/or small preview in a single decode pass.
-pub fn make_warm_copies(bytes: &[u8], screen_h: Option<u32>, want_screen: bool, want_thumb: bool) -> Result<WarmCopies> {
-    if !want_screen && !want_thumb {
-        return Ok(WarmCopies { screen: None, thumb: None });
-    }
-    let size = page_size(bytes).ok();
-    let need_screen_copy = match (want_screen, screen_h, size) {
-        (true, Some(h), Some((pw, ph))) if (ph as f64) >= h as f64 * SCREEN_SLACK => Some((pw, ph, h)),
-        _ => None,
-    };
-
-    if let Some((pw, ph, h)) = need_screen_copy {
-        let w = ((pw as f64 * h as f64 / ph as f64).round() as u32).max(1);
-        let img = decode_at_least(bytes, w.max(h))?;
-        let copy = img.resize_exact(w, h, image::imageops::FilterType::CatmullRom).to_rgb8();
-        let mut screen_out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut screen_out, 85).encode_image(&copy)?;
-        let thumb = if want_thumb {
-            let (tw, th) = fit_dims(w, h, 320, 480);
-            let small = image::imageops::thumbnail(&copy, tw, th);
-            let mut thumb_out = Vec::new();
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_out, 80).encode_image(&small)?;
-            Some(thumb_out)
-        } else {
-            None
-        };
-        return Ok(WarmCopies { screen: Some(Some(screen_out)), thumb });
-    }
-
-    let screen = if want_screen && screen_h.is_some() { Some(None) } else { None };
-    let thumb = if want_thumb {
-        let long_side = size
-            .map(|(w, h)| {
-                let (tw, th) = fit_dims(w, h, 320, 480);
-                tw.max(th)
-            })
-            .unwrap_or(480);
-        let img = decode_at_least(bytes, long_side)?;
-        let small = img.thumbnail(320, 480).to_rgb8();
-        let mut thumb_out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut thumb_out, 80).encode_image(&small)?;
-        Some(thumb_out)
-    } else {
-        None
-    };
-    Ok(WarmCopies { screen, thumb })
-}
-
-/// Small JPEG of a page for the reader's page strip and bookmarks.
+/// Small JPEG of a page for the reader's page strip, ticks hover, bookmarks, and Home resume pile.
 pub fn make_page_thumb(bytes: &[u8]) -> Result<Vec<u8>> {
     let long_side = page_size(bytes)
         .map(|(w, h)| {
@@ -1348,10 +1480,10 @@ pub fn make_page_thumb(bytes: &[u8]) -> Result<Vec<u8>> {
         })
         .unwrap_or(480);
     let img = decode_at_least(bytes, long_side)?;
-    let thumb = img.thumbnail(320, 480).to_rgb8();
-    let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&thumb)?;
-    Ok(out)
+    let rgb = img.to_rgb8();
+    let (tw, th) = fit_dims(rgb.width(), rgb.height(), 320, 480);
+    let resized = resize_rgb_simd(rgb.as_raw(), rgb.width(), rgb.height(), tw, th)?;
+    encode_jpeg_simd(&resized, tw, th, 80)
 }
 
 #[cfg(test)]
@@ -1415,45 +1547,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// While two pages are being read, a request waits; one for a page far from a newer request
-    /// is dropped, and the newest goes as soon as a reader is free.
-    #[test]
-    fn newest_page_first() {
-        let gate = Arc::new(Gate::default());
-        let (a, b) = (gate.enter(0).unwrap(), gate.enter(1).unwrap());
-        let g = gate.clone();
-        let passed = std::thread::spawn(move || g.enter(2).is_some());
-        std::thread::sleep(Duration::from_millis(50));
-        let g = gate.clone();
-        let landed = std::thread::spawn(move || g.enter(9).is_some());
-        assert!(!passed.join().unwrap(), "skipped past: dropped");
-        std::thread::sleep(Duration::from_millis(50));
-        drop(a);
-        assert!(landed.join().unwrap(), "the newest gets the free reader");
-        drop(b);
-    }
-
-    #[test]
-    fn prefetch_burst_does_not_drop_forward_pages() {
-        let gate = Arc::new(Gate::default());
-        let (a, b) = (gate.enter(10).unwrap(), gate.enter(10).unwrap());
-        let deltas: [isize; 7] = [1, 2, 3, 4, 5, -1, -2];
-        let handles: Vec<_> = deltas
-            .into_iter()
-            .map(|d| {
-                let g = gate.clone();
-                std::thread::spawn(move || (d, g.enter((10 + d) as usize).is_some()))
-            })
-            .collect();
-        std::thread::sleep(Duration::from_millis(15));
-        drop(a);
-        drop(b);
-        for h in handles {
-            let (d, ok) = h.join().unwrap();
-            assert!(ok, "same-turn prefetch delta {d} should not be dropped");
-        }
-    }
-
     /// A page well over screen height gets a copy at it, the same shape; one near it gets none.
     #[test]
     fn screen_copies() {
@@ -1462,9 +1555,85 @@ mod tests {
         let img = image::load_from_memory(&copy).unwrap();
         assert_eq!((img.width(), img.height()), (67, 100));
         assert!(make_screen_copy(&page, 280).unwrap().is_none(), "300 tall on a 280 tall screen");
-        let both = make_warm_copies(&page, Some(100), true, true).unwrap();
-        assert!(both.screen.flatten().is_some());
-        assert!(both.thumb.is_some());
+        let thumb = make_page_thumb(&page).unwrap();
+        assert!(image::load_from_memory(&thumb).is_ok());
+    }
+
+    /// Phase 0 micro-benchmark comparing scalar vs SIMD decode/resize/encode on a 4000x6000 scan.
+    /// Run with: `cargo test --manifest-path src-tauri/Cargo.toml --lib archive::tests::bench_codecs -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_codecs() {
+        // Realistic comic-like 4000x6000 scan (smooth panels + ink lines, ~1.5-2 MB JPEG).
+        let img = image::RgbImage::from_fn(4000, 6000, |x, y| {
+            if x % 800 < 20 || y % 1200 < 20 {
+                image::Rgb([15, 15, 18])
+            } else {
+                image::Rgb([((x / 16) % 256) as u8, ((y / 24) % 256) as u8, 180])
+            }
+        });
+        let page = encode_jpeg_simd(img.as_raw(), 4000, 6000, 85).unwrap();
+        println!("comic-like 4000x6000 JPEG: {} KB", page.len() / 1024);
+
+        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+
+        // Stage 1a: zune-jpeg SIMD full decode
+        let t = std::time::Instant::now();
+        let zune_img = decode_jpeg_rgb_simd(&page).unwrap().to_rgb8();
+        let zune_ms = ms(t);
+
+        // Stage 1b: jpeg-decoder IDCT 1/4 decode
+        let t = std::time::Instant::now();
+        let idct_img = decode_jpeg_scaled(&page, 1440).unwrap().to_rgb8();
+        let idct_ms = ms(t);
+
+        // Stage 2a: scalar image::resize_exact from zune
+        let t = std::time::Instant::now();
+        let old_res = image::DynamicImage::ImageRgb8(zune_img.clone())
+            .resize_exact(960, 1440, image::imageops::FilterType::CatmullRom)
+            .to_rgb8();
+        let old_resize_ms = ms(t);
+
+        // Stage 2b: fast_image_resize SIMD from zune (4000x6000 -> 960x1440)
+        let t = std::time::Instant::now();
+        let simd_res_full = resize_rgb_simd(zune_img.as_raw(), 4000, 6000, 960, 1440).unwrap();
+        let simd_resize_full_ms = ms(t);
+
+        // Stage 2c: fast_image_resize SIMD from idct (1000x1500 -> 960x1440)
+        let t = std::time::Instant::now();
+        let _simd_res_idct = resize_rgb_simd(idct_img.as_raw(), idct_img.width(), idct_img.height(), 960, 1440).unwrap();
+        let simd_resize_idct_ms = ms(t);
+
+        // Stage 3a: image::JpegEncoder (scalar)
+        let t = std::time::Instant::now();
+        let mut old_out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut old_out, 85).encode_image(&old_res).unwrap();
+        let old_enc_ms = ms(t);
+
+        // Stage 3b: jpeg-encoder AVX2 SIMD
+        let t = std::time::Instant::now();
+        let new_out = encode_jpeg_simd(&simd_res_full, 960, 1440, 85).unwrap();
+        let simd_enc_ms = ms(t);
+
+        println!(
+            "DECODE: zune_full={zune_ms:.1}ms | idct_1/4={idct_ms:.1}ms ({}x{})",
+            idct_img.width(),
+            idct_img.height(),
+        );
+        println!(
+            "RESIZE: old_scalar={old_resize_ms:.1}ms | simd_from_full={simd_resize_full_ms:.1}ms | simd_from_idct={simd_resize_idct_ms:.1}ms",
+        );
+        println!(
+            "ENCODE: old_scalar={old_enc_ms:.1}ms ({} KB) | simd_avx2={simd_enc_ms:.1}ms ({} KB)",
+            old_out.len() / 1024,
+            new_out.len() / 1024,
+        );
+        println!(
+            "TOTAL:  old={:.1}ms | zune+simd={:.1}ms | idct+simd={:.1}ms",
+            zune_ms + old_resize_ms + old_enc_ms,
+            zune_ms + simd_resize_full_ms + simd_enc_ms,
+            idct_ms + simd_resize_idct_ms + simd_enc_ms,
+        );
     }
 
     fn jpeg(paint: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
@@ -1529,7 +1698,7 @@ mod new_kinds {
 
     #[test]
     fn a_finished_book_can_be_opened_again() {
-        // Finishing a book clears its unpacked pages when you open the next; going back must still work.
+        // Closing a book evicts its session state; opening it again must still read every page.
         let d = dir("reopen");
         let file = d.join("Book.cb7");
         let mut w = sevenz_rust2::ArchiveWriter::create(&file).unwrap();
@@ -1538,13 +1707,13 @@ mod new_kinds {
         }
         w.finish().unwrap();
         let archives = Archives::new(&d.join("cache"));
+        archives.open_session(7);
         assert_eq!(archives.page(7, &file, 0).unwrap().0, b"1.png");
-        archives.page(7, &file, 1).unwrap();
-        let job = archives.rars.lock().unwrap().get(7).unwrap();
-        let st = job.state.lock().unwrap();
-        drop(job.cv.wait_timeout_while(st, Duration::from_secs(5), |s| !s.done).unwrap());
-        archives.forget_book(7);
         assert_eq!(archives.page(7, &file, 1).unwrap().0, b"2.png");
+        archives.close_session(7);
+        assert_eq!(archives.page(7, &file, 1).unwrap().0, b"2.png");
+        // Verify zero persistent disk cache files were created under cache/pages/.
+        assert!(!d.join("cache").join("pages").exists());
         archives.release(7);
         let _ = fs::remove_dir_all(&d);
     }
@@ -1628,7 +1797,13 @@ mod new_kinds {
         assert_eq!(mime, "image/png");
         let img = image::load_from_memory(&bytes).unwrap();
         assert_eq!((img.width(), img.height()), (2400, 1200));
-        assert!(fs::read(archives.book_dir(3, &file).unwrap().join("1")).is_ok(), "kept for next time");
+        // Screen-height render uses JPEG at target height with zero disk page cache.
+        let (sbytes, smime, sdims) = archives.screen_page(3, &file, 1, 600, Priority::Foreground).unwrap();
+        assert_eq!(smime, "image/jpeg");
+        assert_eq!(sdims, Some((2400, 1200)));
+        let simg = image::load_from_memory(&sbytes).unwrap();
+        assert_eq!((simg.width(), simg.height()), (1200, 600));
+        assert!(!d.join("cache").join("pages").exists());
         assert!(image::load_from_memory(&archives.first_page(3, &file).unwrap()).is_ok());
         archives.release(3);
         let _ = fs::remove_dir_all(&d);

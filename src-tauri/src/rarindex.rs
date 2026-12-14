@@ -235,23 +235,80 @@ fn rar5(f: &mut BufReader<File>, pictures: usize) -> Result<Index> {
 }
 
 /// Unpack one file by itself (see `Entry::alone`): its block copied behind the archive's opening
-/// headers into `tmp`, a tiny archive of its own that unrar reads straight through.
+/// headers, decoded purely in memory via `rar-reader` when possible, falling back to `unrar` via
+/// a temporary file in the OS temp directory (`FILE_ATTRIBUTE_TEMPORARY` on Windows) otherwise.
 pub fn unpack_alone(path: &Path, head: u64, block: (u64, u64), tmp: &Path) -> Result<Vec<u8>> {
     let mut f = File::open(path)?;
-    let mut bytes = vec![0u8; (head + block.1) as usize];
-    f.read_exact(&mut bytes[..head as usize])?;
+    let mut head_bytes = vec![0u8; head as usize];
+    f.read_exact(&mut head_bytes)?;
+    unpack_alone_with_head(&mut f, &head_bytes, block, tmp)
+}
+
+/// Unpack one non-solid RAR entry using already-cached opening header bytes.
+pub fn unpack_alone_with_head(f: &mut File, head_bytes: &[u8], block: (u64, u64), tmp: &Path) -> Result<Vec<u8>> {
+    let mut bytes = vec![0u8; head_bytes.len() + block.1 as usize];
+    bytes[..head_bytes.len()].copy_from_slice(head_bytes);
     f.seek(SeekFrom::Start(block.0))?;
-    f.read_exact(&mut bytes[head as usize..])?;
-    std::fs::write(tmp, &bytes)?;
-    let res = (|| {
-        let arc = unrar::Archive::new(tmp).open_for_processing()?;
-        match arc.read_header()? {
-            Some(h) => Ok(h.read()?.0),
-            None => bail!("nothing in the copied block"),
+    f.read_exact(&mut bytes[head_bytes.len()..])?;
+    if let Ok(out) = unpack_in_memory(&bytes) {
+        return Ok(out);
+    }
+    unpack_via_unrar(&bytes, tmp)
+}
+
+fn unpack_in_memory(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut limits = rar_reader::Limits::default();
+    limits.max_memory = 128 << 20;
+    limits.max_entry_size = 128 << 20;
+    limits.max_total_size = 128 << 20;
+    limits.max_entries = 8;
+    limits.max_volumes = 1;
+    limits.sfx_search = 0;
+    let mut arc = rar_reader::Archive::with_limits(std::io::Cursor::new(bytes), limits)?;
+    let idx = arc
+        .entries()
+        .iter()
+        .position(|e| e.is_file())
+        .ok_or_else(|| anyhow::anyhow!("nothing in the copied block"))?;
+    let cap = (arc.entries()[idx].size as usize).min(16 << 20);
+    let mut out = Vec::with_capacity(cap);
+    arc.extract(idx, &mut out)?;
+    Ok(out)
+}
+
+fn unpack_via_unrar(bytes: &[u8], tmp: &Path) -> Result<Vec<u8>> {
+    struct Cleanup<'a>(&'a Path);
+    impl Drop for Cleanup<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
         }
-    })();
-    let _ = std::fs::remove_file(tmp);
-    res
+    }
+    let _guard = Cleanup(tmp);
+    write_temp_file(tmp, bytes)?;
+    let arc = unrar::Archive::new(tmp).open_for_processing()?;
+    match arc.read_header()? {
+        Some(h) => Ok(h.read()?.0),
+        None => bail!("nothing in the copied block"),
+    }
+}
+
+#[cfg(windows)]
+fn write_temp_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_ATTRIBUTE_TEMPORARY: u32 = 0x100;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .attributes(FILE_ATTRIBUTE_TEMPORARY)
+        .open(path)?;
+    f.write_all(bytes)
+}
+
+#[cfg(not(windows))]
+fn write_temp_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::write(path, bytes)
 }
 
 #[cfg(test)]

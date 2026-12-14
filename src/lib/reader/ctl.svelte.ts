@@ -2,7 +2,7 @@
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { COMIC_FILES, STAR_WORDS, api, remote, pageUrl, previewUrl, screenUrl, thumbUrl, type GuidedSpot, type Panel, type ReaderInfo } from "$lib/api";
+import { COMIC_FILES, STAR_WORDS, api, remote, pageUrl, screenUrl, type GuidedSpot, type Panel, type ReaderInfo } from "$lib/api";
 import { keepView, prefs, viewFor, type Fit, type View } from "./prefs.svelte";
 
 export type Overlay = null | "flow" | "bookmarks" | "shortcuts" | "options" | "extract" | "editor";
@@ -44,8 +44,8 @@ export class Ctl {
   seek = $state(0);
   /** Natural sizes of pages seen so far; spreads need to know which pages are wide. */
   dims = $state<Record<number, Dims>>({});
-  /** Pages' small previews that have loaded (their sizes): shown in place of a page still loading. */
-  hints = $state<Record<number, Dims>>({});
+  /** URLs whose decoded pixels are currently pinned in `warm` (ready for frame-0 paint). */
+  decoded = $state<Record<string, boolean>>({});
   /** Fit, scrolling, double page and Guided View, as this book's series is read (see View). */
   view = $state<View>(viewFor(false));
   /** In double page mode, page 1 stands alone, moving every pair after it over by one: for books
@@ -84,10 +84,17 @@ export class Ctl {
   /** The scrolling element of the current view, for Space to scroll before turning. */
   stage: HTMLElement | null = null;
   private noteTimer: ReturnType<typeof setTimeout> | undefined;
-  private previewing = new Set<number>();
-  private warm = new Map<string, { i: number; img: HTMLImageElement }>();
-  private prefetchQueue: { i: number; url: string; book: number }[] = [];
+  private warm = new Map<string, { i: number; url: string; img: HTMLImageElement; bytes: number; ready: boolean }>();
+  private warmBytes = 0;
+  private prefetchQueue: { i: number; url: string; book: number; full: boolean }[] = [];
   private prefetchInFlight = 0;
+  /** Decoded RGBA byte budget: ~160 MB on desktop, ~40 MB on mobile/remote browsers. */
+  private get warmBudget() {
+    return remote ? 40 * 1024 * 1024 : 160 * 1024 * 1024;
+  }
+  private get maxPrefetchInFlight() {
+    return remote ? 2 : 3;
+  }
 
   constructor(public hooks: { open: (id: number) => void; close: () => void; focusPage?: () => void }) {}
 
@@ -137,15 +144,19 @@ export class Ctl {
     // Page sizes and decoded pages belong to the previous book. Cleared here, together with the
     // switch, so the old book's pages can't measure themselves into the new one in between.
     this.dims = {};
-    this.hints = {};
-    this.previewing.clear();
+    this.decoded = {};
     for (const w of this.warm.values()) {
       if (!w.img.complete) w.img.src = "";
     }
     this.warm.clear();
+    this.warmBytes = 0;
     this.prefetchQueue = [];
     this.prefetchInFlight = 0;
     this.info = info;
+    if (info.startDims) this.dims[info.startPage] = { w: info.startDims[0], h: info.startDims[1] };
+    if (info.nextDims && info.startPage + 1 < info.pageCount) {
+      this.dims[info.startPage + 1] = { w: info.nextDims[0], h: info.nextDims[1] };
+    }
     this.bookmarks = info.bookmarks;
     this.rating = info.comic.rating ?? null;
     this.view = viewFor(info.rtl, info.webtoon);
@@ -204,48 +215,102 @@ export class Ctl {
     return whole ? screenUrl(this.id, i) : pageUrl(this.id, i);
   }
 
+  /** Whether `src(i)` is already decoded in the warm pool (ready for frame-0 paint). */
+  isWarm(i: number, url = this.src(i)): boolean {
+    return !!this.decoded[url] || !!this.warm.get(`${i}:${url}`)?.ready;
+  }
+
+  /** Record a page element that finished decoding on screen so returning to it paints on frame 0. */
+  noteDecoded(i: number, url: string, el: HTMLImageElement, isFull: boolean) {
+    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+      if (isFull || !this.dims[i]) this.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+      const key = `${i}:${url}`;
+      const bytes = Math.max(1, el.naturalWidth * el.naturalHeight * 4);
+      const prev = this.warm.get(key);
+      if (prev) {
+        this.warmBytes = Math.max(0, this.warmBytes - prev.bytes) + bytes;
+        prev.bytes = bytes;
+        prev.ready = true;
+        this.warm.delete(key);
+        this.warm.set(key, prev);
+      } else {
+        this.warm.set(key, { i, url, img: el, bytes, ready: true });
+        this.warmBytes += bytes;
+      }
+      this.decoded[url] = true;
+      this.evictWarm(key);
+    }
+  }
+
+  private evictWarm(protectKey?: string) {
+    const budget = this.warmBudget;
+    const maxItems = remote ? 6 : 18;
+    for (const [k, w] of this.warm) {
+      if (this.warmBytes <= budget && this.warm.size <= maxItems) break;
+      if (k === protectKey || this.shown.includes(w.i)) continue;
+      if (!w.img.complete) w.img.src = "";
+      this.warmBytes = Math.max(0, this.warmBytes - w.bytes);
+      this.warm.delete(k);
+      delete this.decoded[w.url];
+    }
+  }
+
   /** Load and decode a page before it's shown: its size pairs spreads correctly, and the decoded
-   *  pixels make the turn instant instead of decoding a big scan the moment it appears.
-   *  Paced to at most two concurrent prefetches so forward pages never contend with each other. */
+   *  pixels make the turn instant instead of decoding a big scan the moment it appears. */
   measure(i: number) {
     if (i < 0 || i > this.last) return;
     const url = this.src(i);
+    const full = url.includes("/page/");
     const key = `${i}:${url}`;
     const existing = this.warm.get(key);
     if (existing) {
-      // Refresh LRU recency.
       this.warm.delete(key);
       this.warm.set(key, existing);
       return;
     }
     if (this.prefetchQueue.some((q) => q.i === i && q.url === url)) return;
-    this.prefetchQueue.push({ i, url, book: this.id });
+    this.prefetchQueue.push({ i, url, book: this.id, full });
     this.pumpPrefetch();
   }
 
   private pumpPrefetch() {
-    while (this.prefetchInFlight < 2 && this.prefetchQueue.length > 0) {
+    while (this.prefetchInFlight < this.maxPrefetchInFlight && this.prefetchQueue.length > 0) {
       const next = this.prefetchQueue.shift()!;
       if (next.book !== this.id) continue;
       const key = `${next.i}:${next.url}`;
       if (this.warm.has(key)) continue;
       const img = new Image();
-      this.warm.set(key, { i: next.i, img });
-      while (this.warm.size > 10) {
-        const oldestKey = this.warm.keys().next().value!;
-        const oldest = this.warm.get(oldestKey)!;
-        if (!oldest.img.complete) oldest.img.src = "";
-        this.warm.delete(oldestKey);
-      }
+      const estBytes = 8 * 1024 * 1024;
+      const entry = { i: next.i, url: next.url, img, bytes: estBytes, ready: false };
+      this.warm.set(key, entry);
+      this.warmBytes += estBytes;
+      this.evictWarm(key);
       this.prefetchInFlight++;
+      img.decoding = "async";
       img.src = next.url;
       img
         .decode()
         .then(() => {
-          if (this.id === next.book && !this.dims[next.i]) this.dims[next.i] = { w: img.naturalWidth, h: img.naturalHeight };
+          if (this.id !== next.book) return;
+          const actual = Math.max(1, img.naturalWidth * img.naturalHeight * 4);
+          if (this.warm.get(key) === entry) {
+            this.warmBytes = Math.max(0, this.warmBytes - entry.bytes) + actual;
+            entry.bytes = actual;
+            entry.ready = true;
+            this.decoded[next.url] = true;
+            this.evictWarm(key);
+          }
+          // Preserve original dims when already known; only overwrite with full-res `/page/` dims.
+          if (next.full || !this.dims[next.i]) {
+            this.dims[next.i] = { w: img.naturalWidth, h: img.naturalHeight };
+          }
         })
         .catch(() => {
-          if (this.id === next.book && this.warm.get(key)?.img === img) this.warm.delete(key);
+          if (this.id === next.book && this.warm.get(key) === entry) {
+            this.warmBytes = Math.max(0, this.warmBytes - entry.bytes);
+            this.warm.delete(key);
+            delete this.decoded[next.url];
+          }
         })
         .finally(() => {
           this.prefetchInFlight = Math.max(0, this.prefetchInFlight - 1);
@@ -254,32 +319,17 @@ export class Ctl {
     }
   }
 
-  /** Load a page's small preview to show while the page itself loads: the one made already, or,
-   *  if it hasn't been yet and the page is still loading, one made now (far quicker to make than
-   *  a big page is to decode). */
-  preview(i: number) {
-    if (this.dims[i] || this.previewing.has(i)) return;
-    this.previewing.add(i);
-    const book = this.id;
-    const img = new Image();
-    img.onload = () => {
-      if (this.id !== book) return;
-      this.hints[i] = { w: img.naturalWidth, h: img.naturalHeight };
-      requestAnimationFrame(() => performance.mark("aion:preview", { detail: i }));
-    };
-    img.onerror = () => {
-      if (this.id === book && !this.dims[i] && this.shown.includes(i) && !img.src.includes("/thumb/")) img.src = thumbUrl(book, i);
-    };
-    img.src = previewUrl(book, i);
-  }
-
   /** The reader settled on page p: stop loading pages around where it was before. */
   settleAt(p: number) {
-    this.prefetchQueue = this.prefetchQueue.filter((q) => q.i - p <= 5 && p - q.i <= 3);
+    const ahead = remote ? 2 : 5;
+    const behind = remote ? 1 : 3;
+    this.prefetchQueue = this.prefetchQueue.filter((q) => q.i - p <= ahead && p - q.i <= behind);
     for (const [key, w] of this.warm) {
-      if (w.img.complete || (w.i - p <= 5 && p - w.i <= 3)) continue;
+      if (w.ready || (w.i - p <= ahead && p - w.i <= behind)) continue;
       w.img.src = "";
+      this.warmBytes = Math.max(0, this.warmBytes - w.bytes);
       this.warm.delete(key);
+      delete this.decoded[w.url];
     }
   }
 

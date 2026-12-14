@@ -87,21 +87,15 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
         let state = state.inner().clone();
         std::thread::spawn(move || send_to_yacreader(&state));
     }
-    if options.cache_days < before.cache_days {
-        let state = state.inner().clone();
-        std::thread::spawn(move || tidy_cache(&state, None));
-    }
     Ok(())
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Storage {
-    /// Pages kept so books open at once: unpacked CBR pages, screen copies, page previews.
-    pages: u64,
-    /// The covers printed behind collections' names.
+    /// Covers and collection backgrounds kept for library browsing.
     prints: u64,
-    /// Books' page lists and Comic Vine answers.
+    /// CBR page lists and Comic Vine answers.
     lists: u64,
 }
 
@@ -124,26 +118,8 @@ pub(crate) async fn storage(state: State<'_, Shared>) -> CmdResult<Storage> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache = state.thumbs_dir.parent().unwrap_or(&state.thumbs_dir).to_path_buf();
         Storage {
-            pages: dir_size(&cache.join("pages")),
-            // Covers mostly come from YACReader's cache in the comics folder: next to nothing here.
             prints: dir_size(&state.thumbs_dir),
             lists: dir_size(&cache.join("listings")) + dir_size(&cache.join("comicvine")),
-        }
-    })
-    .await
-    .map_err(err)
-}
-
-/// Clear every book's kept pages, except the book being read. They come back as books are opened.
-#[tauri::command]
-pub(crate) async fn clear_pages(state: State<'_, Shared>) -> CmdResult<()> {
-    let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let reading = state.reading.lock().unwrap().map(|(book, _)| book);
-        for (id, _) in state.archives.cached_books() {
-            if Some(id) != reading {
-                state.archives.forget_book(id);
-            }
         }
     })
     .await
