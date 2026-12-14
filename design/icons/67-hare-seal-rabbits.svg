@@ -1,11 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#ebe5da">
   <title>AionComics</title>
-  <desc>Three rabbits with paired ears and tucked paws circle an A inside a C.</desc>
+  <desc>The C encircles three curling hares whose ears form the A.</desc>
   <defs>
     <g id="hare" fill="#1a1b1d">
-      <path d="M234 312C222 277 187 280 172 303L159 314Q156 325 174 328Q194 342 221 318Q217 344 249 362Q228 359 204 336L196 353L175 346Q159 345 173 358L189 371Q196 376 210 373C242 371 270 406 306 390C338 372 313 344 286 351Q254 363 234 312Z"/>
-      <path fill="#ebe5da" d="M253 381Q276 341 311 367Q282 354 253 381Z"/>
-      <circle cx="188" cy="306" r="7.3" fill="#ebe5da"/>
+      <path d="M234 312C215 284 187 288 171 307L158 316Q157 325 171 328Q198 344 221 318Q219 346 253 363Q226 357 207 336C216 387 316 414 338 356L326 363Q320 360 313 359C308 322 273 337 298 359C269 365 252 355 234 312Z"/>
+      <path fill="#ebe5da" d="M181 312C182 298 201 294 205 306C202 318 184 320 181 312Z M269 383Q290 363 317 375Q289 348 269 383Z"/>
+      <circle cx="192.5" cy="308" r="6.5"/>
+      <circle cx="189.5" cy="305.5" r="2.2" fill="#ebe5da"/>
     </g>
   </defs>
   <circle cx="64" cy="64" r="61" fill="#ebe5da" stroke="#1a1b1d" stroke-width="3"/>
@@ -14,10 +15,7 @@
     <use href="#hare"/>
     <use href="#hare" transform="rotate(120 272 274)"/>
     <use href="#hare" transform="rotate(240 272 274)"/>
-    <path d="M196 294C192 259 212 224 212 252Q212 268 205 293Z M209 296C217 257 239 235 231 262Q227 280 217 298Z"/>
-    <path d="M288 192C311 187 327 216 307 209Q297 206 286 199Z M281 202C312 211 330 255 303 231Q291 220 281 202Z"/>
-    <path d="M335 313C297 299 246 314 276 318Q300 320 335 313Z M333 321C296 318 251 350 290 340Q313 334 333 321Z"/>
-    <path d="M220 317L262 209H282L321 307L300 300L298 295H250L242 317H221Z"/>
-    <path fill="#ebe5da" d="M256 278L272 231L288 278Z"/>
+    <path d="M211 310Q228 253 265 209H279Q316 253 333 310L324 325H304L292 299H252L240 325H221Z"/>
+    <path fill="#ebe5da" d="M253 273L272 227L291 273Z M216 310Q229 255 261 224Q242 274 216 310Z M328 310Q315 255 283 224Q302 274 328 310Z M243 286Q272 271 301 286Q272 299 243 286Z"/>
   </g>
 </svg>
