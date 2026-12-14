@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { remote } from "$lib/api";
+  import { remote, door } from "$lib/api";
   import { lib, nav, search } from "$lib/state.svelte";
   import { warmCollection } from "$lib/preload";
   import Icon from "./Icon.svelte";
@@ -107,7 +107,7 @@
     <button class="ico named" class:on={route.name === "stats"} title="Your reading" aria-label="Your reading" onclick={() => nav.root({ name: "stats" })}>
       <Icon name="stats" size={17} /><span class="name">Stats</span>
     </button>
-    {#if !remote}<button
+    {#if remote}<button class="ico named" title="Sign out" aria-label="Sign out" onclick={() => door.logout()}><Icon name="exitFullscreen" size={17} /><span class="name">Sign out</span></button>{:else}<button
       class="ico gear named"
       class:on={route.name === "settings"}
       title={updates.next

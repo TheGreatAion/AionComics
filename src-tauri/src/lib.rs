@@ -16,6 +16,7 @@ mod pagecache;
 mod panels;
 mod rarindex;
 mod scan;
+mod secrets;
 mod stats;
 mod warm;
 mod window;
@@ -714,6 +715,9 @@ fn warm_neighbors(state: &Shared, id: i64, path: PathBuf, n: usize, screen_h: Op
 /// Returns `(bytes, mime, allow_http_disk_cache)`.
 fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec<u8>, &'static str, bool)> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if remote_client {
+        remote::validate_image(&parts)?;
+    }
     match parts.as_slice() {
         ["cover", id] => id
             .parse()
@@ -783,9 +787,10 @@ fn out<T: Serialize>(r: CmdResult<T>) -> Result<serde_json::Value, String> {
 /// or changes settings.
 fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serde_json::Value, String> {
     use tauri::async_runtime::block_on;
+    remote::validate_args(cmd, a)?;
     let st = || app.state::<Shared>();
     match cmd {
-        "get_settings" => out(get_settings(st())),
+        "get_settings" => reader_settings(st()),
         "home" => out(home(st())),
         "nav" => out(nav(st())),
         "search" => out(search(st(), arg(a, "q")?)),
@@ -816,7 +821,7 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "toggle_bookmark" => out(toggle_bookmark(st(), arg(a, "id")?, arg(a, "page")?)),
         "comic_meta" => out(comic_meta(st(), arg(a, "id")?)),
         "casts" => out(casts(st(), arg(a, "ids")?)),
-        "cv_status" => out(cv_status(st())),
+        "cv_status" => { let mut status = cv_status(st())?; status.last_error = None; out(Ok(status)) },
         "cv_about" => out(block_on(cv_about(st(), arg(a, "kind")?, arg(a, "name")?))),
         "cv_book_extras" => out(block_on(cv_book_extras(st(), arg(a, "id")?))),
         "take_open_request" => Ok(serde_json::Value::Null),
@@ -907,14 +912,14 @@ pub fn run() {
             let _ = std::fs::remove_dir_all(thumbs_dir.join("pages"));
             let db_path = data_dir.join("library.db");
             // A backup you chose to restore goes in before anything opens the database.
-            match backup::apply_pending(&data_dir, &db_path) {
-                Ok(Some(name)) => eprintln!("restored backup {name}"),
-                Ok(None) => {}
-                Err(e) => eprintln!("couldn't restore a backup: {e}"),
-            }
+            let restored = match backup::apply_pending(&data_dir, &db_path) {
+                Ok(Some(name)) => { eprintln!("restored backup {name}"); true },
+                Ok(None) => false,
+                Err(e) => { eprintln!("couldn't restore a backup: {e}"); false },
+            };
             let conn = db::open(&db_path)?;
             let readers = ReadPool::open(&db_path, 3)?;
-            let cv_key = db::get_setting(&conn, "cv_api_key")?;
+            let cv_key = secrets::migrate(&conn, &data_dir, restored)?;
             let state: Shared = Arc::new(AppState {
                 data_dir: data_dir.clone(),
                 db_path,
@@ -1007,14 +1012,6 @@ pub fn run() {
                     std::thread::sleep(std::time::Duration::from_secs(20));
                     send_to_yacreader(&state);
                 });
-            }
-            // Reading from another device, if it was left on.
-            {
-                let conn = state.conn.lock().unwrap();
-                if remote::enabled(&conn)
-                    && let Err(e) = remote::start(app.handle(), &conn) {
-                    eprintln!("couldn't start remote reading: {e}");
-                }
             }
             // Pick up anything added or moved since last launch, and remove any legacy disk page
             // cache, once the first screen is up so startup never competes with them.
@@ -1160,6 +1157,7 @@ pub fn run() {
             reports::report_crash_pending,
             reports::report_crash_seen,
             reports::report_screenshot,
+            reports::report_preview,
             reports::report_send,
             reports::report_send_waiting,
             reports::report_refresh,

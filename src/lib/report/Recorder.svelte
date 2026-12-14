@@ -1,6 +1,7 @@
 <script lang="ts">
   // Doing it again while AionComics watches: either writing down the clicks and keys as steps (never
   // what's typed), or a short clip of the window, 30 seconds at most, no sound.
+  import { invoke } from "@tauri-apps/api/core";
   import { onMount, untrack } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { nav, reader } from "$lib/state.svelte";
@@ -85,14 +86,29 @@
   let started = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
 
+  let disposed = false;
+  let frameTimer: ReturnType<typeof setTimeout> | undefined;
   async function startClip() {
+    // Only WebView2's surface is captured. Never ask for a desktop or another app.
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d")!;
+    const frame = async () => {
+      const img = new Image();
+      img.src = await invoke<string>("report_screenshot");
+      await img.decode();
+      if (disposed) return;
+      if (!stream) {
+        const scale = Math.min(1, 1600 / img.width, 1200 / img.height);
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        stream = canvas.captureStream(10);
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      frameTimer = setTimeout(() => frame().catch(stop), 85);
+    };
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: 15 },
-        audio: false,
-        preferCurrentTab: true,
-        selfBrowserSurface: "include",
-      } as DisplayMediaStreamOptions);
+      await frame();
+      if (disposed || !stream) return;
     } catch (e) {
       trouble = (e as Error)?.name === "NotAllowedError" ? "No clip was started." : `A clip can't be recorded here (${(e as Error)?.message || e}). Use Record my steps, or add a clip you made yourself.`;
       return;
@@ -105,8 +121,7 @@
       const took = (Date.now() - started) / 1000;
       addClip(new Blob(chunks, { type: "video/webm" }), took);
     };
-    // Sharing stopped from Windows' own bar ends the clip too.
-    stream.getVideoTracks()[0]?.addEventListener("ended", stop);
+
     recorder.start(1000);
     started = Date.now();
     timer = setInterval(() => {
@@ -117,6 +132,8 @@
 
   function stop() {
     clearInterval(timer);
+    disposed = true;
+    clearTimeout(frameTimer);
     if (mode === "steps") return addSteps($state.snapshot(steps));
     if (recorder && recorder.state !== "inactive") recorder.stop();
     else cancel();
@@ -124,6 +141,8 @@
 
   function cancel() {
     clearInterval(timer);
+    disposed = true;
+    clearTimeout(frameTimer);
     if (recorder) {
       recorder.onstop = null;
       if (recorder.state !== "inactive") recorder.stop();
@@ -145,6 +164,9 @@
       removeEventListener("contextmenu", oncontext, true);
       removeEventListener("keydown", onkey, true);
       clearInterval(timer);
+      disposed = true;
+      clearTimeout(frameTimer);
+      stream?.getTracks().forEach((t) => t.stop());
     };
   });
 
@@ -170,7 +192,7 @@
         {:else if recorder}
           <b>Recording the window</b><br /><small>{clock(seconds)} of {clock(MOST)} · no sound</small>
         {:else}
-          <b>Starting a clip</b><br /><small>Choose Allow to let AionComics record its own window</small>
+          <b>Starting a clip</b><br /><small>Only the AionComics window is recorded</small>
         {/if}
       </div>
       <button class="ico" title="Throw it away" aria-label="Throw it away" onclick={cancel}><Icon name="close" size={15} /></button>
