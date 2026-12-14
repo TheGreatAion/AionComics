@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <title>AionComics</title>
+  <desc>A hare’s ears sit in the open space above the A’s crossbar, beside a condensed C.</desc>
+  <rect x="3" y="3" width="122" height="122" rx="25" fill="#1a1b1d"/>
+  <g fill="#ebe5da" transform="translate(9 1.28) skewX(-4) scale(.94 .98)">
+    <path fill-rule="evenodd" d="M11 104L22 24H52L62 104H44L43 90H30L29 104Z M26 75Q28 68 33 65C22 51 24 37 29 38C34 39 36 51 37 59C39 39 44 30 48 33C52 36 46 57 41 65Q47 68 48 75Z"/>
+    <path d="M115 54L97 58V46Q97 38 90 38Q83 38 83 46V82Q83 90 90 90Q97 90 97 82V74L115 70V81Q115 106 90 106Q65 106 65 81V47Q65 22 90 22Q115 22 115 47Z"/>
+  </g>
+</svg>
