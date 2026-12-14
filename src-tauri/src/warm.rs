@@ -1,18 +1,20 @@
 //! Background work for the book being read, nearest pages to where you are first, pausing whenever
 //! a page is being turned to:
-//! - small previews of every page: a jump shows one at once while the page itself loads, and the
-//!   page ticks and page strip show them instantly;
-//! - copies of big pages at screen height, which decode several times faster than the page;
-//! - in Guided View, every page's panels, so stepping on never waits for them.
+//! - small 320x480 thumbnails in RAM only (zero disk cache) so the page ticks and page strip stay
+//!   instant;
+//! - in Guided View, every page's panels (stored in SQLite), so stepping on never waits for them.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::pagecache::Priority;
 use crate::{archive, db, now_ms, panels, Shared, PANELS_VERSION};
 
 /// The pass waits this long after the reader last asked for a page.
-const YIELD_MS: i64 = 300;
+const YIELD_MS: i64 = 250;
+/// Maximum thumbnails warmed into RAM per book to keep memory bounded.
+const MAX_RAM_THUMBS: usize = 240;
 
 /// With nothing asked of it, the panels pass looks this often for books to prepare by itself...
 const IDLE_CHECK: Duration = Duration::from_secs(20);
@@ -23,25 +25,30 @@ const IDLE_BOOKS: i64 = 3;
 /// ...this many pages on from where each was left (the rest follows once the book is open).
 const IDLE_PAGES: usize = 80;
 
-/// Start previewing book `id` from page `from` (and making copies for a screen `screen` pixels
-/// tall), stopping the pass for any other book.
-pub fn start(state: &Shared, id: i64, count: usize, from: usize, screen: Option<u32>) {
-    // Outside books get new ids each session, so nothing is kept for them.
-    if id < 0 {
-        return;
-    }
+/// Start warming small page thumbnails into RAM for book `id` from page `from`, stopping any prior
+/// book's pass. Zero files are written to disk.
+pub fn start_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize) {
     let stop = Arc::new(AtomicBool::new(false));
     if let Some(old) = state.warming.lock().unwrap().replace((id, stop.clone())) {
         old.1.store(true, Ordering::Relaxed);
     }
-    // Build previews and screen-height copies in one pass so each archive page is read and decoded once.
     let (s, halt) = (state.clone(), stop);
     std::thread::spawn(move || {
-        if let Err(e) = run(&s, id, count, from, screen, &halt) {
-            eprintln!("page warming for {id}: {e}");
+        if let Err(e) = run_ram_thumbs(&s, id, count, from, &halt) {
+            eprintln!("ram thumb warming for {id}: {e}");
         }
-        s.archives.prune_now();
     });
+}
+
+/// Stop the RAM thumbnail warmer if it is currently running for book `id`.
+pub fn stop_for(state: &Shared, id: i64) {
+    let mut guard = state.warming.lock().unwrap();
+    if let Some((bid, stop)) = guard.as_ref()
+        && *bid == id
+    {
+        stop.store(true, Ordering::Relaxed);
+        *guard = None;
+    }
 }
 
 /// Pages in order of distance from `from`, ahead before behind.
@@ -49,70 +56,15 @@ fn order(count: usize, from: usize) -> impl Iterator<Item = usize> {
     (0..count).flat_map(move |d| [from.checked_add(d), from.checked_sub(d + 1)]).flatten().filter(move |&n| n < count)
 }
 
-fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
-}
-
-fn run(state: &Shared, id: i64, count: usize, from: usize, screen: Option<u32>, stop: &AtomicBool) -> anyhow::Result<()> {
+fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, stop: &AtomicBool) -> anyhow::Result<()> {
     let (path, _) = state.comic_path(id)?;
-    let preview_file = |n: usize| state.page_thumb_path(id, &path, n);
-    let screen_file = |n: usize, h: u32| state.archives.screen_copy_path(id, &path, n, h);
-    follow(
-        state,
-        id,
-        count,
-        from,
-        stop,
-        |n| {
-            let has_preview = preview_file(n).is_ok_and(|f| f.exists());
-            let has_screen = screen.is_none_or(|h| screen_file(n, h).is_ok_and(|f| f.exists()));
-            has_preview && has_screen
-        },
-        |n| {
-            let p_path = preview_file(n)?;
-            let want_thumb = !p_path.exists();
-            let s_path = screen.map(|h| screen_file(n, h)).transpose()?;
-            let want_screen = s_path.as_ref().is_some_and(|f| !f.exists());
-            if !want_thumb && !want_screen {
-                return Ok(true);
-            }
-            // A CBR's page may not be there yet (still being unpacked): tried again later.
-            let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { return Ok(false) };
-            let built = archive::make_warm_copies(&bytes, screen, want_screen, want_thumb)?;
-            if let (Some(thumb), true) = (built.thumb, want_thumb) {
-                write_atomic(&p_path, &thumb)?;
-            }
-            if let (Some(copy), Some(sf)) = (built.screen, s_path) {
-                write_atomic(&sf, &copy.unwrap_or_default())?;
-            }
-            Ok(true)
-        },
-    )
-}
-
-/// Work through a book's pages, always next the one nearest to where the reader is now (the page
-/// asked for last, or `from`), pausing whenever a page is being turned to. `have(n)`: page n is
-/// done already; `make(n)`: do it, false if it can't be yet (tried again after a while).
-fn follow(
-    state: &Shared,
-    id: i64,
-    count: usize,
-    from: usize,
-    stop: &AtomicBool,
-    have: impl Fn(usize) -> bool,
-    mut make: impl FnMut(usize) -> anyhow::Result<bool>,
-) -> anyhow::Result<()> {
+    let stamp = archive::file_stamp(&path).unwrap_or((0, 0));
     let mut done = vec![false; count];
-    for _ in 0..60 {
+    let mut made = 0usize;
+    for _ in 0..30 {
         let mut later = vec![false; count];
         loop {
-            if stop.load(Ordering::Relaxed) {
+            if stop.load(Ordering::Relaxed) || made >= MAX_RAM_THUMBS {
                 return Ok(());
             }
             let at = match *state.reading.lock().unwrap() {
@@ -120,20 +72,27 @@ fn follow(
                 _ => from,
             };
             let Some(n) = order(count, at).find(|&n| !done[n] && !later[n]) else { break };
-            if have(n) {
+            if state.archives.cache.get_thumb(id, stamp, n).is_some() {
                 done[n] = true;
                 continue;
             }
-            while now_ms() - state.last_page.load(Ordering::SeqCst) < YIELD_MS {
+            while now_ms() - state.last_page.load(Ordering::SeqCst) < YIELD_MS || state.archives.sched.fg_busy() {
                 std::thread::sleep(Duration::from_millis(50));
                 if stop.load(Ordering::Relaxed) {
                     return Ok(());
                 }
             }
-            if make(n)? {
-                done[n] = true;
-            } else {
+            // Don't force a solid archive unpack just for background thumbs; retry once ready.
+            if state.archives.is_solid_book(id, &path) && state.archives.cache.get_raw(id, stamp, n).is_none() {
                 later[n] = true;
+                continue;
+            }
+            match state.archives.thumb_page(id, &path, n, Priority::Background) {
+                Ok(_) => {
+                    done[n] = true;
+                    made += 1;
+                }
+                Err(_) => later[n] = true,
             }
         }
         if !later.contains(&true) {
@@ -239,17 +198,17 @@ fn panels_idle(state: &Shared, prepared: &mut std::collections::HashSet<i64>, as
 
 /// Find and keep the panels of the book's pages, nearest to `from` first. `idle` is the pass
 /// working unasked: only from `from` on, only while no page has been shown for a good while, and
-/// unpacking the book itself if it has to. False when it was stopped before the end.
-///
-/// Panels are kept once, as read left to right: the other direction only reorders them (see
-/// `page_panels`), so the direction the book is read in makes no difference here.
+/// skipping solid archives so sitting idle on Home never unpacks a huge solid CBR/CB7.
 fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn Fn() -> bool, idle: bool) -> anyhow::Result<bool> {
-    // Outside books get new ids each session, so there's no keeping their panels.
     if id < 0 {
         return Ok(true);
     }
     let (path, _) = state.comic_path(id)?;
-    let count = state.archives.listing(id, &path)?.pages.len();
+    let listing = state.archives.listing(id, &path)?;
+    if idle && listing.solid {
+        return Ok(true);
+    }
+    let count = listing.pages.len();
     let quiet = if idle { IDLE_MS } else { YIELD_MS };
     // Covers are shown whole: no panels to find.
     for n in order(count, from).filter(|&n| n > 0 && (!idle || (n >= from && n < from + IDLE_PAGES))) {
@@ -264,19 +223,13 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
         if known {
             continue;
         }
-        while now_ms() - state.last_page.load(Ordering::SeqCst) < quiet {
+        while now_ms() - state.last_page.load(Ordering::SeqCst) < quiet || state.archives.sched.fg_busy() {
             std::thread::sleep(Duration::from_millis(50));
             if changed() {
                 return Ok(false);
             }
         }
-        let bytes = if idle {
-            state.archives.page(id, &path, n)?.0
-        } else {
-            // A CBR's page may not be there yet (still being unpacked): the reader asks again.
-            let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { continue };
-            bytes
-        };
+        let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { continue };
         let found = panels::detect(&bytes, false)?;
         db::store_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION, &serde_json::to_string(&found)?)?;
     }

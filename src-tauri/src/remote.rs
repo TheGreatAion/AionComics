@@ -357,8 +357,8 @@ fn handle(app: &AppHandle, mut req: tiny_http::Request) {
         if !signed_in() {
             reply(401, "text/plain", b"Type the code".to_vec())
         } else {
-            match crate::image(&state, img) {
-                Ok((bytes, mime)) => reply(200, mime, bytes).with_header(header("Cache-Control", "private, max-age=31536000, immutable")),
+            match crate::image(&state, img, true) {
+                Ok((bytes, mime, _)) => reply(200, mime, bytes).with_header(header("Cache-Control", "private, max-age=31536000, immutable")),
                 Err(e) => reply(404, "text/plain", e.to_string().into_bytes()),
             }
         }

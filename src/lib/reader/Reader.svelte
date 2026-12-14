@@ -84,10 +84,15 @@
     c.steps = null;
     c.overlay = null;
     c.rotation = 0;
+    let opened = false;
     api
       .openComic(book)
       .then((r) => {
-        if (book !== id) return;
+        if (book !== id) {
+          api.closeComic(book).catch(() => {});
+          return;
+        }
+        opened = true;
         c.load(r);
         if (c.mode === "scroll") arriving = false;
       })
@@ -100,6 +105,9 @@
         arriving = false;
         api.bookTrouble(book).then((t) => book === id && (trouble = t), () => {});
       });
+    return () => {
+      if (opened) api.closeComic(book).catch(() => {});
+    };
   });
 
   // Guided View stops for the page or spread on screen. The pages either side are asked for as

@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { pageUrl, screenUrl } from "$lib/api";
+  import { pageUrl, remote, screenUrl } from "$lib/api";
   import { untrack } from "svelte";
   import type { Ctl } from "./ctl.svelte";
   import { prefs } from "./prefs.svelte";
 
   /** Keep images mounted only within this many pages of the current page to bound decoded bitmap RAM. */
-  const WINDOW = 8;
+  const WINDOW = remote ? 5 : 8;
 
   let { c, onzone }: { c: Ctl; onzone: (z: "left" | "middle" | "right") => void } = $props();
 
@@ -73,7 +73,7 @@
 
   function loaded(i: number, e: Event) {
     const el = e.currentTarget as HTMLImageElement;
-    c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
+    if (!useScreen || !c.dims[i]) c.dims[i] = { w: el.naturalWidth, h: el.naturalHeight };
   }
 </script>
 

@@ -21,6 +21,10 @@ pub(crate) struct ReaderInfo {
     guided_spot: Option<db::GuidedSpot>,
     /// Where its chapters start, when its pages say.
     chapters: Vec<chapters::Chapter>,
+    /// Original pixel dimensions of `start_page` (and `start_page + 1`) when cheaply available,
+    /// so the reader lays out frame 0 without waiting for image decode.
+    start_dims: Option<[u32; 2]>,
+    next_dims: Option<[u32; 2]>,
 }
 
 /// Open a file or folder picked from disk. Books inside the library open as themselves.
@@ -31,10 +35,12 @@ pub(crate) fn open_path(state: State<Shared>, path: String) -> CmdResult<i64> {
         && let Some(id) = db::comic_id_by_path(&state.read(), &rel).map_err(err)? {
         return Ok(id);
     }
-    archive::list(&path).map_err(err)?;
+    let listing = archive::list(&path).map_err(err)?;
     let mut ext = state.external.lock().unwrap();
     ext.push(path);
-    Ok(-(ext.len() as i64))
+    let id = -(ext.len() as i64);
+    state.archives.cache_listing(id, listing);
+    Ok(id)
 }
 
 pub(crate) fn page_ext(mime: &str) -> &'static str {
@@ -139,9 +145,14 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
         let listing = state.archives.listing(id, &path)?;
         let n = listing.pages.len();
         anyhow::ensure!(n > 0, "No pages found in this book");
+        state.archives.open_session(id);
         let chapters = chapters::find(&listing.pages);
         if id < 0 {
             let comic = external_card(&path, id, n);
+            let start_dims = state.archives.peek_dims(id, &path, 0).map(|(w, h)| [w, h]);
+            let next_dims = (n > 1).then(|| state.archives.peek_dims(id, &path, 1).map(|(w, h)| [w, h])).flatten();
+            kick_open_prefetch(&state, id, path.clone(), n, 0, screen);
+            warm::start_ram_thumbs(&state, id, n, 0);
             return Ok(ReaderInfo {
                 comic,
                 page_count: n,
@@ -154,6 +165,8 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
                 webtoon: false,
                 guided_spot: None,
                 chapters,
+                start_dims,
+                next_dims,
             });
         }
         let conn = state.read();
@@ -165,6 +178,10 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
         let guided_spot = db::guided_spot(&conn, id)?;
         let facts = db::reading_facts(&conn, id)?;
         drop(conn);
+        // Kick off RAM pre-read of `start` (and immediate neighbors) right now so the first page
+        // is already loading while tall-page check / IPC return finish.
+        state.last_page.store(now_ms(), Ordering::SeqCst);
+        kick_open_prefetch(&state, id, path.clone(), n, start, screen);
         // Long pages only matter, and are only looked at once, when nothing else has said how it reads.
         let unsaid = facts.said.is_none();
         let tall = match facts.tall {
@@ -177,17 +194,60 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
             None => false,
         };
         let (rtl, webtoon) = db::reads_as(facts.said.as_deref(), tall, comic.is_manga);
-        // The page you open on is asked for next: the background work waits for it (see
-        // warm::YIELD_MS) rather than race it to the drive.
-        state.last_page.store(now_ms(), Ordering::SeqCst);
-        warm::start(&state, id, n, start, screen);
-        let s = state.clone();
-        std::thread::spawn(move || tidy_cache(&s, Some(id)));
-        Ok(ReaderInfo { comic, page_count: n, start_page: start, prev_id, next, bookmarks, external: false, rtl, webtoon, guided_spot, chapters })
+        let start_dims = state.archives.peek_dims(id, &path, start).map(|(w, h)| [w, h]);
+        let next_dims = (start + 1 < n)
+            .then(|| state.archives.peek_dims(id, &path, start + 1).map(|(w, h)| [w, h]))
+            .flatten();
+        warm::start_ram_thumbs(&state, id, n, start);
+        Ok(ReaderInfo {
+            comic,
+            page_count: n,
+            start_page: start,
+            prev_id,
+            next,
+            bookmarks,
+            external: false,
+            rtl,
+            webtoon,
+            guided_spot,
+            chapters,
+            start_dims,
+            next_dims,
+        })
     })
     .await
     .map_err(err)?
     .map_err(err)
+}
+
+/// Immediately warm `start` (foreground priority) and its immediate neighbors (prefetch priority)
+/// into the unified RAM cache so the first page paints with minimal waterfall delay.
+fn kick_open_prefetch(state: &Shared, id: i64, path: PathBuf, count: usize, start: usize, screen: Option<u32>) {
+    let s = state.clone();
+    std::thread::spawn(move || {
+        let warm_one = |page: usize, pri: pagecache::Priority| {
+            if let Some(h) = screen.filter(|&h| h > 0) {
+                let _ = s.archives.screen_page(id, &path, page, h, pri);
+            } else {
+                let _ = s.archives.raw_page(id, &path, page, pri);
+            }
+        };
+        warm_one(start, pagecache::Priority::Foreground);
+        for d in [1isize, 2, -1] {
+            let p = start as isize + d;
+            if p >= 0 && (p as usize) < count {
+                warm_one(p as usize, pagecache::Priority::Prefetch);
+            }
+        }
+    });
+}
+
+/// Notify the backend when a reader closes or switches away from a book so session-only temp
+/// unpacks and idle handles can be released (ref-counted across desktop + remote clients).
+#[tauri::command]
+pub(crate) fn close_comic(state: State<'_, Shared>, id: i64) {
+    warm::stop_for(state.inner(), id);
+    state.archives.close_session(id);
 }
 
 /// A book that wouldn't open: what's known about it without opening it.
@@ -251,8 +311,8 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
                 return Ok(turned(found.clone()));
             }
             let (path, _) = state.comic_path(id)?;
-            let (bytes, _) = state.archives.page(id, &path, page as usize)?;
-            let found = panels::detect(&bytes, false)?;
+            let raw = state.archives.raw_page(id, &path, page as usize, pagecache::Priority::Background)?;
+            let found = panels::detect(&raw.bytes, false)?;
             let mut kept = state.outside_panels.lock().unwrap();
             if kept.len() >= 4000 {
                 kept.clear();
@@ -265,8 +325,8 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
             return Ok(turned(serde_json::from_str(&json)?));
         }
         let (path, _) = state.comic_path(id)?;
-        let (bytes, _) = state.archives.page(id, &path, page as usize)?;
-        let found = panels::detect(&bytes, false)?;
+        let raw = state.archives.raw_page(id, &path, page as usize, pagecache::Priority::Background)?;
+        let found = panels::detect(&raw.bytes, false)?;
         let json = serde_json::to_string(&found)?;
         // Not kept (the database busy with a long scan, say) only means they are found again next
         // time: no reason to show the page without its panels now.
@@ -290,7 +350,11 @@ pub(crate) fn save_progress(state: State<Shared>, id: i64, page: i64, page_count
     let now = scan::now();
     db::set_progress(&tx, id, page, page_count, now).map_err(err)?;
     stats::record(&tx, id, page, page_count, now).map_err(err)?;
-    tx.commit().map_err(err)
+    tx.commit().map_err(err)?;
+    drop(conn);
+    // Keep only the current page's Home resume thumbnail (if any), pruning older ones for this book.
+    clear_resume_thumbs(&state.thumbs_dir, id, Some(page.max(0) as usize));
+    Ok(())
 }
 
 #[tauri::command(async)]

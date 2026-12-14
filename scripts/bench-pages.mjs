@@ -35,29 +35,29 @@ const key = async (k) => {
 // Start the clock in the page, just before an action.
 const start = () => ev(`window.__benchT = performance.now()`);
 // Milliseconds from the clock's start until the page the reader settled on is on screen (null
-// after 5 s), and until something of it was (its preview, if that came first). The page asked
-// for last after the start is the one that counts.
+// after 5 s). The page asked for last after the start is the one that counts.
 const settled = () =>
   ev(`new Promise((res) => {
     const t0 = window.__benchT;
     const marks = (name) => performance.getEntriesByName(name).filter((m) => m.startTime >= t0);
     const look = () => {
       const want = marks("aion:page").at(-1);
-      const at = (name) => want && marks(name).find((m) => m.detail === want.detail && m.startTime >= want.startTime);
-      const shown = at("aion:shown");
+      const shown = want && marks("aion:shown").find((m) => m.detail === want.detail && m.startTime >= want.startTime);
       if (shown) {
-        const seen = Math.min(shown.startTime, at("aion:preview")?.startTime ?? Infinity);
-        return res([Math.round(shown.startTime - t0), Math.round(seen - t0)]);
+        return res(Math.round(shown.startTime - t0));
       }
-      if (performance.now() - t0 > 5000) return res([null, null]);
+      if (performance.now() - t0 > 5000) return res(null);
       setTimeout(look, 2);
     };
-    setTimeout(look, 30);
+    setTimeout(look, 16);
   })`);
-const median = (xs) => {
+const percentile = (xs, p) => {
   const v = xs.filter((x) => x !== null).sort((a, b) => a - b);
-  return v.length ? v[Math.floor(v.length / 2)] : null;
+  return v.length ? v[Math.min(v.length - 1, Math.floor(v.length * p))] : null;
 };
+const median = (xs) => percentile(xs, 0.5);
+const p95 = (xs) => percentile(xs, 0.95);
+const timeouts = (xs) => xs.filter((x) => x === null).length;
 
 // The reader is up once a page image is; in Guided View, switch to the normal page view (V).
 const CODES_V = 86;
@@ -70,25 +70,32 @@ for (let k = 0; !(await ev(`!!document.querySelector("img[data-page]")`)); k++) 
 await wait(1500);
 // The page count, from the "/ 192" beside the page box.
 const n = await ev(`+([...document.querySelectorAll(".dim")].map((e) => e.textContent.trim().match(/^\\/\\s*(\\d+)$/)).find(Boolean)?.[1] ?? 0)`);
+// Sequential page turns (warm prefetch path): 10 single turns with a short pause between.
+const turns = [];
+await key("g");
+await send("Input.insertText", { text: "2" });
+await key("Enter");
+await wait(400);
+for (let k = 0; k < Math.min(10, Math.max(1, n - 4)); k++) {
+  await start();
+  await key("PageDown");
+  turns.push(await settled());
+  await wait(250);
+}
 // Random jumps, spread over the book, in an order that keeps moving far.
 const jumps = [0.31, 0.83, 0.12, 0.57, 0.94, 0.45, 0.68, 0.21, 0.76, 0.38].map((f) => Math.max(1, Math.floor(f * n)));
 const times = [];
-const seens = [];
 for (const p of jumps) {
   await key("g");
   await send("Input.insertText", { text: String(p + 1) });
   await start();
   await key("Enter");
-  const [full, seen] = await settled();
-  times.push(full);
-  seens.push(seen);
+  times.push(await settled());
   await wait(400);
 }
 // Skips of 15 pages with Page Down (forward in manga too), a key every 35 ms (a held key repeats
-// about that fast),
-// from three places in the book.
+// about that fast), from three places in the book.
 const skips = [];
-const skipSeens = [];
 for (const f of [0.15, 0.5, 0.8]) {
   await key("g");
   await send("Input.insertText", { text: String(Math.max(1, Math.min(Math.floor(f * n), n - 36)) + 1) });
@@ -99,11 +106,25 @@ for (const f of [0.15, 0.5, 0.8]) {
   for (let k = 0; k < presses - 1; k++) (await key("PageDown"), await wait(35));
   await start();
   await key("PageDown");
-  const [full, seen] = await settled();
-  skips.push(full);
-  skipSeens.push(seen);
+  skips.push(await settled());
   await wait(400);
 }
 const worst = (xs) => (xs.includes(null) ? null : Math.max(...xs));
-console.log(JSON.stringify({ pages: n, jump: median(times), jumpWorst: worst(times), skip: median(skips), skipWorst: worst(skips), seen: median(seens), seenWorst: worst(seens), skipSeen: median(skipSeens), jumps: times, skips }));
+console.log(
+  JSON.stringify({
+    pages: n,
+    turn: median(turns),
+    turnP95: p95(turns),
+    turnWorst: worst(turns),
+    jump: median(times),
+    jumpP95: p95(times),
+    jumpWorst: worst(times),
+    skip: median(skips),
+    skipWorst: worst(skips),
+    timeouts: timeouts(turns) + timeouts(times) + timeouts(skips),
+    turns,
+    jumps: times,
+    skips,
+  }),
+);
 ws.close();

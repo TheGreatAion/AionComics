@@ -497,6 +497,9 @@ export interface ReaderInfo {
   guidedSpot: GuidedSpot | null;
   /** Where its chapters start, when its pages say. */
   chapters: BookChapter[];
+  /** Original pixel dimensions of `startPage` (and `startPage + 1`) when cheaply available. */
+  startDims: [number, number] | null;
+  nextDims: [number, number] | null;
 }
 
 /** What the library check found wrong with a book. */
@@ -573,13 +576,11 @@ export interface Options {
   readFileDetails: boolean;
   /** Send your reading to YACReader's library too. */
   yacreaderSync: boolean;
-  cacheDays: number;
   backupsKeep: number;
 }
 
 /** Bytes AionComics' cache takes, by kind. */
 export interface Storage {
-  pages: number;
   prints: number;
   lists: number;
 }
@@ -703,7 +704,6 @@ export const api = {
   settings: () => call<Settings>("get_settings"),
   setOptions: (options: Options) => call<void>("set_options", { options }),
   storage: () => call<Storage>("storage"),
-  clearPages: () => call<void>("clear_pages"),
   openDataFolder: () => call<void>("open_data_folder"),
   setLibraryRoot: (path: string) => call<void>("set_library_root", { path }),
   rescan: () => call<void>("rescan"),
@@ -780,6 +780,7 @@ export const api = {
   suggestions: () => call<Suggestion[]>("suggestions", { tzMinutes: -new Date().getTimezoneOffset() }),
   skipSuggestion: (id: number) => call<void>("skip_suggestion", { id }),
   openComic: (id: number) => call<ReaderInfo>("open_comic", { id, screen: screenHeight }),
+  closeComic: (id: number) => call<void>("close_comic", { id }),
   pagePanels: (id: number, page: number, rtl: boolean) => call<Panel[]>("page_panels", { id, page, rtl }),
   /** Guided View: work out the book's panels in the background, from page `from` on. */
   panelsAhead: (id: number, from: number, rtl: boolean) => call<void>("panels_ahead", { id, from, rtl }),
@@ -896,12 +897,12 @@ export const planCoverUrl = (plan: number, index: number) => `${base}/plancover/
 export const pageUrl = (id: number, n: number) => `${base}/page/${id}/${n}`;
 export const thumbUrl = (id: number, n: number) => `${base}/thumb/${id}/${n}`;
 export const printUrl = (id: number) => `${base}/print/${id}`;
+/** Cached resume-page leaf for Home's Continue Reading pile (never triggers full-book unpacks). */
+export const resumeUrl = (id: number, n: number) => `${base}/resume/${id}/${n}`;
 /** The screen's height in pixels, rounded up to a multiple of 120: big pages get copies this tall. */
 export const screenHeight = Math.ceil((screen.height * devicePixelRatio) / 120) * 120;
-/** A page to show whole: its copy at screen height if one's been made, else the page itself. */
+/** A page to show whole: resized on the fly in RAM if oversized, else the page itself. */
 export const screenUrl = (id: number, n: number) => `${base}/screen/${id}/${n}/${screenHeight}`;
-/** A page's small preview, only if it's been made already (404 otherwise; see warm.rs). */
-export const previewUrl = (id: number, n: number) => `${base}/preview/${id}/${n}`;
 
 export const unitWord = (isManga: boolean, n: number) =>
   isManga ? (n === 1 ? "volume" : "volumes") : n === 1 ? "issue" : "issues";

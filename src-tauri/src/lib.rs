@@ -12,6 +12,7 @@ mod health;
 mod intake;
 mod jobs;
 mod missing;
+mod pagecache;
 mod panels;
 mod rarindex;
 mod scan;
@@ -175,14 +176,18 @@ impl AppState {
     pub(crate) fn invalidate_root(&self) {
         *self.root_cache.write().unwrap() = None;
         self.path_cache.write().unwrap().clear();
+        self.archives.release_all();
     }
 
     pub(crate) fn invalidate_paths(&self) {
         self.path_cache.write().unwrap().clear();
+        self.archives.release_all();
     }
 
     pub(crate) fn invalidate_book(&self, id: i64) {
         self.path_cache.write().unwrap().remove(&id);
+        self.archives.release(id);
+        clear_resume_thumbs(&self.thumbs_dir, id, None);
         if let Some(set) = self.ready_covers.write().unwrap().as_mut() {
             set.remove(&id);
         }
@@ -238,13 +243,6 @@ impl AppState {
     pub(crate) fn has_print(&self, id: i64) -> bool {
         self.ensure_ready_sets();
         self.ready_prints.read().unwrap().as_ref().is_some_and(|s| s.contains(&id))
-    }
-
-    /// Where a page's small preview is kept: in the book's cache folder, under PAGES_CAP with the
-    /// rest (see archive.rs). Library books only: outside ones get new ids each session.
-    fn page_thumb_path(&self, id: i64, path: &Path, n: usize) -> anyhow::Result<PathBuf> {
-        anyhow::ensure!(id > 0, "previews are kept for library books only");
-        Ok(self.archives.book_dir(id, path)?.join(format!("preview-{n}.jpg")))
     }
 
     fn comic_path(&self, id: i64) -> anyhow::Result<(PathBuf, db::ComicFile)> {
@@ -306,8 +304,6 @@ struct Options {
     watch_folder: bool,
     /// Read the details stored inside the comic files (ComicInfo.xml).
     read_file_details: bool,
-    /// A book not opened for this many days has its cache cleared.
-    cache_days: u64,
     /// How many backups are kept.
     backups_keep: usize,
     /// Send your reading to YACReader's library too (see yacsync.rs).
@@ -320,7 +316,6 @@ impl Options {
         Options {
             watch_folder: get("watch_folder").is_none_or(|v| v != "0"),
             read_file_details: get("read_file_details").is_none_or(|v| v != "0"),
-            cache_days: get("cache_days").and_then(|v| v.parse().ok()).unwrap_or(30),
             backups_keep: backup::keep(conn),
             yacreader_sync: yacsync::enabled(conn),
         }
@@ -330,27 +325,20 @@ impl Options {
         let flag = |b: bool| if b { "1" } else { "0" };
         db::set_setting(conn, "watch_folder", flag(self.watch_folder))?;
         db::set_setting(conn, "read_file_details", flag(self.read_file_details))?;
-        db::set_setting(conn, "cache_days", &self.cache_days.max(1).to_string())?;
         db::set_setting(conn, "backups_keep", &self.backups_keep.max(1).to_string())?;
         db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))
     }
 }
 
-/// Keep the page cache to what's likely to be read again: a book you've finished, or haven't opened
-/// for the days chosen in Settings, is cleared (all of it comes back if it's opened again), and a
-/// CBR keeps no unpacked pages it can do without. `keep`: the book being opened, left as it is.
-fn tidy_cache(state: &AppState, keep: Option<i64>) {
-    let days = Options::load(&state.read()).cache_days;
-    let month = std::time::Duration::from_secs(days * 24 * 3600);
-    for (id, used) in state.archives.cached_books() {
-        if Some(id) == keep {
-            continue;
-        }
-        let finished = db::card_by_id(&state.read(), id).map(|c| c.read).unwrap_or(true);
-        if finished || used.elapsed().is_ok_and(|age| age > month) {
-            state.archives.forget_book(id);
-        } else if let Ok((path, _)) = state.comic_path(id) {
-            state.archives.trim_unpacked(id, &path);
+/// Remove cached Home resume thumbnails for book `id`, optionally keeping `keep_page`.
+pub(crate) fn clear_resume_thumbs(thumbs_dir: &Path, id: i64, keep_page: Option<usize>) {
+    let dir = thumbs_dir.join("resume");
+    let prefix = format!("{id}-");
+    let keep = keep_page.map(|p| format!("{id}-{p}.jpg"));
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) && keep.as_deref() != Some(name.as_str()) {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -570,6 +558,8 @@ fn respond(status: StatusCode, mime: &str, body: Vec<u8>, cache: bool) -> Respon
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
     if cache {
         b = b.header(header::CACHE_CONTROL, "max-age=31536000, immutable");
+    } else {
+        b = b.header(header::CACHE_CONTROL, "no-store");
     }
     b.body(body).unwrap()
 }
@@ -676,56 +666,88 @@ fn print(state: &AppState, id: i64) -> anyhow::Result<Vec<u8>> {
     Ok(print)
 }
 
-/// A cover, print, preview or page, by its address ("cover/12", "screen/12/3/1440"): for the window,
-/// and for another device reading through the web server (see remote.rs).
-fn image(state: &AppState, path: &str) -> anyhow::Result<(Vec<u8>, &'static str)> {
+/// Small cached resume-page thumbnail for Home's Continue Reading pile (~20-40 KB each).
+/// Never updates `reading`/`last_page`, never triggers read-ahead, and falls back to the book's
+/// cover for solid archives that aren't already in RAM so visiting Home never unpacks a solid book.
+fn resume_thumb(state: &AppState, id: i64, n: usize) -> anyhow::Result<Vec<u8>> {
+    anyhow::ensure!(id > 0, "resume thumbs are for library books only");
+    let dir = state.thumbs_dir.join("resume");
+    let cached = dir.join(format!("{id}-{n}.jpg"));
+    if let Ok(b) = std::fs::read(&cached) {
+        return Ok(b);
+    }
+    let (path, _) = state.comic_path(id)?;
+    let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else {
+        return cover(state, id);
+    };
+    let thumb = archive::make_page_thumb(&bytes)?;
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&cached, &thumb);
+    Ok(thumb)
+}
+
+/// Proactively warm immediate neighbor pages into the unified RAM cache (`SingleFlight` coalesces
+/// with any concurrent frontend prefetch so pages are never read twice).
+fn warm_neighbors(state: &Shared, id: i64, path: PathBuf, n: usize, screen_h: Option<u32>, remote_client: bool) {
+    let s = state.clone();
+    std::thread::spawn(move || {
+        let Ok(listing) = s.archives.listing(id, &path) else { return };
+        let count = listing.pages.len();
+        let deltas: &[isize] = if remote_client { &[1] } else { &[1, 2, -1] };
+        for &d in deltas {
+            let p = n as isize + d;
+            if p < 0 || (p as usize) >= count {
+                continue;
+            }
+            let p = p as usize;
+            if let Some(h) = screen_h {
+                let _ = s.archives.screen_page(id, &path, p, h, pagecache::Priority::Prefetch);
+            } else {
+                let _ = s.archives.raw_page(id, &path, p, pagecache::Priority::Prefetch);
+            }
+        }
+    });
+}
+
+/// A cover, print, resume leaf, thumb, or page, by its address ("cover/12", "screen/12/3/1440"):
+/// for the window and for another device reading through the web server (see remote.rs).
+/// Returns `(bytes, mime, allow_http_disk_cache)`.
+fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec<u8>, &'static str, bool)> {
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts.as_slice() {
         ["cover", id] => id
             .parse()
             .map_err(anyhow::Error::from)
             .and_then(|id| cover(state, id))
-            .map(|b| (b, "image/jpeg")),
-        ["plancover", plan, index] => (|| Ok((plan_cover(state, plan.parse()?, index.parse()?)?, "image/jpeg")))(),
+            .map(|b| (b, "image/jpeg", true)),
+        ["plancover", plan, index] => (|| Ok((plan_cover(state, plan.parse()?, index.parse()?)?, "image/jpeg", true)))(),
         ["print", id] => id
             .parse()
             .map_err(anyhow::Error::from)
             .and_then(|id| print(state, id))
-            .map(|b| (b, "image/jpeg")),
+            .map(|b| (b, "image/jpeg", true)),
+        ["resume", id, n] => (|| {
+            let id: i64 = id.parse()?;
+            let n: usize = n.parse()?;
+            Ok((resume_thumb(state, id, n)?, "image/jpeg", true))
+        })(),
         ["thumb", id, n] => (|| {
             let id: i64 = id.parse()?;
             let n: usize = n.parse()?;
             let (path, _) = state.comic_path(id)?;
-            let cached = state.page_thumb_path(id, &path, n).ok();
-            if let Some(b) = cached.as_ref().and_then(|c| std::fs::read(c).ok()) {
-                return Ok((b, "image/jpeg"));
-            }
-            let thumb = archive::make_page_thumb(&state.archives.page(id, &path, n)?.0)?;
-            if let Some(c) = cached {
-                let _ = std::fs::write(c, &thumb);
-            }
-            Ok((thumb, "image/jpeg"))
+            let thumb = state.archives.thumb_page(id, &path, n, pagecache::Priority::Background)?;
+            Ok((thumb, "image/jpeg", false))
         })(),
-        // A preview only if it's been made already: it stands in while the page loads, so it
-        // mustn't cost a page read itself.
-        ["preview", id, n] => (|| {
-            let (id, n): (i64, usize) = (id.parse()?, n.parse()?);
-            let (path, _) = state.comic_path(id)?;
-            Ok((std::fs::read(state.page_thumb_path(id, &path, n)?)?, "image/jpeg"))
-        })(),
-        // A page shown whole on a screen `h` pixels tall: its copy at that height if one's been
-        // made (an empty one means the page itself will do), else the page.
+        // A page shown whole on a screen `h` pixels tall: rendered/resized on the fly with SIMD
+        // into the unified RAM cache (or passed through raw if it already fits).
         ["screen", id, n, h] => (|| {
             state.last_page.store(now_ms(), Ordering::SeqCst);
             let (id, n, h): (i64, usize, u32) = (id.parse()?, n.parse()?, h.parse()?);
             *state.reading.lock().unwrap() = Some((id, n));
             let (path, _) = state.comic_path(id)?;
-            if id > 0
-                && let Ok(copy) = std::fs::read(state.archives.screen_copy_path(id, &path, n, h)?)
-                    && !copy.is_empty() {
-                        return Ok((copy, "image/jpeg"));
-                    }
-            state.archives.page_first(id, &path, n)
+            let (bytes, mime, _) = state.archives.screen_page(id, &path, n, h, pagecache::Priority::Foreground)?;
+            warm_neighbors(state, id, path, n, Some(h), remote_client);
+            Ok((bytes, mime, false))
         })(),
         ["page", id, n] => (|| {
             state.last_page.store(now_ms(), Ordering::SeqCst);
@@ -733,15 +755,17 @@ fn image(state: &AppState, path: &str) -> anyhow::Result<(Vec<u8>, &'static str)
             let n: usize = n.parse()?;
             *state.reading.lock().unwrap() = Some((id, n));
             let (path, _) = state.comic_path(id)?;
-            state.archives.page_first(id, &path, n)
+            let (bytes, mime) = state.archives.page_first(id, &path, n)?;
+            warm_neighbors(state, id, path, n, None, remote_client);
+            Ok((bytes, mime, false))
         })(),
         _ => Err(anyhow::anyhow!("not found")),
     }
 }
 
-fn handle_image(state: &AppState, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
-    match image(state, req.uri().path()) {
-        Ok((body, mime)) => respond(StatusCode::OK, mime, body, true),
+fn handle_image(state: &Shared, req: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    match image(state, req.uri().path(), false) {
+        Ok((body, mime, cache)) => respond(StatusCode::OK, mime, body, cache),
         Err(e) => respond(StatusCode::NOT_FOUND, "text/plain", e.to_string().into_bytes(), false),
     }
 }
@@ -777,6 +801,10 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "skip_suggestion" => out(skip_suggestion(st(), arg(a, "id")?)),
         "reading_stats" => out(reading_stats(st(), arg(a, "tzMinutes")?)),
         "open_comic" => out(block_on(open_comic(st(), arg(a, "id")?, arg(a, "screen")?))),
+        "close_comic" => out({
+            close_comic(st(), arg(a, "id")?);
+            Ok(())
+        }),
         "book_trouble" => out(book_trouble(st(), arg(a, "id")?)),
         "page_panels" => out(block_on(page_panels(st(), arg(a, "id")?, arg(a, "page")?, arg(a, "rtl")?))),
         "panels_ahead" => out({
@@ -988,10 +1016,10 @@ pub fn run() {
                     eprintln!("couldn't start remote reading: {e}");
                 }
             }
-            // Pick up anything added or moved since last launch, and tidy the cache, once the first
-            // screen is up: both work the database and the drive, and would hold it up.
+            // Pick up anything added or moved since last launch, and remove any legacy disk page
+            // cache, once the first screen is up so startup never competes with them.
             {
-                let (app, state) = (app.handle().clone(), state.clone());
+                let (app, state, legacy_pages) = (app.handle().clone(), state.clone(), cache_dir.join("pages"));
                 std::thread::spawn(move || {
                     std::thread::sleep(STARTUP_QUIET);
                     shellthumb::ensure_registered();
@@ -1000,7 +1028,10 @@ pub fn run() {
                         eprintln!("couldn't let go of long-missing books: {e}");
                     }
                     start_scan(&app, &state);
-                    tidy_cache(&state, None);
+                    if legacy_pages.exists() {
+                        let _ = std::fs::remove_dir_all(&legacy_pages);
+                    }
+                    state.archives.prune_non_rar_listings();
                 });
             }
             Ok(())
@@ -1031,6 +1062,7 @@ pub fn run() {
             commands::library::book_stats,
             commands::library::reading_stats,
             commands::reading::open_comic,
+            commands::reading::close_comic,
             commands::reading::book_trouble,
             commands::reading::page_panels,
             commands::reading::panels_ahead,
@@ -1054,7 +1086,6 @@ pub fn run() {
             commands::comicvine::casts,
             commands::settings::set_options,
             commands::settings::storage,
-            commands::settings::clear_pages,
             commands::settings::open_data_folder,
             commands::comicvine::edit_comic_meta,
             commands::comicvine::cv_status,
@@ -1141,6 +1172,7 @@ pub fn run() {
             // The last of your reading goes to YACReader on the way out.
             if let tauri::RunEvent::Exit = event {
                 let state = app.state::<Shared>();
+                state.archives.cleanup_temp();
                 send_to_yacreader(state.inner());
                 let _ = state.conn.lock().unwrap().execute_batch("PRAGMA optimize;");
             }

@@ -3,7 +3,7 @@
   import { fade, fly } from "svelte/transition";
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
-  import { ago, api, listText, printUrl, progressOf, screenUrl, storyTitle, thumbUrl, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
+  import { ago, api, listText, printUrl, progressOf, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
   import { dropSuggestion, lib, loadHome, loadSuggestions, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
@@ -373,7 +373,7 @@
                     {#if d <= BEHIND + 1 || flying.includes(c.id)}
                       <img
                         use:regPage={c.id}
-                        src={d === 0 ? screenUrl(c.id, c.currentPage) : thumbUrl(c.id, c.currentPage)}
+                        src={resumeUrl(c.id, c.currentPage)}
                         alt=""
                         decoding="async"
                         draggable="false"
