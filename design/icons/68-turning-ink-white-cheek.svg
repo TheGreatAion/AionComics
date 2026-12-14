@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#ebe5da">
+  <title>AionComics</title>
+  <desc>The backs of three hares flow into the C, leaving an A between their heads.</desc>
+  <defs>
+    <g id="hare" fill="#1a1b1d">
+      <path d="M235 315C219 283 187 286 171 306L158 316Q157 325 171 328Q198 344 221 319Q218 344 244 358Q222 356 207 335C213 413 350 425 398 341L362 339Q283 391 235 315Z"/>
+      <path fill="#ebe5da" d="M251 365Q292 393 341 355Q295 418 251 365Z"/>
+      <path fill="#ebe5da" d="M166 315Q175 314 181 304Q194 290 211 300Q204 302 203 311Q199 325 178 324Q168 323 166 315Z"/>
+      <circle cx="192" cy="309" r="5.7"/>
+    </g>
+    <path id="muzzle" fill="#ebe5da" d="M171 306L158 316Q157 325 171 328Q187.2 337.6 201.96 332.44C181 342 148 332 152 313Q161 310 171 306Z"/>
+  </defs>
+  <rect x="3" y="3" width="122" height="122" rx="25" stroke="#1a1b1d" stroke-width="4"/>
+  <g fill="#1a1b1d" transform="translate(65 64) scale(0.308) translate(-272 -274)">
+    <path d="M431 199A176 176 0 1 0 431 349L358 314Q355 337 341 363A113 113 0 1 1 374 225Z"/>
+    <use href="#hare"/>
+    <use href="#hare" transform="rotate(120 272 274)"/>
+    <use href="#hare" transform="rotate(240 272 274)"/>
+    <use href="#muzzle"/>
+    <use href="#muzzle" transform="rotate(120 272 274)"/>
+    <use href="#muzzle" transform="rotate(240 272 274)"/>
+    <path d="M211 310Q228 253 265 209H279Q316 253 333 310L324 325H304L292 299H252L239 325H221Z"/>
+    <path fill="#ebe5da" d="M253 273L272 227L291 273Z M216 310Q229 255 261 224Q242 274 216 310Z M328 310Q315 255 283 224Q302 274 328 310Z M243 286Q272 271 301 286Q272 299 243 286Z"/>
+  </g>
+</svg>
