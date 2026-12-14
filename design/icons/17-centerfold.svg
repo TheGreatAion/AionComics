@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>Two printed panels meet at the page fold to form an AC monogram.</desc>
-  <g stroke="#1a1b1d" stroke-linejoin="round" stroke-width="5">
-    <path fill="#ebe5da" d="M5 11L64 27L123 11V96L64 117L5 96Z"/>
-  </g>
-  <path d="M11 19L61 33V109L43 103V86L29 81V98L11 92Z M29 43V64L43 69V47Z" fill-rule="evenodd"/>
-  <path d="M117 19V39L85 49V82L117 71V92L67 109V33Z"/>
-</svg>

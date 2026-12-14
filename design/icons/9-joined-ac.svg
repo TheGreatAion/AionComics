@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>Two initials joined by a common diagonal stroke.</desc>
-  <rect x="5" y="5" width="118" height="118" rx="18" stroke="#e6dfd1" stroke-width="3"/>
-  <path fill="#ebe5da" fill-rule="evenodd" d="M11 101L39 25H63L73 75Q76 87 88 87Q98 87 104 78L116 91Q106 104 87 104Q66 104 59 87H36L31 101Z M41 71H55L50 43Z"/>
-  <path fill="#ebe5da" d="M69 35Q77 23 92 23Q107 23 116 35L104 48Q99 40 91 40Q76 40 75 66Z"/>
-</svg>

@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>A swept ink stroke joins the initials.</desc>
-  <path stroke="#1a1b1d" fill="#ebe5da" stroke-width="4" stroke-linejoin="round" d="M5 40Q5 21 25 18L101 5Q124 1 124 24V72Q124 90 105 94L74 99L24 124L31 106Q4 111 4 89Z"/>
-  <path fill-rule="evenodd" d="M14 95L41 30L65 22L55 88L39 91L42 75L35 77L30 92Z M38 64L46 62L51 38Z"/>
-  <path d="M96 44Q100 30 94 31Q89 32 85 46L80 62Q77 74 84 69Q89 65 91 57L110 51Q104 80 81 84Q58 88 64 62L70 41Q77 18 98 15Q121 12 114 38Z"/>
-  <path d="M11 72Q41 54 80 50Q52 60 23 80L26 76Z"/>
-</svg>

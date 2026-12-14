@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>A paper crane rises from the pages of a comic.</desc>
-  <rect x="5" y="5" width="118" height="118" rx="20" fill="#1a1b1d" stroke="#ebe5da" stroke-width="3"/>
-  <path fill="#ebe5da" d="M12 39L55 59L46 74Z M50 77L69 56L96 14L84 75L64 92Z
-    M89 69L102 39L113 35L118 49L107 44Z M59 56L42 48L27 12L68 45Z"/>
-  <path fill="#ebe5da" d="M16 82Q40 81 64 99Q88 81 112 82V94Q86 95 64 110Q42 95 16 94Z"/>
-</svg>

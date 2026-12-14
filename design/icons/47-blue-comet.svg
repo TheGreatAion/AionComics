@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>A shooting star arcs through the AC title.</desc>
-  <rect x="5" y="5" width="118" height="118" rx="20" fill="#1a1b1d" stroke="#ebe5da" stroke-width="3"/>
-  <path fill="#ebe5da" d="M15 78L29 26H50L57 54L43 60L38 39L33 65Z M14 102L32 88L29 102Z M43 80L61 73L65 102H46Z
-    M65 51V46Q65 23 90 23Q107 23 114 37L104 39L97 31Q91 41 83 43Z
-    M65 76L84 69V80Q84 86 90 86T96 80V78H115V80Q115 102 90 102T65 80Z"/>
-  <path fill="#73baff" d="M10 93Q41 61 85 53Q94 53 97 37Q100 53 117 54Q101 57 99 73Q95 59 86 60Q44 71 10 93Z"/>
-</svg>

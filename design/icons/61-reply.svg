@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="#1a1b1d">
-  <title>AionComics</title>
-  <desc>AC is set as a conversation between two comic panels.</desc>
-  <path stroke="#1a1b1d" fill="#ebe5da" stroke-width="4" stroke-linejoin="round" d="M4 30Q4 9 25 9H103Q124 9 124 30V81Q124 97 110 99L117 120L81 99H48L11 120L18 99Q4 97 4 81Z"/>
-  <path d="M72 9H103Q124 9 124 30V81Q124 97 110 99L117 120L81 99H54Z"/>
-  <path fill-rule="evenodd" d="M11 89L34 19H58L50 89H35L37 76H29L26 89Z M32 64H39L44 36Z"/>
-  <path fill="#ebe5da" d="M114 47L96 51L98 39Q99 33 94 33T88 39L82 69Q81 75 86 75T92 69L94 61L112 57L109 71Q105 90 83 90Q61 90 65 70L71 39Q75 18 98 18Q120 18 116 39Z"/>
-</svg>
