@@ -579,12 +579,6 @@ export interface Options {
   backupsKeep: number;
 }
 
-/** Bytes AionComics' cache takes, by kind. */
-export interface Storage {
-  prints: number;
-  lists: number;
-}
-
 /** Where a comic dropped on the window would be copied. */
 export type Placement = {
   /** Its place in the plan, for choices made about it. */
@@ -703,7 +697,6 @@ export const COMIC_FILES = [{ name: "Comics", extensions: ["cbz", "cbr", "cb7", 
 export const api = {
   settings: () => call<Settings>("get_settings"),
   setOptions: (options: Options) => call<void>("set_options", { options }),
-  storage: () => call<Storage>("storage"),
   openDataFolder: () => call<void>("open_data_folder"),
   setLibraryRoot: (path: string) => call<void>("set_library_root", { path }),
   rescan: () => call<void>("rescan"),
