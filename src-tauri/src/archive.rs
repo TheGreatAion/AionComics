@@ -25,6 +25,8 @@ use crate::pagecache::{FileStamp, PageCache, Priority, RawPage, Scheduler, SOLID
 const RAR_SOON: usize = 6;
 /// Open copies of one ZIP kept for reading pages side by side.
 const ZIP_SPARE: usize = 4;
+/// How long after a book closes its pages are swept from memory a second time.
+const CLOSE_SWEEP_DELAY: Duration = Duration::from_secs(3);
 
 /// The kinds of file that are comics.
 pub const EXTENSIONS: [&str; 8] = ["cbz", "cbr", "cb7", "zip", "rar", "7z", "pdf", "epub"];
@@ -542,6 +544,13 @@ impl Archives {
                 job.cleanup_spill();
             }
             self.sched.clear_book(id);
+            self.cache.evict_if_closed(id);
+            // A page already being read when the book closed lands after the first sweep.
+            let cache = self.cache.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(CLOSE_SWEEP_DELAY);
+                cache.evict_if_closed(id);
+            });
         }
     }
 
