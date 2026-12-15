@@ -216,6 +216,7 @@ impl PageCache {
     }
 
     /// Decrement active reader session count for `id`. Returns `true` when no sessions remain.
+    /// The caller frees the book's pages with `evict_if_closed` once its background work is stopped.
     pub fn close_session(&self, id: i64) -> bool {
         let mut inner = self.inner.lock().unwrap();
         if let Some(count) = inner.sessions.get_mut(&id) {
@@ -226,13 +227,20 @@ impl PageCache {
             inner.sessions.remove(&id);
         }
         inner.solid_active.remove(&id);
-        inner.evict_to_budget(None);
         true
     }
 
     #[cfg(test)]
     pub fn has_session(&self, id: i64) -> bool {
         self.inner.lock().unwrap().sessions.contains_key(&id)
+    }
+
+    /// Drop every cached page, screen copy, thumbnail and size of `id` unless a reader reopened it.
+    pub fn evict_if_closed(&self, id: i64) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner.sessions.contains_key(&id) {
+            inner.remove_book(id);
+        }
     }
 
     pub fn mark_solid_active(&self, id: i64, active: bool) {
@@ -645,5 +653,31 @@ mod tests {
         assert!(cache.has_session(9));
         assert!(cache.close_session(9));
         assert!(!cache.has_session(9));
+    }
+
+    #[test]
+    fn closing_the_last_reader_frees_the_book() {
+        let cache = PageCache::new();
+        let page = |n: u8| RawPage { bytes: Arc::from(vec![n; 64]), mime: "image/jpeg", dims: Some((800, 1200)) };
+        cache.open_session(3);
+        cache.open_session(3);
+        cache.open_session(4);
+        cache.put_raw(3, (1, 1), 0, page(1));
+        cache.put_screen(3, (1, 1), 0, 1440, Some(Arc::from(vec![2u8; 32])));
+        cache.put_thumb(3, (1, 1), 0, Arc::from(vec![3u8; 16]));
+        cache.put_raw(4, (1, 1), 0, page(4));
+        // Another device still reading book 3 keeps its pages.
+        assert!(!cache.close_session(3));
+        cache.evict_if_closed(3);
+        assert!(cache.get_raw(3, (1, 1), 0).is_some());
+        assert!(cache.close_session(3));
+        cache.evict_if_closed(3);
+        assert!(cache.get_raw(3, (1, 1), 0).is_none());
+        assert!(cache.get_screen(3, (1, 1), 0, 1440).is_none());
+        assert!(cache.get_thumb(3, (1, 1), 0).is_none());
+        assert!(cache.get_dims(3, (1, 1), 0).is_none());
+        // Other open books are untouched.
+        assert!(cache.get_raw(4, (1, 1), 0).is_some());
+        assert_eq!(cache.total_bytes(), 64);
     }
 }
