@@ -72,6 +72,8 @@ export const lib = $state({
   notice: "",
   /** A few words for the top bar; the full notice is its tooltip and appears in Settings. */
   noticeLabel: "",
+  /** Settings was opened from the notice: show its Library section, where the notice is. */
+  toLibrary: false,
 });
 
 let homeVersion = -1;
