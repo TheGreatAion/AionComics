@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, plainText, type ComicMeta, type MetaField } from "$lib/api";
-  import { lib, sheets } from "$lib/state.svelte";
+  import { beta, lib, sheets } from "$lib/state.svelte";
   import { untrack } from "svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -34,6 +34,9 @@
     { key: "synopsis", label: "Synopsis", wide: true, lines: 6 },
     { key: "cv_id", label: "Comic Vine ID" },
   ];
+
+  // Shown only with story arcs on (Settings, Beta); kept as they are while hidden.
+  const ARC_FIELDS: MetaField[] = ["story_arc", "arc_number", "arc_count"];
 
   let meta = $state<ComicMeta | null>(null);
   let values = $state<Record<string, string>>({});
@@ -120,7 +123,7 @@
 <Sheet label="Edit details" caption="Details" head={meta ? who : undefined} onclose={close}>
   {#if meta}
     <div class="grid">
-      {#each FIELDS as f (f.key)}
+      {#each beta.storyArcs ? FIELDS : FIELDS.filter((f) => !ARC_FIELDS.includes(f.key)) as f (f.key)}
         <label class:wide={f.wide} class:short={f.key === "arc_number" || f.key === "arc_count"}>
           <span class="name">
             {f.label}

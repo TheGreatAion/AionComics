@@ -9,7 +9,7 @@
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
   import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
-  import { lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
+  import { beta, lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { rep, startReport } from "$lib/report/report.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter, nearest } from "$lib/keynav";
@@ -292,6 +292,10 @@
   $effect(() => {
     void lib.version;
     const sid = id;
+    if (!beta.storyArcs) {
+      arcRows = new Map();
+      return;
+    }
     api
       .seriesArcs(sid)
       .then((rows) => {
@@ -676,7 +680,7 @@
       ...(c.read ? [] : ["separator" as const, data?.wantedBooks.includes(c.id) ? wantItem({ book: c.id }, true, name) : { label: "Want to read this book", icon: "bookmarkOutline" as const, action: () => want({ book: c.id }, true, name) }]),
       "separator",
       { label: "Edit details…", icon: "edit", quick: true, short: "Edit", action: () => (sheets.editing = c.id) },
-      { label: "Story arc…", icon: "arc", action: () => askArc([c], name) },
+      ...(beta.storyArcs ? [{ label: "Story arc…", icon: "arc" as const, action: () => askArc([c], name) }] : []),
       { label: "Find on Comic Vine…", icon: "fetch", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
       { label: "Show in Explorer", icon: "folder", action: () => api.reveal(c.id) },
       { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove([c], name) },
@@ -755,7 +759,7 @@
       "separator",
       // Details for just these books; the rest of the series stays as it is.
       { label: "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: () => findSome(books) },
-      { label: "Story arc…", icon: "arc", quick: true, short: "Arc", action: () => askArc(books, who) },
+      ...(beta.storyArcs ? [{ label: "Story arc…", icon: "arc" as const, quick: true, short: "Arc", action: () => askArc(books, who) }] : []),
       { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove(books, who) },
       { label: "Remove…", icon: "bin", quick: true, short: "Remove", action: () => askRemove(books, who) },
       "separator",
@@ -1268,7 +1272,7 @@
               <span class="tools">
                 <button class="tool" title="Mark the picked books as read" aria-label="Mark as read" onclick={markPickedRead}><Icon name="check" size={16} /><span>Read</span></button>
                 <button class="tool" title="Get details from Comic Vine for the picked books" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /><span>Details</span></button>
-                <button class="tool" title="Name the story arc they're in" aria-label="Story arc" onclick={() => askArc(pickedBooks(), pickedWho())}><Icon name="arc" size={16} /><span>Arc</span></button>
+                {#if beta.storyArcs}<button class="tool" title="Name the story arc they're in" aria-label="Story arc" onclick={() => askArc(pickedBooks(), pickedWho())}><Icon name="arc" size={16} /><span>Arc</span></button>{/if}
                 <button class="tool" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /><span>Move</span></button>
                 <button class="tool" title="To the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /><span>Delete</span></button>
               </span>
@@ -1376,7 +1380,7 @@
 {/if}
 
 
-{#if naming}
+{#if naming && beta.storyArcs}
   {@const n = naming.books.length}
   <Sheet label="Story arc" caption="Story arc" title={n === 1 ? naming.books[0].label : `${n} books`} sub={n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`} onclose={() => (naming = null)}>
     <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>

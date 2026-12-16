@@ -76,6 +76,9 @@ export const lib = $state({
   toLibrary: false,
 });
 
+/** Features in Settings' Beta section, as last saved. */
+export const beta = $state({ storyArcs: false });
+
 let homeVersion = -1;
 let homeReq: Promise<Home> | null = null;
 let sugVersion = -1;

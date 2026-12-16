@@ -1,5 +1,6 @@
 // Comic Vine's lists against the books here, with its answers faked (no network): a story arc's whole
-// reading order, and a series' missing issues greyed in their place.
+// reading order, and a series' missing issues greyed in their place. Story arcs are a beta: off at
+// first, with none of them anywhere, until Settings turns them on.
 import { connect, wait } from "./cdp.mjs";
 import { WORK as S, mine } from "./env.mjs";
 const ROOT = S + "io-comics";
@@ -60,6 +61,37 @@ await c.intercept(async (cmd, args) => {
   if (cmd === "series" && args.id === saga.id) return { ok: true, body: { ...view, cvVolumeId: "900" } };
   return null;
 });
+
+// 0. Off at first: no arcs on the series, in its menus or in picking, though there'd be some.
+ok("story arcs start off", (await inv("get_settings")).options.storyArcs === false);
+await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
+await until(() => q(`!!document.querySelector(".cvbar") && !!document.querySelector(".card.ghost")`), 10000);
+await wait(800);
+ok("off: no arcs on the series", !(await q(`!!document.querySelector(".runmap .bracket, .arc-head, .arc-links")`)));
+await q(`document.querySelector('[data-book="${sb[0].id}"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 500, clientY: 400 })); 1`);
+await wait(300);
+ok("off: not in a book's menu", (await q(`[...document.querySelectorAll(".menu button, [role=menuitem]")].length > 0 && ![...document.querySelectorAll(".menu button, [role=menuitem]")].some((b) => /Story arc/.test(b.textContent))`)));
+await c.key("Escape", "Escape", 27);
+await wait(200);
+await q(`document.querySelector('[aria-label="Pick books"]').click(); 1`);
+await wait(300);
+await c.clickText('[aria-label="Picked books"] .link', "Pick all");
+await wait(300);
+ok("off: not among the picked books' tools", (await q(`!!document.querySelector('[aria-label="Picked books"] [aria-label="Find on Comic Vine"]')`)) && !(await q(`!!document.querySelector('[aria-label="Picked books"] [aria-label="Story arc"]')`)));
+await q(`document.querySelector('[aria-label="Pick books"]').click(); 1`);
+await wait(300);
+// Turned on in Settings, under Beta.
+await q(`window.__aionNav.nav.root({ name: "settings" }); 1`);
+await until(() => q(`[...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Beta")`), 10000);
+await q(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Beta").click(); 1`);
+await wait(300);
+await away();
+await c.check("A0 beta switch");
+await q(`document.querySelector('[role=switch][aria-label="Story arcs"]').click(); 1`);
+ok("the Beta switch turns them on", !!(await until(async () => (await inv("get_settings")).options.storyArcs === true, 5000)));
+await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
+await until(() => q(`!!document.querySelector(".runmap .bracket")`), 10000);
+ok("on: the series shows its arcs", await q(`!!document.querySelector(".runmap .bracket")`));
 
 // 1. The story arc page.
 await q(`window.__aionNav.nav.go({ name: "people", kind: "arc", value: "The Zoo" }); 1`);
@@ -167,5 +199,12 @@ await c.clickText('[role=dialog][aria-label="Story arc"] .foot .link', "Use Comi
 await until(() => q(`!document.querySelector('[role=dialog][aria-label="Story arc"]')`), 5000);
 const m1 = await inv("comic_meta", { id: sb[0].id });
 ok("taken back off that book", !m1.fields.story_arc && !m1.edited.includes("story_arc"), JSON.stringify(m1.fields.story_arc));
+
+// 4. Off again: the arc named for book 2 is kept, but neither search nor the series hands it out.
+ok("on: search finds the arc", (await inv("search", { q: "Shinigami" })).arcs.length === 1);
+await inv("set_options", { options: { ...(await inv("get_settings")).options, storyArcs: false } });
+ok("off: search leaves it out", (await inv("search", { q: "Shinigami" })).arcs.length === 0);
+ok("off: no arcs for the series", (await inv("series_arcs", { seriesId: saga.id })).length === 0);
+ok("off: the arc is kept", (await inv("comic_meta", { id: sb[1].id })).fields.story_arc === "Agent of the Shinigami");
 console.log(fails ? `${fails} failed` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 3));
 process.exit(0);

@@ -11,7 +11,7 @@
   import { chord, loadOverrides, pretty, saveOverrides } from "$lib/reader/keys";
   import { FIT_LABEL } from "$lib/reader/ctl.svelte";
   import { prefs, savePrefs, type Prefs } from "$lib/reader/prefs.svelte";
-  import { lib, nav } from "$lib/state.svelte";
+  import { beta, lib, nav } from "$lib/state.svelte";
   import { setTheme, theme, type ThemeChoice } from "$lib/theme.svelte";
   import { install, look as lookForUpdate, setAuto, shortVersion, updates } from "$lib/updates.svelte";
   import HelpSection from "$lib/report/HelpSection.svelte";
@@ -158,6 +158,7 @@
     { id: "updates", icon: "update", name: "Updates" },
     { id: "remote", icon: "phone", name: "Other devices" },
     { id: "backups", icon: "undo", name: "Backups" },
+    { id: "beta", icon: "idea", name: "Beta" },
     { id: "help", icon: "help", name: "Help & feedback" },
   ];
   let shown = $state("look");
@@ -250,6 +251,10 @@
     if (!s) return;
     s.options[k] = v;
     await api.setOptions(s.options);
+    if (k === "storyArcs") {
+      beta.storyArcs = !!v;
+      lib.version++;
+    }
   }
 
   // ---------- library ----------
@@ -787,6 +792,16 @@
                 </div>
               </div>
             {/if}
+          </section>
+
+          <!-- Features still being worked on, off until turned on here. -->
+          <section class:shown={shown === "beta"}>
+            <div class="caption">Beta</div>
+            <p class="hint">Features still being worked on. They may change or go away.</p>
+            <div class="row">
+              <div class="lbl">Story arcs<small>Each book's story arc and its reading order from Comic Vine, on series pages, book details and search</small></div>
+              {@render toggle(s.options.storyArcs, () => setOption("storyArcs", !s!.options.storyArcs), "Story arcs")}
+            </div>
           </section>
         </div>
       </div>

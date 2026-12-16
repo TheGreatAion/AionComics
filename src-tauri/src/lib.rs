@@ -309,6 +309,9 @@ struct Options {
     backups_keep: usize,
     /// Send your reading to YACReader's library too (see yacsync.rs).
     yacreader_sync: bool,
+    /// Story arcs on screen, and their parts fetched from Comic Vine (a beta, off at first).
+    #[serde(default)]
+    story_arcs: bool,
 }
 
 impl Options {
@@ -319,6 +322,7 @@ impl Options {
             read_file_details: get("read_file_details").is_none_or(|v| v != "0"),
             backups_keep: backup::keep(conn),
             yacreader_sync: yacsync::enabled(conn),
+            story_arcs: cv::arcs_on(conn),
         }
     }
 
@@ -327,7 +331,8 @@ impl Options {
         db::set_setting(conn, "watch_folder", flag(self.watch_folder))?;
         db::set_setting(conn, "read_file_details", flag(self.read_file_details))?;
         db::set_setting(conn, "backups_keep", &self.backups_keep.max(1).to_string())?;
-        db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))
+        db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))?;
+        db::set_setting(conn, cv::ARCS_SETTING, flag(self.story_arcs))
     }
 }
 

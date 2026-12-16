@@ -73,6 +73,9 @@ pub(crate) fn name_arc(state: State<Shared>, ids: Vec<i64>, arc: Option<String>)
 #[tauri::command(async)]
 pub(crate) fn series_arcs(state: State<Shared>, series_id: i64) -> CmdResult<Vec<(i64, String)>> {
     let conn = state.read();
+    if !cv::arcs_on(&conn) {
+        return Ok(Vec::new());
+    }
     let mut st = conn
         .prepare("SELECT id, trim(story_arc) FROM comics WHERE series_id=?1 AND story_arc IS NOT NULL AND trim(story_arc)<>''")
         .map_err(err)?;
@@ -143,7 +146,12 @@ pub(crate) fn nav(state: State<Shared>) -> CmdResult<Nav> {
 
 #[tauri::command(async)]
 pub(crate) fn search(state: State<Shared>, q: String) -> CmdResult<db::SearchHits> {
-    db::search_all(&state.read(), &q).map_err(err)
+    let conn = state.read();
+    let mut hits = db::search_all(&conn, &q).map_err(err)?;
+    if !cv::arcs_on(&conn) {
+        hits.arcs.clear();
+    }
+    Ok(hits)
 }
 
 #[tauri::command(async)]

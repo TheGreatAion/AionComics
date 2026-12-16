@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { api, storyTitle, unitWord, progressOf, type ComicCard, type NameHit, type SearchHits, type SeriesSummary } from "$lib/api";
   import { nearest } from "$lib/keynav";
-  import { nav, search } from "$lib/state.svelte";
+  import { beta, nav, search } from "$lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -126,12 +126,12 @@
         go: () => nav.go({ name: "series", id: b.seriesId, book: b.id }),
       };
     });
-    const arcs = folded("arcs", r?.arcs ?? [], (n) => named("arc", "Story arc", n));
+    const arcs = folded("arcs", beta.storyArcs ? (r?.arcs ?? []) : [], (n) => named("arc", "Story arc", n));
     return { top, more, who, books: bookHits, arcs, all: [...(top ? [top] : []), ...more, ...who, ...bookHits, ...arcs] };
   });
 
   const total = $derived(
-    found ? found.series.length + found.books.length + found.creators.length + found.characters.length + found.arcs.length : 0,
+    found ? found.series.length + found.books.length + found.creators.length + found.characters.length + (beta.storyArcs ? found.arcs.length : 0) : 0,
   );
   const topSeries = $derived(found?.series[0] ?? null);
   const reading = $derived(found?.topReading ?? null);

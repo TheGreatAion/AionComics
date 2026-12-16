@@ -13,6 +13,8 @@ await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
+// Story arcs are a beta, off at first.
+await inv("set_options", { options: { ...(await inv("get_settings")).options, storyArcs: true } });
 
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
 const saga = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");

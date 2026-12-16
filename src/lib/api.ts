@@ -581,6 +581,8 @@ export interface Options {
   /** Send your reading to YACReader's library too. */
   yacreaderSync: boolean;
   backupsKeep: number;
+  /** Story arcs on screen (Settings, Beta; off at first). */
+  storyArcs: boolean;
 }
 
 /** Where a comic dropped on the window would be copied. */

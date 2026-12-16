@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, paragraphs, shortDate, unitWord, type CvIssue, type CvOtherBook, type CvProposal, type CvVolume } from "$lib/api";
-  import { lib, nav, sheets } from "$lib/state.svelte";
+  import { beta, lib, nav, sheets } from "$lib/state.svelte";
   import { flushSync, untrack } from "svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -524,7 +524,7 @@
           <div class="meta">{series}</div>
         {/if}
         {#if saved || othersSaved}
-          <p class="next"><Icon name="fetch" size={14} />Credits, characters and story arcs fill in by themselves over the next few minutes.</p>
+          <p class="next"><Icon name="fetch" size={14} />Credits, characters{beta.storyArcs ? " and story arcs" : ""} fill in by themselves over the next few minutes.</p>
         {/if}
         {#if othersSaved === null && !single && !some && otherCount}
           <button class="btn ghost others-btn" onclick={findOthers}>Find the other {otherCount} {otherCount === 1 ? "book" : "books"}, in Comic Vine series of their own</button>

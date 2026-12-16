@@ -200,6 +200,9 @@ pub(crate) async fn cv_arc(state: State<'_, Shared>, name: String) -> CmdResult<
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = db::open(&state.db_path)?;
+        if !cv::arcs_on(&conn) {
+            return Ok(None);
+        }
         cv::arc_view(&state.comicvine, &conn, &name)
     })
     .await
