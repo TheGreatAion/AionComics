@@ -17,6 +17,11 @@
   const job = $derived(headline());
   const ringR = 7;
   const ringC = 2 * Math.PI * ringR;
+
+  function openNotice() {
+    lib.toLibrary = true;
+    nav.root({ name: "settings" });
+  }
 </script>
 
 <svelte:window onscroll={() => (scrolled = window.scrollY > 24)} />
@@ -54,7 +59,7 @@
     {#if lib.scanning}
       <span class="ico" title="Scanning your library"><span class="spin"><Icon name="rescan" size={16} /></span></span>
     {:else if lib.notice && !remote}
-      <button class="ico on" title={lib.notice} aria-label={lib.noticeLabel} onclick={() => nav.root({ name: "settings" })}>
+      <button class="ico on" title={lib.notice} aria-label={lib.noticeLabel} onclick={openNotice}>
         <Icon name="alert" size={17} />
       </button>
     {/if}
