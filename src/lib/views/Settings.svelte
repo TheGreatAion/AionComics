@@ -130,10 +130,14 @@
     getVersion().then((v) => (version = v));
   });
   $effect(() => {
-    // Here to add a Comic Vine key: that section. From the gear's dot: the update.
+    // Here to add a Comic Vine key: that section. From the top bar's warning: Library, where it's
+    // written out. From the gear's dot: the update.
     if (files.toDetails) {
       files.toDetails = false;
       shown = "details";
+    } else if (lib.toLibrary) {
+      lib.toLibrary = false;
+      shown = "library";
     } else if (updates.next) shown = "updates";
   });
   $effect(() => {

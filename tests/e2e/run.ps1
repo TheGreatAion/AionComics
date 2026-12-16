@@ -14,7 +14,7 @@ param(
   [string]$Work = $(if ($env:AION_E2E_DIR) { $env:AION_E2E_DIR } else { Join-Path $env:TEMP "aion-e2e" })
 )
 $ErrorActionPreference = "Stop"
-$all = @("adding", "archives", "two-windows", "home-library", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "sheets", "a11y")
+$all = @("adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "sheets", "a11y")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -85,6 +85,7 @@ foreach ($t in $Test) {
     }
     "two-windows" { Fixture "library" @("--big"); $o = Run $h "two-windows.mjs" @($copy) }
     "home-library" { Fixture "library"; $o = Run $h "home-library.mjs" }
+    "notice" { Fixture "library"; $o = Run $h "notice.mjs" }
     "drop" { Fixture "library"; $o = Run $h "drop.mjs" }
     "comicvine" {
       Fixture "library"
