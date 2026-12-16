@@ -2,7 +2,7 @@
   // A book's details, under its row on the series page: its number and title, the blurb, the
   // chapters it holds, who made it, who's in it, Comic Vine's extras, your rating and Read.
   import { STAR_WORDS, api, arcName, calmCaps, chapterList, plainText, storyTitle, type ComicCard, type ComicMeta, type CvBookExtras, type MetaField } from "$lib/api";
-  import { lib, nav } from "$lib/state.svelte";
+  import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import Stars from "$lib/components/Stars.svelte";
 
@@ -80,7 +80,7 @@
       .map((x) => x.n);
   });
   const arc = $derived.by(() => {
-    if (!f?.story_arc) return "";
+    if (!beta.storyArcs || !f?.story_arc) return "";
     const part = f.arc_number && f.arc_count ? `, part ${f.arc_number} of ${f.arc_count}` : "";
     return `${arcName(f.story_arc)}${part}`;
   });

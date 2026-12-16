@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { api, paragraphs, storyTitle, type CvAbout, type CvArc, type PeopleKind, type PeopleView } from "$lib/api";
-  import { lib, nav, openReader } from "$lib/state.svelte";
+  import { beta, lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import ArcOrder from "$lib/components/ArcOrder.svelte";
 
@@ -53,7 +53,7 @@
   $effect(() => {
     void lib.version;
     const [k, v] = [kind, value];
-    if (k !== "arc") {
+    if (k !== "arc" || !beta.storyArcs) {
       arc = null;
       return;
     }

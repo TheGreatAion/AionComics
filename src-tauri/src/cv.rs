@@ -971,7 +971,28 @@ fn details_query() -> [(&'static str, String); 1] {
     )]
 }
 
-fn details(client: &Client, issue_id: &str) -> Result<Meta> {
+/// Whether story arcs are on (Settings, Beta). Off, an arc's parts aren't asked of Comic Vine.
+pub const ARCS_SETTING: &str = "story_arcs";
+
+pub fn arcs_on(conn: &Connection) -> bool {
+    db::get_setting(conn, ARCS_SETTING).ok().flatten().is_some_and(|v| v == "1")
+}
+
+/// Story arcs turned on: books whose arc came while they were off ask Comic Vine again for their
+/// part in it, and every arc's parts are put in book order. Returns how many were queued.
+pub fn arcs_turned_on(conn: &Connection, now: i64) -> Result<usize> {
+    let n = conn.execute(
+        "INSERT OR IGNORE INTO cv_queue(comic_id, issue_id, added_at)
+         SELECT v.comic_id, json_extract(v.data, '$.cv_id'), ?1 FROM meta_layer v
+         WHERE v.source='cv' AND json_extract(v.data, '$.cv_id') IS NOT NULL
+           AND json_extract(v.data, '$.cv_arc_id') IS NOT NULL AND json_extract(v.data, '$.arc_number') IS NULL",
+        [now],
+    )?;
+    fix_all_arc_orders(conn, now)?;
+    Ok(n)
+}
+
+fn details(client: &Client, issue_id: &str, arcs: bool) -> Result<Meta> {
     let body = client.get(&format!("issue/4000-{issue_id}"), &details_query(), 30, true)?;
     let r = body.get("results").cloned().unwrap_or(Value::Null);
     // The issue itself, so a book known only by its issue (a link in its ComicInfo.xml) gets the
@@ -1029,7 +1050,8 @@ fn details(client: &Client, issue_id: &str) -> Result<Meta> {
         && let (Some(arc_id), Some(arc_name)) = (s(arc, "id"), s(arc, "name")) {
         m.insert("story_arc".into(), Value::String(arc_name));
         m.insert("cv_arc_id".into(), Value::String(arc_id.clone()));
-        if let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true)
+        if arcs
+            && let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true)
             && let Some(list) = a.get("results").and_then(|x| x.get("issues")).and_then(|x| x.as_array())
                 && let Some(pos) = list.iter().position(|i| s(i, "id").as_deref() == Some(issue_id)) {
                     m.insert("arc_number".into(), Value::String((pos + 1).to_string()));
@@ -1161,7 +1183,8 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
     if let Err(e) = forget_old_variant_marks(&conn) {
         eprintln!("comic vine old marks: {e}");
     }
-    if let Err(e) = fix_all_arc_orders(&conn, crate::scan::now()) {
+    if arcs_on(&conn)
+        && let Err(e) = fix_all_arc_orders(&conn, crate::scan::now()) {
         eprintln!("comic vine arc order: {e}");
     }
     loop {
@@ -1211,7 +1234,7 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
             continue;
         };
         let now = crate::scan::now();
-        match details(client, &issue_id) {
+        match details(client, &issue_id, arcs_on(&conn)) {
             Ok(mut m) => {
                 m.insert("details_at".into(), Value::String(now.to_string()));
                 // Matched again to another issue (or unmatched) while this was on its way: drop it.
@@ -2319,6 +2342,24 @@ mod tests {
         conn.execute("UPDATE cv_queue SET tries=3", []).unwrap();
         assert_eq!(requeue_missing(&conn, 1_002).unwrap(), 0);
         assert_eq!(requeue_missing(&conn, 1_000 + 86_401).unwrap(), 1);
+    }
+
+    #[test]
+    fn arcs_turned_on_ask_for_parts_missed_while_off() {
+        let (conn, _client) = library("arcs-on");
+        assert!(!arcs_on(&conn));
+        // Book 2's arc came while arcs were off, so without its part; book 1 has its part.
+        conn.execute(
+            "INSERT OR REPLACE INTO meta_layer(comic_id, source, data, updated_at) VALUES
+             (1, 'cv', '{\"cv_id\":\"1001\",\"details_at\":\"5\",\"story_arc\":\"The Zoo\",\"cv_arc_id\":\"50\",\"arc_number\":\"1\"}', 0),
+             (2, 'cv', '{\"cv_id\":\"1002\",\"details_at\":\"5\",\"story_arc\":\"The Zoo\",\"cv_arc_id\":\"50\"}', 0)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(arcs_turned_on(&conn, 1_000).unwrap(), 1);
+        assert_eq!(queued(&conn), vec![(2, "1002".into())]);
+        db::set_setting(&conn, ARCS_SETTING, "1").unwrap();
+        assert!(arcs_on(&conn));
     }
 
     fn queued(conn: &Connection) -> Vec<(i64, String)> {
