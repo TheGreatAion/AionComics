@@ -91,6 +91,12 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
             }
         });
     }
+    if options.story_arcs && !before.story_arcs {
+        let queued = cv::arcs_turned_on(&state.conn.lock().unwrap(), scan::now()).map_err(err)?;
+        if queued > 0 {
+            state.comicvine.wake.notify_all();
+        }
+    }
     if options.yacreader_sync && !before.yacreader_sync {
         // YACReader catches up on what you've read here before, then hears of it as you go.
         yacsync::queue_all(&state.conn.lock().unwrap()).map_err(err)?;

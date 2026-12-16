@@ -3,7 +3,7 @@
   import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
   import Door from "$lib/components/Door.svelte";
-  import { lib, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
+  import { beta, lib, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { arrowNav } from "$lib/keynav";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
@@ -78,6 +78,7 @@
     api.settings().then((s) => {
       lib.hasRoot = !!s.libraryRoot;
       lib.scanning = s.scanning;
+      beta.storyArcs = !!s.options.storyArcs;
       exposeTestHooks(s.testHome);
     });
     // A comic opened from Explorer: at launch, or while AionComics is already running.
