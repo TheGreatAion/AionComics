@@ -11,19 +11,7 @@
     "frontendDist": "../build"
   },
   "app": {
-    "windows": [
-      {
-        "title": "AionComics",
-        "width": 1400,
-        "height": 900,
-        "minWidth": 960,
-        "minHeight": 600,
-        "center": true,
-        "visible": false,
-        "decorations": false,
-        "shadow": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": {
         "default-src": "'self'",

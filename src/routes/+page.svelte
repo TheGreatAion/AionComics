@@ -2,26 +2,28 @@
   import { onMount } from "svelte";
   import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
-  import Door from "$lib/components/Door.svelte";
-  import { beta, lib, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
+  import { beta, lib, loadBoot, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { arrowNav } from "$lib/keynav";
-  import ContextMenu from "$lib/components/ContextMenu.svelte";
-  import Lazy from "$lib/components/Lazy.svelte";
-  import UndoBar from "$lib/components/UndoBar.svelte";
-  import RemoveBox from "$lib/components/RemoveBox.svelte";
-  import SearchOverlay from "$lib/components/SearchOverlay.svelte";
+  import Lazy, { warmComponent } from "$lib/components/Lazy.svelte";
   import TopBar from "$lib/components/TopBar.svelte";
   import SidePanel, { viewport, side, toggleSide } from "$lib/components/SidePanel.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
-  import Collection from "$lib/views/Collection.svelte";
   import Home from "$lib/views/Home.svelte";
-  import { exposeTestHooks, startFiles } from "$lib/files.svelte";
+  import { adding } from "$lib/add.svelte";
+  import { exposeTestHooks, files, startFiles } from "$lib/files.svelte";
+  import { removing } from "$lib/manage.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
-  import { checkCrash, noteError, rep, startReport, watchReports } from "$lib/report/report.svelte";
+  import { noteErrorEarly, openBugReport, reportShell } from "$lib/report/boot.svelte";
 
+  const loadDoor = () => import("$lib/components/Door.svelte");
+  const loadCollection = () => import("$lib/views/Collection.svelte");
+  const loadSearchOverlay = () => import("$lib/components/SearchOverlay.svelte");
+  const loadContextMenu = () => import("$lib/components/ContextMenu.svelte");
+  const loadRemoveBox = () => import("$lib/components/RemoveBox.svelte");
+  const loadUndoBar = () => import("$lib/components/UndoBar.svelte");
   const loadReader = () => import("$lib/reader/Reader.svelte");
   const loadSeries = () => import("$lib/views/Series.svelte");
   const loadPeople = () => import("$lib/views/People.svelte");
@@ -44,6 +46,11 @@
 
   const route = $derived(nav.current);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let shellReady = $state(false);
+  const showActivity = $derived(
+    files.panel || files.jobs.some((j) => (j.state === "paused" && j.note === "drive") || (j.state === "waiting" && j.note === "other-window")),
+  );
+  const showStopped = $derived(files.jobs.some((j) => j.state === "stopped" && !files.asked.includes(j.id)));
 
   onMount(() => {
     history.scrollRestoration = "manual";
@@ -60,84 +67,139 @@
       // An action that failed with nothing to catch it (its reason comes from AionComics itself, as
       // text) is said in the bar along the bottom instead of nothing happening.
       // Problems are remembered too, for a report's "Recent errors".
-      addEventListener("error", (e) => noteError(e.error ?? e.message));
+      addEventListener("error", (e) => noteErrorEarly(e.error ?? e.message));
       addEventListener("unhandledrejection", (e) => {
-        noteError(e.reason);
+        noteErrorEarly(e.reason);
         if (typeof e.reason !== "string" || !e.reason.trim()) return;
         const why = e.reason.trim().replace(/\s+/g, " ");
         sayTrouble(`That didn't work: ${why.length > 140 ? why.slice(0, 137) + "…" : why}`);
       });
     }
-    startUpdates().catch(() => {});
-    if (!remote) {
-      // After a crash, a note offering a report; reports that waited for the internet go.
-      setTimeout(() => checkCrash(), 1500);
-      watchReports();
-    }
-    startFiles().catch(() => {});
-    api.settings().then((s) => {
-      lib.hasRoot = !!s.libraryRoot;
-      lib.scanning = s.scanning;
-      beta.storyArcs = !!s.options.storyArcs;
-      exposeTestHooks(s.testHome);
-    });
     // A comic opened from Explorer: at launch, or while AionComics is already running.
     const openFile = (path: string) =>
       api.openPath(path).then((id) => openReader(id)).catch((e) => ((lib.notice = String(e)), (lib.noticeLabel = "Couldn't open")));
-    api.takeOpenRequest().then((p) => p && openFile(p));
-    const subs = [
-      listen("scan-started", () => (lib.scanning = true)),
-      listen<ScanStats | null>("library-changed", (e) => {
-        const kept = e.payload?.keptMissing ?? 0;
-        // Only a scan's own report means it's finished: covers worked out after one also send this,
-        // and could otherwise end the wait for the next.
-        if (e.payload) {
-          lib.scanning = false;
-          lib.notice = kept
-            ? `${kept.toLocaleString()} books couldn't be found, so they were kept. Reconnect the drive and rescan.`
-            : "";
-          lib.noticeLabel = kept ? "Some books missing" : "";
+
+    // Consume the combined pre-warmed startup payload so boot uses a single IPC and never hits
+    // the comics drive before first paint.
+    if (!remote) {
+      loadBoot().then((b) => {
+        if (b) {
+          lib.hasRoot = b.hasRoot;
+          lib.scanning = b.scanning;
+          beta.storyArcs = b.storyArcs;
+          exposeTestHooks(b.testHome);
+          if (b.openRequest) openFile(b.openRequest);
+          return;
         }
-        lib.version++;
-      }),
-      // Comic Vine details arrive one book at a time; refresh the screen at most every few seconds.
-      listen("metadata-changed", () => {
-        if (refreshTimer) return;
-        refreshTimer = setTimeout(() => {
-          refreshTimer = undefined;
+        api.settings().then((s) => {
+          lib.hasRoot = !!s.libraryRoot;
+          lib.scanning = s.scanning;
+          beta.storyArcs = !!s.options.storyArcs;
+          exposeTestHooks(s.testHome);
+        });
+        api.takeOpenRequest().then((p) => p && openFile(p));
+      });
+    } else {
+      api.settings().then((s) => {
+        lib.hasRoot = !!s.libraryRoot;
+        lib.scanning = s.scanning;
+        beta.storyArcs = !!s.options.storyArcs;
+        exposeTestHooks(s.testHome);
+      });
+    }
+
+    // Defer non-critical background listeners, file-job polling, update checks, and crash/report
+    // polling until after first paint so they never contend with Home rendering.
+    const subs: Promise<() => void>[] = [];
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let live = true;
+    const raf = requestAnimationFrame(() => {
+      if (!live) return;
+      shellReady = true;
+      subs.push(
+        listen("scan-started", () => (lib.scanning = true)),
+        listen<ScanStats | null>("library-changed", (e) => {
+          const kept = e.payload?.keptMissing ?? 0;
+          // Only a scan's own report means it's finished: covers worked out after one also send this,
+          // and could otherwise end the wait for the next.
+          if (e.payload) {
+            lib.scanning = false;
+            lib.notice = kept
+              ? `${kept.toLocaleString()} books couldn't be found, so they were kept. Reconnect the drive and rescan.`
+              : "";
+            lib.noticeLabel = kept ? "Some books missing" : "";
+          }
           lib.version++;
-        }, 4000);
-      }),
-      listen<string>("open-file", (e) => openFile(e.payload)),
-      listen<string>("scan-failed", (e) => {
-        lib.scanning = false;
-        lib.notice = e.payload;
-        lib.noticeLabel = "Library not found";
-      }),
-    ];
-    return () => subs.forEach((p) => p.then((un) => un()));
+        }),
+        // Comic Vine details arrive one book at a time; refresh the screen at most every few seconds.
+        listen("metadata-changed", () => {
+          if (refreshTimer) return;
+          refreshTimer = setTimeout(() => {
+            refreshTimer = undefined;
+            lib.version++;
+          }, 4000);
+        }),
+        listen<string>("open-file", (e) => openFile(e.payload)),
+        listen<string>("scan-failed", (e) => {
+          lib.scanning = false;
+          lib.notice = e.payload;
+          lib.noticeLabel = "Library not found";
+        }),
+      );
+      timers.push(setTimeout(() => live && startFiles().catch(() => {}), 300));
+      timers.push(setTimeout(() => live && startUpdates().catch(() => {}), 900));
+      if (!remote) {
+        timers.push(
+          setTimeout(() => {
+            if (!live) return;
+            import("$lib/report/report.svelte")
+              .then((m) => {
+                if (!live) return;
+                m.checkCrash();
+                m.watchReports();
+              })
+              .catch(() => {});
+          }, 1500),
+        );
+      }
+    });
+    return () => {
+      live = false;
+      cancelAnimationFrame(raf);
+      timers.forEach((t) => clearTimeout(t));
+      subs.forEach((p) => p.then((un) => un()));
+    };
   });
 
   // The libraries, for Home and the side panel. If they don't come (a phone's Wi-Fi drops a
   // request now and then), ask again a few times rather than leave both without them.
   $effect(() => {
-    void lib.version;
+    const version = lib.version;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const apply = (n: { collections: typeof lib.collections; wanted: number; recentlyAdded?: typeof lib.recentlyAdded }) => {
+      lib.collections = n.collections;
+      lib.wanted = n.wanted;
+      lib.recentlyAdded = n.recentlyAdded ?? [];
+      lib.collectionsLoaded = true;
+    };
     const load = () =>
       api
         .nav()
-        .then((n) => {
-          lib.collections = n.collections;
-          lib.wanted = n.wanted;
-          lib.recentlyAdded = n.recentlyAdded ?? [];
-          lib.collectionsLoaded = true;
-        })
+        .then(apply)
         .catch((e) => {
           if (++tries < 5 && !gate.locked) timer = setTimeout(load, 800 * tries);
           else report(e);
         });
-    load();
+    if (version === 0 && !remote) {
+      loadBoot().then((b) => {
+        if (lib.version !== version) return;
+        if (b) apply(b.nav);
+        else load();
+      });
+    } else {
+      load();
+    }
     return () => clearTimeout(timer);
   });
 
@@ -150,6 +212,7 @@
     let idx = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const step = () => {
+      if (idx === 0) warmComponent(loadCollection);
       if (idx >= ids.length) return;
       if (reader.id !== null) {
         timer = setTimeout(step, 1500);
@@ -217,7 +280,7 @@
     // Report a bug: anywhere but over another box (the reader has its own key for it).
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f" && !remote && reader.id === null && !boxOpen()) {
       e.preventDefault();
-      startReport("bug");
+      openBugReport();
       return;
     }
     if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
@@ -245,9 +308,9 @@
 <svelte:window onkeydown={onkey} {onmouseup} />
 
 {#if remote && gate.locked}
-  <Door />
+  <Lazy load={loadDoor} />
 {:else if remote && lib.hasRoot === false}
-  <Door empty />
+  <Lazy load={loadDoor} props={{ empty: true }} />
 {:else if lib.hasRoot === false || lib.welcoming}
   <div class="bare" data-tauri-drag-region><WindowControls /></div>
   <Lazy load={loadWelcome} />
@@ -262,7 +325,7 @@
       {#if route.name === "home"}
         <Home />
       {:else if route.name === "collection"}
-        <Collection id={route.id} />
+        <Lazy load={loadCollection} props={{ id: route.id }} />
       {:else if route.name === "series"}
         <Lazy load={loadSeries} props={{ id: route.id, book: route.book }} />
       {:else if route.name === "people"}
@@ -302,15 +365,19 @@
   />
 {/if}
 
-<SearchOverlay />
+{#if search.open}<Lazy load={loadSearchOverlay} />{/if}
 {#if sheets.editing !== null}{#key sheets.editing}<Lazy load={loadMetaEditor} props={{ id: sheets.editing }} />{/key}{/if}
 {#if sheets.matching}<Lazy load={loadMatcher} props={{ seriesId: sheets.matching.seriesId, isManga: sheets.matching.isManga, name: sheets.matching.name, comicId: sheets.matching.comicId, comicIds: sheets.matching.comicIds, others: sheets.matching.others, label: sheets.matching.label, count: sheets.matching.count }} />{/if}
-<ContextMenu />
-{#if !remote}<Lazy load={loadDropZone} /><Lazy load={loadReviewSheet} /><Lazy load={loadMoveSheet} /><Lazy load={loadActivityPanel} /><Lazy load={loadStoppedSheet} />{/if}
-<RemoveBox />
-<UndoBar />
+{#if menu.open}<Lazy load={loadContextMenu} />{/if}
+{#if !remote && (shellReady || adding.newLibrary)}<Lazy load={loadDropZone} />{/if}
+{#if !remote && files.review}<Lazy load={loadReviewSheet} />{/if}
+{#if !remote && files.move}<Lazy load={loadMoveSheet} />{/if}
+{#if !remote && showActivity}<Lazy load={loadActivityPanel} />{/if}
+{#if !remote && showStopped}<Lazy load={loadStoppedSheet} />{/if}
+{#if removing.target !== null}<Lazy load={loadRemoveBox} />{/if}
+{#if undo.text}<Lazy load={loadUndoBar} />{/if}
 {#if updates.sheet}<Lazy load={loadUpdateSheet} />{/if}
-{#if !remote && (rep.report || rep.thread || rep.crash || rep.news.length)}<Lazy load={loadReportHost} />{/if}
+{#if !remote && reportShell.hostNeeded}<Lazy load={loadReportHost} />{/if}
 
 <style>
   /* Only there to switch the page off under the reader; it adds no box of its own. */

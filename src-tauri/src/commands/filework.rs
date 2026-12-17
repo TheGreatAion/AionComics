@@ -548,6 +548,7 @@ pub(crate) fn queue_move(
 /// Jobs for the activity panel.
 #[tauri::command(async)]
 pub(crate) fn jobs_list(state: State<Shared>) -> CmdResult<Vec<jobs::View>> {
+    state.ensure_jobs_recovered();
     jobs::views(&state.conn.lock().unwrap()).map_err(err)
 }
 

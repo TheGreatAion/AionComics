@@ -491,9 +491,6 @@ pub struct Archives {
 impl Archives {
     pub fn new(cache_dir: &Path) -> Self {
         let listings_dir = cache_dir.join("listings");
-        let _ = fs::create_dir_all(&listings_dir);
-        // Clean up any stale session temp dirs/files from a previous crashed run.
-        cleanup_stale_temp();
         Self {
             listings_dir,
             listings: Mutex::new(Lru::new(16)),
@@ -603,6 +600,7 @@ impl Archives {
             },
         };
         if let Ok(json) = serde_json::to_vec(&saved) {
+            let _ = fs::create_dir_all(&self.listings_dir);
             let _ = fs::write(self.listings_dir.join(format!("{id}.json")), json);
         }
     }
@@ -1127,7 +1125,7 @@ impl Archives {
     }
 }
 
-fn cleanup_stale_temp() {
+pub(crate) fn cleanup_stale_temp() {
     let my_pid = std::process::id().to_string();
     for e in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -1273,16 +1271,21 @@ fn decode_jpeg_scaled(bytes: &[u8], long_side: u32) -> Result<image::DynamicImag
 
 /// Resize an RGB8 buffer using SIMD (`fast_image_resize` AVX2/SSE4.1 CatmullRom).
 fn resize_rgb_simd(src_rgb: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Result<Vec<u8>> {
-    use fast_image_resize::{images::{Image, ImageRef}, FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+    use fast_image_resize::{
+        images::{TypedImage, TypedImageRef},
+        pixels::U8x3,
+        FilterType, ResizeAlg, ResizeOptions, Resizer,
+    };
     if (sw, sh) == (dw, dh) {
         return Ok(src_rgb.to_vec());
     }
-    let src = ImageRef::new(sw, sh, src_rgb, PixelType::U8x3).map_err(|e| anyhow!("{e}"))?;
-    let mut dst = Image::new(dw, dh, PixelType::U8x3);
+    let src = TypedImageRef::<U8x3>::from_buffer(sw, sh, src_rgb).map_err(|e| anyhow!("{e}"))?;
+    let mut out = vec![0u8; dw as usize * dh as usize * 3];
+    let mut dst = TypedImage::<U8x3>::from_buffer(dw, dh, &mut out).map_err(|e| anyhow!("{e}"))?;
     let opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::CatmullRom));
     let mut resizer = Resizer::new();
-    resizer.resize(&src, &mut dst, Some(&opts)).map_err(|e| anyhow!("{e}"))?;
-    Ok(dst.into_vec())
+    resizer.resize_typed(&src, &mut dst, Some(&opts)).map_err(|e| anyhow!("{e}"))?;
+    Ok(out)
 }
 
 /// Encode an RGB8 buffer as JPEG using AVX2-accelerated `jpeg-encoder`.
