@@ -101,22 +101,35 @@ impl Client {
         *self.last.lock().unwrap() = Some(Instant::now());
         self.used.lock().unwrap().entry(resource.clone()).or_default().push_back(Instant::now());
 
-        let mut req = ureq::AgentBuilder::new().redirects(0).build().get(&format!("{BASE}/{path}/"))
-            .timeout(Duration::from_secs(30))
-            .set("User-Agent", AGENT)
-            .query("api_key", &key)
-            .query("format", "json");
-        for (k, v) in query {
-            req = req.query(k, v);
+        if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
         }
-        let body: Value = match req.call() {
-            Ok(r) => serde_json::from_str(&r.into_string()?)?,
-            Err(ureq::Error::Status(code, _)) => {
-                match code {
-                    401 => bail!("Comic Vine didn't accept the API key."),
-                    420 | 429 => bail!("Comic Vine says we're asking too often. It will continue later."),
-                    _ => bail!("Comic Vine answered {code}."),
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .user_agent(AGENT)
+            .build()?;
+        let mut params: Vec<(&str, &str)> = Vec::with_capacity(query.len() + 2);
+        params.push(("api_key", &key));
+        params.push(("format", "json"));
+        for (k, v) in query {
+            params.push((k, v.as_str()));
+        }
+        let url = reqwest::Url::parse_with_params(&format!("{BASE}/{path}/"), &params)?;
+        let resp = tauri::async_runtime::block_on(client.get(url).send());
+        let body: Value = match resp {
+            Ok(r) => {
+                let code = r.status().as_u16();
+                if !(200..300).contains(&code) {
+                    match code {
+                        401 => bail!("Comic Vine didn't accept the API key."),
+                        420 | 429 => bail!("Comic Vine says we're asking too often. It will continue later."),
+                        _ => bail!("Comic Vine answered {code}."),
+                    }
                 }
+                let text = tauri::async_runtime::block_on(r.text())
+                    .map_err(|_| anyhow!("Couldn't reach Comic Vine. Check your connection."))?;
+                serde_json::from_str(&text)?
             }
             Err(_) => bail!("Couldn't reach Comic Vine. Check your connection."),
         };

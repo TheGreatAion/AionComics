@@ -14,7 +14,7 @@ edition = "2024"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "aion_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -24,7 +24,7 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 unrar = "0.5.8"
 rar-reader = "0.1"
 crc32fast = "1.5.3"
@@ -39,7 +39,7 @@ tauri-plugin-dialog = "2.8.3"
 jpeg-decoder = { version = "0.3", default-features = false }
 zune-jpeg = "0.5"
 zune-core = "0.5"
-ureq = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 notify = "8.2.0"
 tauri-plugin-single-instance = "2.5.4"
 trash = "5.2.9"
@@ -51,23 +51,50 @@ http-body-util = "0.1"
 tokio = { version = "1", features = ["net", "sync", "time", "macros"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
-sha2 = "0.10"
+ring = "0.17"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 if-addrs = "0.13"
 getrandom = "0.2"
-tauri-plugin-updater = "2.14.1"
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-process = "2.4.0"
 # Pictures and files sent with a report.
-base64 = "0.22"
+base64 = "0.23"
 
 
-# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# Optimize for size by default, while keeping CPU-bound SIMD image and archive inner loops fast.
 [profile.release]
 codegen-units = 1
 lto = true
-opt-level = 3
+opt-level = "z"
 panic = "abort"
 strip = true
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.fast_image_resize]
+opt-level = 3
+[profile.release.package.jpeg-encoder]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.jpeg-decoder]
+opt-level = 2
+[profile.release.package.image-webp]
+opt-level = 2
+[profile.release.package.png]
+opt-level = 2
+[profile.release.package.fdeflate]
+opt-level = 2
+[profile.release.package.flate2]
+opt-level = 2
+[profile.release.package.zlib-rs]
+opt-level = 2
+[profile.release.package.lzma-rust2]
+opt-level = 2
+[profile.release.package.unrar_sys]
+opt-level = 2
+[profile.release.package.aion-thumb]
+opt-level = "z"
 
 # Image decoding, zip and unrar are painfully slow unoptimised; optimise deps even in dev.
 [profile.dev.package."*"]
