@@ -47,38 +47,63 @@ fn file(data_dir: &Path) -> PathBuf {
     data_dir.join("window.json")
 }
 
-/// Put the window back where it was, unless that screen has gone.
-pub fn restore(window: &WebviewWindow, data_dir: &Path) {
-    let saved = std::fs::read(file(data_dir)).ok().and_then(|b| serde_json::from_slice::<Place>(&b).ok());
-    if let Some(p) = saved.filter(|p| p.width > 0 && p.height > 0) {
-        let seen = window.available_monitors().unwrap_or_default().iter().any(|m| {
-            let (at, size) = (m.position(), m.size());
-            p.x + p.width as i32 - STILL_SEEN > at.x
-                && p.x + STILL_SEEN < at.x + size.width as i32
-                && p.y >= at.y - STILL_SEEN
-                && p.y + STILL_SEEN < at.y + size.height as i32
-        });
-        if seen {
-            // A window with no title bar of its own still has a hidden frame, which setting a size
-            // adds on, and not by the same amount each time. Ask, look, and ask again.
-            let (mut w, mut h) = (p.width as i64, p.height as i64);
-            for _ in 0..4 {
-                let _ = window.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
-                let Ok(got) = window.outer_size() else { break };
-                let (off_w, off_h) = (got.width as i64 - p.width as i64, got.height as i64 - p.height as i64);
-                if off_w == 0 && off_h == 0 {
-                    break;
-                }
-                (w, h) = (w - off_w, h - off_h);
-            }
-            let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
-            *NOW.lock().unwrap() = Some(Tracker { place: p, known: true, fresh: None });
-            if p.maximized {
-                let _ = window.maximize();
-            }
-        }
+/// Saved window placement translated into logical coordinates for `WebviewWindowBuilder` so the
+/// native window can be shown immediately at its saved size/position before WebView2 finishes booting.
+pub struct InitialPlacement {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+    phys: Place,
+}
+
+pub fn initial_placement(app: &tauri::AppHandle, data_dir: &Path) -> Option<InitialPlacement> {
+    let p = std::fs::read(file(data_dir))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Place>(&b).ok())
+        .filter(|p| p.width > 0 && p.height > 0)?;
+    let monitors = app.available_monitors().unwrap_or_default();
+    let monitor = monitors.iter().find(|m| {
+        let (at, size) = (m.position(), m.size());
+        p.x + p.width as i32 - STILL_SEEN > at.x
+            && p.x + STILL_SEEN < at.x + size.width as i32
+            && p.y >= at.y - STILL_SEEN
+            && p.y + STILL_SEEN < at.y + size.height as i32
+    })?;
+    let scale = monitor.scale_factor().max(1.0);
+    *NOW.lock().unwrap() = Some(Tracker { place: p, known: true, fresh: None });
+    Some(InitialPlacement {
+        x: p.x as f64 / scale,
+        y: p.y as f64 / scale,
+        width: p.width as f64 / scale,
+        height: p.height as f64 / scale,
+        maximized: p.maximized,
+        phys: p,
+    })
+}
+
+/// Fine-tune exact physical outer size on borderless Windows frames after creation, if needed.
+pub fn settle_physical(window: &WebviewWindow, initial: &InitialPlacement) {
+    if initial.maximized {
+        return;
     }
-    let _ = window.show();
+    let p = initial.phys;
+    let Ok(got) = window.outer_size() else { return };
+    if got.width == p.width && got.height == p.height {
+        return;
+    }
+    let (mut w, mut h) = (p.width as i64 - (got.width as i64 - p.width as i64), p.height as i64 - (got.height as i64 - p.height as i64));
+    for _ in 0..3 {
+        let _ = window.set_size(PhysicalSize::new(w.max(1) as u32, h.max(1) as u32));
+        let Ok(got) = window.outer_size() else { break };
+        let (off_w, off_h) = (got.width as i64 - p.width as i64, got.height as i64 - p.height as i64);
+        if off_w == 0 && off_h == 0 {
+            break;
+        }
+        (w, h) = (w - off_w, h - off_h);
+    }
+    let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
 }
 
 /// The window moved or changed size. Full screen and minimized aren't places to come back to.

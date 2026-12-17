@@ -9,6 +9,7 @@ import { remote, type Panel } from "$lib/api";
 import { nav, reader, type Route } from "$lib/state.svelte";
 import type { IconName } from "$lib/components/Icon.svelte";
 import { live } from "$lib/reader/live.svelte";
+import { earlyErrors, noteErrorEarly, reportShell } from "./boot.svelte";
 import "./report.css";
 
 export type Kind = "broke" | "crash" | "slow" | "pages" | "guided" | "library" | "details" | "hard" | "bugs" | "idea";
@@ -156,15 +157,17 @@ const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, 
 
 // ---------- what went wrong lately ----------
 
-const errors: { at: number; text: string }[] = [];
+const errors = earlyErrors;
 /** Remembers a problem the window ran into, for "Recent errors". Folders are taken out on the PC. */
-export function noteError(what: unknown) {
-  const text = what instanceof Error ? `${what.message}${what.stack ? ` | ${what.stack.split("\n").slice(0, 4).join(" | ")}` : ""}` : String(what);
-  if (!text.trim()) return;
-  errors.push({ at: Date.now(), text: text.slice(0, 600) });
-  if (errors.length > 30) errors.shift();
-}
+export const noteError = noteErrorEarly;
 export const recentErrors = () => errors.filter((e) => Date.now() - e.at < 3600_000);
+
+$effect.root(() => {
+  $effect(() => {
+    reportShell.hostNeeded = !!(rep.report || rep.thread || rep.crash || rep.news.length);
+    reportShell.unread = unreadReplies();
+  });
+});
 
 // ---------- where you are ----------
 
