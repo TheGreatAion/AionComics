@@ -168,30 +168,39 @@ fn scrub(v: &mut serde_json::Value, paths: &[(String, &'static str)]) {
     }
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(std::time::Duration::from_secs(10))
+fn http_client() -> Result<reqwest::Client, (bool, String)> {
+    if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    }
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(90))
-        .user_agent(&format!("AionComics/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("AionComics/{}", env!("CARGO_PKG_VERSION")))
         .build()
+        .map_err(|_| (true, "Couldn't reach the report service. Check the internet connection.".into()))
 }
 
 /// The service's answer, or why there wasn't one in plain words. `offline`: it couldn't be reached,
 /// or is busy or full for now (worth trying again later), rather than turned away for good.
-fn ask(req: ureq::Request, body: Option<&serde_json::Value>) -> Result<serde_json::Value, (bool, String)> {
-    let res = match body {
-        Some(b) => req.set("Content-Type", "application/json").send_string(&b.to_string()),
-        None => req.call(),
+fn ask(req: reqwest::RequestBuilder, body: Option<&serde_json::Value>) -> Result<serde_json::Value, (bool, String)> {
+    let req = match body {
+        Some(b) => req.header("Content-Type", "application/json").body(b.to_string()),
+        None => req,
     };
-    match res {
-        Ok(r) => r.into_string().ok().and_then(|s| serde_json::from_str(&s).ok()).ok_or((false, "The report service answered oddly.".to_string())),
-        Err(ureq::Error::Status(code, r)) => {
-            let said = r.into_string().ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| v["error"].as_str().map(String::from));
-            // Busy or full for now (429), or down (5xx): worth trying again later, like no internet.
-            Err((code == 429 || code >= 500, said.unwrap_or_else(|| format!("The report service turned it away ({code})."))))
-        }
-        Err(ureq::Error::Transport(_)) => Err((true, "Couldn't reach the report service. Check the internet connection.".into())),
+    let res = tauri::async_runtime::block_on(async {
+        let r = req.send().await.map_err(|_| (true, "Couldn't reach the report service. Check the internet connection.".to_string()))?;
+        let status = r.status().as_u16();
+        let text = r.text().await.unwrap_or_default();
+        Ok::<_, (bool, String)>((status, text))
+    })?;
+    let (code, text) = res;
+    if (200..300).contains(&code) {
+        serde_json::from_str(&text).map_err(|_| (false, "The report service answered oddly.".to_string()))
+    } else {
+        let said = serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from));
+        // Busy or full for now (429), or down (5xx): worth trying again later, like no internet.
+        Err((code == 429 || code >= 500, said.unwrap_or_else(|| format!("The report service turned it away ({code})."))))
     }
 }
 
@@ -540,7 +549,8 @@ fn send_one(state: &AppState, dir: &Path, mut report: serde_json::Value) -> CmdR
     body["attachments"] = with_files(&dir.join("files"), &report["payload"]["attachments"], &private_paths(state))?.into();
     body["app"] = env!("CARGO_PKG_VERSION").into();
     write_report(dir, &report)?;
-    match ask(agent().post(&format!("{url}/api/reports")), Some(&body)) {
+    let client = http_client().map_err(|(_, w)| w)?;
+    match ask(client.post(format!("{url}/api/reports")), Some(&body)) {
         Ok(got) => {
             report["remote"] = serde_json::json!({ "id": got["id"], "token": got["token"] });
             protect_token(&mut report)?;
@@ -602,7 +612,8 @@ pub(crate) fn report_refresh(state: State<Shared>, id: String) -> CmdResult<serd
     let mut report = read_report(&dir).ok_or("That report isn't here.")?;
     let url = bound_service(&report)?;
     let (rid, token) = remote_of(&report)?;
-    let got = ask(agent().get(&format!("{url}/api/reports/{rid}")).set("Authorization", &format!("Bearer {token}")), None).map_err(|(_, w)| w)?;
+    let client = http_client().map_err(|(_, w)| w)?;
+    let got = ask(client.get(format!("{url}/api/reports/{rid}")).header("Authorization", format!("Bearer {token}")), None).map_err(|(_, w)| w)?;
     report["server"] = got;
     write_report(&dir, &report)?;
     Ok(public_report(report))
@@ -617,8 +628,9 @@ pub(crate) fn report_reply(state: State<Shared>, id: String, text: String, files
     let (rid, token) = remote_of(&report)?;
     let paths = private_paths(&state);
     let body = serde_json::json!({ "text": scrub_text(&text, &paths), "attachments": with_files(&dir.join("files"), &files, &paths)? });
+    let client = http_client().map_err(|(_, w)| w)?;
     let got = ask(
-        agent().post(&format!("{url}/api/reports/{rid}/messages")).set("Authorization", &format!("Bearer {token}")),
+        client.post(format!("{url}/api/reports/{rid}/messages")).header("Authorization", format!("Bearer {token}")),
         Some(&body),
     )
     .map_err(|(_, w)| w)?;

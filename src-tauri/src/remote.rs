@@ -15,7 +15,7 @@ use hyper::{
 };
 use rusqlite::Connection;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+use ring::digest::{SHA256, digest as sha256_digest};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio_rustls::{TlsAcceptor, rustls};
 
@@ -43,6 +43,10 @@ struct Access {
     keys: VecDeque<([u8; 32], i64)>,
 }
 
+fn sha256(bytes: &[u8]) -> [u8; 32] {
+    sha256_digest(&SHA256, bytes).as_ref().try_into().unwrap()
+}
+
 fn random_bytes<const N: usize>() -> anyhow::Result<[u8; N]> {
     let mut b = [0; N];
     getrandom::getrandom(&mut b).map_err(|_| anyhow::anyhow!("Secure randomness isn't available."))?;
@@ -67,14 +71,14 @@ impl Access {
         if self.keys.len() >= 50 {
             self.keys.pop_front();
         }
-        self.keys.push_back((Sha256::digest(key.as_bytes()).into(), now + SESSION));
+        self.keys.push_back((sha256(key.as_bytes()), now + SESSION));
         self.pairing = None;
         Ok(key)
     }
 
     fn authenticated(&self, key: &str, now: i64) -> bool {
-        let digest = Sha256::digest(key.as_bytes());
-        self.keys.iter().any(|(hash, until)| *until > now && hash[..] == digest[..])
+        let digest = sha256(key.as_bytes());
+        self.keys.iter().any(|(hash, until)| *until > now && *hash == digest)
     }
 }
 
@@ -229,7 +233,7 @@ fn identity(dir: &std::path::Path, ip: Ipv4Addr) -> anyhow::Result<(TlsAcceptor,
         crate::secrets::save(&path, &serde_json::to_vec(&pair)?)?;
         pair
     };
-    let fingerprint = Sha256::digest(&cert)
+    let fingerprint = sha256(&cert)
         .iter()
         .map(|b| format!("{b:02X}"))
         .collect::<Vec<_>>()
@@ -395,8 +399,8 @@ async fn dispatch(
         return json(401, &"Type the code".into());
     }
     if path == "/api/logout" && post {
-        let digest = Sha256::digest(key.as_bytes());
-        access.lock().unwrap().keys.retain(|(hash, _)| hash[..] != digest[..]);
+        let digest = sha256(key.as_bytes());
+        access.lock().unwrap().keys.retain(|(hash, _)| *hash != digest);
         return cookie(json(200, &serde_json::json!({})), "", 0);
     }
     if path == "/api/hello" {
