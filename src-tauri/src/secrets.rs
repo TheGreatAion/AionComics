@@ -59,22 +59,27 @@ pub fn set_key(dir: &Path, key: &str) -> Result<()> {
 
 pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Result<Option<String>> {
     let path = dir.join("comicvine.dpapi");
-    if !restored
-        && !path.try_exists()?
-        && let Some(key) = crate::db::get_setting(conn, "cv_api_key")?
-    {
-        set_key(dir, &key)?;
+    let already_migrated = !restored
+        && crate::db::get_setting(conn, "secrets_migrated")?.as_deref() == Some("1");
+    if !already_migrated {
+        if !restored
+            && !path.try_exists()?
+            && let Some(key) = crate::db::get_setting(conn, "cv_api_key")?
+        {
+            set_key(dir, &key)?;
+        }
+        conn.execute(
+            "DELETE FROM settings WHERE key IN ('cv_api_key','remote_on','remote_keys','remote_code')",
+            [],
+        )?;
+        // Older versions stored raw HTTP errors in the queue.
+        conn.execute(
+            "UPDATE cv_queue SET last_error=NULL WHERE last_error IS NOT NULL AND
+            (instr(lower(last_error),'api_key')>0 OR instr(last_error,'://')>0)",
+            [],
+        )?;
+        crate::db::set_setting(conn, "secrets_migrated", "1")?;
     }
-    conn.execute(
-        "DELETE FROM settings WHERE key IN ('cv_api_key','remote_on','remote_keys','remote_code')",
-        [],
-    )?;
-    // Older versions stored raw HTTP errors in the queue.
-    conn.execute(
-        "UPDATE cv_queue SET last_error=NULL WHERE last_error IS NOT NULL AND
-        (instr(lower(last_error),'api_key')>0 OR instr(last_error,'://')>0)",
-        [],
-    )?;
     if !path.try_exists()? {
         return Ok(None);
     }

@@ -7,9 +7,9 @@
   import { chipText, files, fraction, headline } from "$lib/files.svelte";
   import { viewport, side, toggleSide } from "./SidePanel.svelte";
   import WindowControls from "./WindowControls.svelte";
-  import { unreadReplies } from "$lib/report/report.svelte";
+  import { reportShell } from "$lib/report/boot.svelte";
 
-  const replies = $derived(remote ? 0 : unreadReplies());
+  const replies = $derived(remote ? 0 : reportShell.unread);
 
   let scrolled = $state(false);
   const route = $derived(nav.current);

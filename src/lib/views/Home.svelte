@@ -19,12 +19,20 @@
   let shelves = $state.raw<Suggestion[]>([]);
 
   $effect(() => {
-    void lib.version;
+    const version = lib.version;
     loadHome().then((d) => {
       data = d;
       nav.restore();
     });
-    loadSuggestions().then((v) => (shelves = v)).catch(() => (shelves = []));
+    // Suggestions sit below the fold on Home; defer slightly on initial boot so first paint stays uncontended.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fetchShelves = () => loadSuggestions().then((v) => (shelves = v)).catch(() => (shelves = []));
+    if (version === 0) {
+      timer = setTimeout(fetchShelves, 150);
+    } else {
+      fetchShelves();
+    }
+    return () => clearTimeout(timer);
   });
   async function notInterested(s: Suggestion) {
     shelves = shelves.filter((x) => x.seriesId !== s.seriesId);
@@ -368,7 +376,7 @@
                   onclick={() => (d === 0 ? resume() : flip(d))}
                   oncontextmenu={(e) => bookMenu(e, c)}
                 >
-                  <Cover id={c.id} ratio={COVER_RATIO} width={fit.coverW} />
+                  <Cover id={c.id} ratio={COVER_RATIO} width={fit.coverW} eager={d <= BEHIND} />
                   <div class="leaf" style:width="{fit.h / ratioOf(c.id)}px">
                     {#if d <= BEHIND + 1 || flying.includes(c.id)}
                       <img
@@ -412,7 +420,7 @@
                   <span class="named">{c.name}</span><span class="fine">{c.seriesCount.toLocaleString()} series · {c.comicCount.toLocaleString()}</span>
                 </div>
                 <div class="fan" style:height="{fanH}px">
-                  {#each c.covers as id (id)}<Cover {id} width={Math.round(fanH * 0.65)} pages={null} />{/each}
+                  {#each c.covers as id (id)}<Cover {id} width={Math.round(fanH * 0.65)} pages={null} eager />{/each}
                 </div>
               </button>
               <button class="ico add pc-only" title="Add a series to {c.name}" aria-label="Add a series to {c.name}" onclick={(e) => addMenu(e, { collection: c.id, title: c.name })}>

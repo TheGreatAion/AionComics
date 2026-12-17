@@ -36,8 +36,8 @@ const PANELS_VERSION: i64 = 14;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Once, RwLock};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -45,7 +45,11 @@ use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Small pool of read-only WAL connections so concurrent UI reads never wait on writes or each other.
+/// Opens one connection initially and expands lazily up to `max` on demand.
 pub struct ReadPool {
+    path: PathBuf,
+    max: usize,
+    opened: AtomicUsize,
     conns: Mutex<Vec<Connection>>,
     avail: Condvar,
 }
@@ -72,12 +76,19 @@ impl Drop for ReadGuard<'_> {
 }
 
 impl ReadPool {
-    fn open(path: &Path, count: usize) -> anyhow::Result<Self> {
-        let mut conns = Vec::with_capacity(count);
-        for _ in 0..count {
+    fn open(path: &Path, initial: usize, max: usize) -> anyhow::Result<Self> {
+        let initial = initial.min(max).max(1);
+        let mut conns = Vec::with_capacity(max);
+        for _ in 0..initial {
             conns.push(db::open_readonly(path)?);
         }
-        Ok(Self { conns: Mutex::new(conns), avail: Condvar::new() })
+        Ok(Self {
+            path: path.to_path_buf(),
+            max,
+            opened: AtomicUsize::new(initial),
+            conns: Mutex::new(conns),
+            avail: Condvar::new(),
+        })
     }
 
     fn get(&self) -> ReadGuard<'_> {
@@ -85,6 +96,23 @@ impl ReadPool {
         loop {
             if let Some(conn) = conns.pop() {
                 return ReadGuard { pool: self, conn: Some(conn) };
+            }
+            let cur = self.opened.load(Ordering::Acquire);
+            if cur < self.max
+                && self
+                    .opened
+                    .compare_exchange(cur, cur + 1, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                drop(conns);
+                match db::open_readonly(&self.path) {
+                    Ok(conn) => return ReadGuard { pool: self, conn: Some(conn) },
+                    Err(_) => {
+                        self.opened.fetch_sub(1, Ordering::AcqRel);
+                        conns = self.conns.lock().unwrap();
+                        continue;
+                    }
+                }
             }
             conns = self.avail.wait(conns).unwrap();
         }
@@ -123,6 +151,11 @@ pub struct AppState {
     outside_panels: Mutex<std::collections::HashMap<(i64, i64), Vec<panels::Panel>>>,
     /// File jobs: adding, deleting, moving (see jobs.rs).
     jobs: jobs::Control,
+    /// Ensures unfinished-job recovery finishes once before any job listing or worker runs.
+    jobs_ready: Once,
+    /// Pre-computed initial boot payload prepared in parallel with WebView2 startup:
+    /// `None` = still computing, `Some(opt)` = ready (consumed once on first `boot` call).
+    boot_cache: (Mutex<Option<Option<commands::library::Boot>>>, Condvar),
     /// Cached `library_root` setting (None = not yet loaded), invalidated on `set_library_root`.
     root_cache: RwLock<Option<Option<PathBuf>>>,
     /// Cached `comics.rel_path` by book id, invalidated on scan/move/hide/replace.
@@ -176,8 +209,29 @@ impl AppState {
 
     pub(crate) fn invalidate_root(&self) {
         *self.root_cache.write().unwrap() = None;
+        *self.boot_cache.0.lock().unwrap() = Some(None);
+        self.boot_cache.1.notify_all();
         self.path_cache.write().unwrap().clear();
         self.archives.release_all();
+    }
+
+    pub(crate) fn ensure_jobs_recovered(&self) {
+        self.jobs_ready.call_once(|| {
+            let root = self.root();
+            let conn = self.conn.lock().unwrap();
+            // Only when no other AionComics window is working on files: its job isn't unfinished.
+            let lock = std::fs::File::options()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(self.data_dir.join("files.lock"));
+            if lock.as_ref().is_ok_and(|l| l.try_lock().is_ok())
+                && let Err(e) = jobs::recover(&conn, root.as_deref())
+            {
+                eprintln!("couldn't look over unfinished file jobs: {e}");
+            }
+            drop(lock);
+        });
     }
 
     pub(crate) fn invalidate_paths(&self) {
@@ -796,6 +850,16 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
     let st = || app.state::<Shared>();
     match cmd {
         "get_settings" => reader_settings(st()),
+        "boot" => {
+            let s = st();
+            let has_root = s.root().is_some();
+            let scanning = s.scanning.load(Ordering::SeqCst);
+            let conn = s.read();
+            let mut b = compute_boot(&conn, has_root, scanning, None).map_err(err)?;
+            b.test_home = false;
+            b.open_request = None;
+            out(Ok(b))
+        }
         "home" => out(home(st())),
         "nav" => out(nav(st())),
         "search" => out(search(st(), arg(a, "q")?)),
@@ -866,7 +930,110 @@ fn crash_log(data_dir: &Path) {
     }));
 }
 
+/// Predict the standard Tauri app data & cache directories so DB initialization can run in
+/// parallel with WebView2 startup. Verified against `app.path()` in `setup()`.
+fn predicted_dirs() -> Option<(PathBuf, PathBuf)> {
+    if let Some(home) = test_home() {
+        return Some((home.join("data"), home.join("cache")));
+    }
+    #[cfg(windows)]
+    {
+        let data = PathBuf::from(std::env::var_os("APPDATA")?).join("com.aion.comics");
+        let cache = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("com.aion.comics");
+        Some((data, cache))
+    }
+    #[cfg(not(windows))]
+    None
+}
+
+/// Build `AppState` quickly so window creation and WebView2 startup begin immediately, then
+/// warm `boot_cache` and migrate secrets on a background thread while WebView2 boots.
+fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
+    let thumbs_dir = cache_dir.join("thumbs");
+    // Archives inside dropped archives are looked into here.
+    let _ = intake::SCRATCH.set(cache_dir.join("bundles"));
+    std::fs::create_dir_all(&data_dir)?;
+    std::fs::create_dir_all(&thumbs_dir)?;
+    crash_log(&data_dir);
+    let db_path = data_dir.join("library.db");
+    // A backup you chose to restore goes in before anything opens the database.
+    let restored = match backup::apply_pending(&data_dir, &db_path) {
+        Ok(Some(name)) => {
+            eprintln!("restored backup {name}");
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            eprintln!("couldn't restore a backup: {e}");
+            false
+        }
+    };
+    let conn = db::open(&db_path)?;
+    let readers = ReadPool::open(&db_path, 1, 3)?;
+    let state: Shared = Arc::new(AppState {
+        data_dir: data_dir.clone(),
+        db_path,
+        conn: Mutex::new(conn),
+        readers,
+        thumbs_dir,
+        archives: archive::Archives::new(&cache_dir),
+        scanning: AtomicBool::new(false),
+        external: Mutex::new(Vec::new()),
+        comicvine: cv::Client::new(&cache_dir, None),
+        changes: intake::Changes::new(),
+        watcher: Mutex::new(None),
+        reading_info: AtomicBool::new(false),
+        last_page: std::sync::atomic::AtomicI64::new(0),
+        open_request: Mutex::new(comic_arg(std::env::args())),
+        warming: Mutex::new(None),
+        reading: Mutex::new(None),
+        health: Default::default(),
+        outside_panels: Mutex::new(std::collections::HashMap::new()),
+        jobs: Default::default(),
+        jobs_ready: Once::new(),
+        boot_cache: (Mutex::new(None), Condvar::new()),
+        root_cache: RwLock::new(None),
+        path_cache: RwLock::new(HashMap::new()),
+        ready_covers: RwLock::new(None),
+        ready_prints: RwLock::new(None),
+    });
+    // Pre-compute the initial Home/Nav boot payload and load Comic Vine DPAPI key in parallel
+    // with native window + WebView2 creation so neither blocks showing the window.
+    let warm = state.clone();
+    std::thread::spawn(move || {
+        let root = warm.root();
+        let boot = {
+            let r = warm.read();
+            compute_boot(&r, root.is_some(), false, None).ok()
+        };
+        {
+            let mut slot = warm.boot_cache.0.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(boot);
+            }
+            warm.boot_cache.1.notify_all();
+        }
+        let key = {
+            let conn = warm.conn.lock().unwrap();
+            secrets::migrate(&conn, &warm.data_dir, restored).ok().flatten()
+        };
+        if key.is_some() {
+            warm.comicvine.set_key(key);
+        }
+    });
+    Ok(state)
+}
+
 pub fn run() {
+    // Start opening SQLite and pre-computing the Home/Nav boot payload on a background thread
+    // while WebView2 initializes on the main thread.
+    let pre_init = predicted_dirs().map(|(d, c)| {
+        let (dc, cc) = (d.clone(), c.clone());
+        let handle = std::thread::spawn(move || init_state(dc, cc));
+        (d, c, handle)
+    });
+    let pre_init = Mutex::new(pre_init);
+
     let mut builder = tauri::Builder::default();
     // One AionComics at a time: opening a comic from Explorer while it runs opens it in that window.
     // (AION_MULTI_INSTANCE lets a test copy run beside it.)
@@ -901,141 +1068,123 @@ pub fn run() {
                 responder.respond(handle_image(&state, &request));
             });
         })
-        .setup(|app| {
+        .setup(move |app| {
             let (data_dir, cache_dir) = match test_home() {
                 Some(home) => (home.join("data"), home.join("cache")),
                 None => (app.path().app_data_dir()?, app.path().app_cache_dir()?),
             };
-            let thumbs_dir = cache_dir.join("thumbs");
-            // Archives inside dropped archives are looked into here.
-            let _ = intake::SCRATCH.set(cache_dir.join("bundles"));
-            intake::tidy_scratch();
-            std::fs::create_dir_all(&data_dir)?;
-            std::fs::create_dir_all(&thumbs_dir)?;
-            crash_log(&data_dir);
-            // Page previews used to be kept here with no limit; they're in the page cache now.
-            let _ = std::fs::remove_dir_all(thumbs_dir.join("pages"));
-            let db_path = data_dir.join("library.db");
-            // A backup you chose to restore goes in before anything opens the database.
-            let restored = match backup::apply_pending(&data_dir, &db_path) {
-                Ok(Some(name)) => { eprintln!("restored backup {name}"); true },
-                Ok(None) => false,
-                Err(e) => { eprintln!("couldn't restore a backup: {e}"); false },
+            let state: Shared = match pre_init.lock().unwrap().take() {
+                Some((pd, pc, handle)) if pd == data_dir && pc == cache_dir => match handle.join() {
+                    Ok(Ok(s)) => s,
+                    _ => init_state(data_dir.clone(), cache_dir.clone())?,
+                },
+                _ => init_state(data_dir.clone(), cache_dir.clone())?,
             };
-            let conn = db::open(&db_path)?;
-            let readers = ReadPool::open(&db_path, 3)?;
-            let cv_key = secrets::migrate(&conn, &data_dir, restored)?;
-            let state: Shared = Arc::new(AppState {
-                data_dir: data_dir.clone(),
-                db_path,
-                conn: Mutex::new(conn),
-                readers,
-                thumbs_dir,
-                archives: archive::Archives::new(&cache_dir),
-                scanning: AtomicBool::new(false),
-                external: Mutex::new(Vec::new()),
-                comicvine: cv::Client::new(&cache_dir, cv_key),
-                changes: intake::Changes::new(),
-                watcher: Mutex::new(None),
-                reading_info: AtomicBool::new(false),
-                last_page: std::sync::atomic::AtomicI64::new(0),
-                open_request: Mutex::new(comic_arg(std::env::args())),
-                warming: Mutex::new(None),
-                reading: Mutex::new(None),
-                health: Default::default(),
-                outside_panels: Mutex::new(std::collections::HashMap::new()),
-                jobs: Default::default(),
-                root_cache: RwLock::new(None),
-                path_cache: RwLock::new(HashMap::new()),
-                ready_covers: RwLock::new(None),
-                ready_prints: RwLock::new(None),
-            });
             app.manage(state.clone());
-            warm::panels_when_idle(&state);
-            // File jobs: what the window closed in the middle of waits for you, then the worker starts.
-            {
-                // Asked first: it takes the database lock itself.
-                let root = state.root();
-                let conn = state.conn.lock().unwrap();
-                // Only when no other AionComics window is working on files: its job isn't unfinished.
-                let lock = std::fs::File::options().create(true).truncate(false).write(true).open(state.data_dir.join("files.lock"));
-                if lock.as_ref().is_ok_and(|l| l.try_lock().is_ok())
-                    && let Err(e) = jobs::recover(&conn, root.as_deref()) {
-                    eprintln!("couldn't look over unfinished file jobs: {e}");
-                }
-                drop(lock);
+            // Create the main window visibly at its saved placement with its dark native background
+            // so the OS frame paints immediately (~40ms) while WebView2 initializes inside it.
+            let initial = window::initial_placement(app.handle(), &data_dir);
+            let mut wb = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+                .title("AionComics")
+                .min_inner_size(960.0, 600.0)
+                .decorations(false)
+                .shadow(true)
+                .background_color(tauri::window::Color(0x1a, 0x1b, 0x1d, 0xff))
+                .visible(true);
+            if let Some(ref p) = initial {
+                wb = wb.position(p.x, p.y).inner_size(p.width, p.height).maximized(p.maximized);
+            } else {
+                wb = wb.inner_size(1400.0, 900.0).center();
             }
-            jobs::start(app.handle().clone(), state.clone());
-            if let Some(w) = app.get_webview_window("main") {
-                window::restore(&w, &data_dir);
+            let main_win = wb.build()?;
+            if let Some(ref p) = initial {
+                window::settle_physical(&main_win, p);
             }
-            // Rescan a few seconds after the comics folder stops changing (a copy in progress keeps
-            // changing it). Changes during a scan wait for the next one.
-            watch_library(&state);
-            {
-                let (state, app) = (state.clone(), app.handle().clone());
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                    if state.changes.settled(4000) {
-                        // Not in the middle of a scan or a file job: once it's done.
-                        if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
-                            state.changes.touch();
-                        } else {
-                            start_scan(&app, &state);
+            // Start all non-UI background work off the main thread so the event loop and initial
+            // IPC/paint start immediately.
+            let (app_bg, state_bg, legacy_pages, legacy_thumb_pages) = (
+                app.handle().clone(),
+                state.clone(),
+                cache_dir.join("pages"),
+                state.thumbs_dir.join("pages"),
+            );
+            std::thread::spawn(move || {
+                // File jobs: recover unfinished jobs and start the worker immediately off the UI thread.
+                state_bg.ensure_jobs_recovered();
+                jobs::start(app_bg.clone(), state_bg.clone());
+
+                // Watch the comics folder off the main thread so a sleeping external drive never
+                // delays window startup.
+                watch_library(&state_bg);
+                {
+                    let (state, app) = (state_bg.clone(), app_bg.clone());
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        if state.changes.settled(4000) {
+                            // Not in the middle of a scan or a file job: once it's done.
+                            if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
+                                state.changes.touch();
+                            } else {
+                                start_scan(&app, &state);
+                            }
                         }
-                    }
-                });
-            }
-            // Comic Vine details (credits, characters, story arcs) trickle in on their own thread.
-            {
-                let (state, app) = (state.clone(), app.handle().clone());
-                std::thread::spawn(move || {
-                    cv::run_queue(&state.comicvine, &state.db_path, |comic_id, left| {
-                        let _ = app.emit("metadata-changed", serde_json::json!({ "comicId": comic_id, "left": left }));
                     });
-                });
-            }
-            // A copy of the database a day, on a connection of its own.
-            {
-                let state = state.clone();
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(STARTUP_QUIET);
-                    let dir = backup::dir(&state.data_dir);
-                    if backup::due(&dir, scan::now()) {
-                        match db::open(&state.db_path).and_then(|c| backup::make(&c, &dir, scan::now())) {
-                            Ok(b) => eprintln!("backed up to {}", b.name),
-                            Err(e) => eprintln!("backup failed: {e}"),
+                }
+
+                // Wait for the first screen to settle before starting scans, cleanup, backups, or
+                // Comic Vine background passes.
+                std::thread::sleep(STARTUP_QUIET);
+
+                intake::tidy_scratch();
+                archive::cleanup_stale_temp();
+                if legacy_thumb_pages.exists() {
+                    let _ = std::fs::remove_dir_all(&legacy_thumb_pages);
+                }
+                warm::panels_when_idle(&state_bg);
+
+                // Comic Vine details (credits, characters, story arcs) trickle in on their own thread.
+                {
+                    let (state, app) = (state_bg.clone(), app_bg.clone());
+                    std::thread::spawn(move || {
+                        cv::run_queue(&state.comicvine, &state.db_path, |comic_id, left| {
+                            let _ = app.emit("metadata-changed", serde_json::json!({ "comicId": comic_id, "left": left }));
+                        });
+                    });
+                }
+                // A copy of the database a day, on a connection of its own.
+                {
+                    let state = state_bg.clone();
+                    std::thread::spawn(move || loop {
+                        let dir = backup::dir(&state.data_dir);
+                        if backup::due(&dir, scan::now()) {
+                            match db::open(&state.db_path).and_then(|c| backup::make(&c, &dir, scan::now())) {
+                                Ok(b) => eprintln!("backed up to {}", b.name),
+                                Err(e) => eprintln!("backup failed: {e}"),
+                            }
                         }
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(3600) - STARTUP_QUIET);
-                });
-            }
-            // Your reading, sent to YACReader while it's closed, when that's on in Settings.
-            {
-                let state = state.clone();
-                std::thread::spawn(move || loop {
-                    std::thread::sleep(std::time::Duration::from_secs(20));
-                    send_to_yacreader(&state);
-                });
-            }
-            // Pick up anything added or moved since last launch, and remove any legacy disk page
-            // cache, once the first screen is up so startup never competes with them.
-            {
-                let (app, state, legacy_pages) = (app.handle().clone(), state.clone(), cache_dir.join("pages"));
-                std::thread::spawn(move || {
-                    std::thread::sleep(STARTUP_QUIET);
-                    shellthumb::ensure_registered();
-                    // Before the scan, which sets aside what it can't find (see missing.rs).
-                    if let Err(e) = missing::expire(&state.conn.lock().unwrap(), scan::now()) {
-                        eprintln!("couldn't let go of long-missing books: {e}");
-                    }
-                    start_scan(&app, &state);
-                    if legacy_pages.exists() {
-                        let _ = std::fs::remove_dir_all(&legacy_pages);
-                    }
-                    state.archives.prune_non_rar_listings();
-                });
-            }
+                        std::thread::sleep(std::time::Duration::from_secs(3600));
+                    });
+                }
+                // Your reading, sent to YACReader while it's closed, when that's on in Settings.
+                {
+                    let state = state_bg.clone();
+                    std::thread::spawn(move || loop {
+                        std::thread::sleep(std::time::Duration::from_secs(20));
+                        send_to_yacreader(&state);
+                    });
+                }
+
+                shellthumb::ensure_registered();
+                // Before the scan, which sets aside what it can't find (see missing.rs).
+                if let Err(e) = missing::expire(&state_bg.conn.lock().unwrap(), scan::now()) {
+                    eprintln!("couldn't let go of long-missing books: {e}");
+                }
+                start_scan(&app_bg, &state_bg);
+                if legacy_pages.exists() {
+                    let _ = std::fs::remove_dir_all(&legacy_pages);
+                }
+                state_bg.archives.prune_non_rar_listings();
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1045,6 +1194,7 @@ pub fn run() {
             commands::settings::backups,
             commands::settings::backup_now,
             commands::settings::restore_backup,
+            commands::library::boot,
             commands::library::home,
             commands::library::nav,
             commands::library::search,

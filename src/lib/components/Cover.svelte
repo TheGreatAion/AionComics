@@ -8,6 +8,7 @@
     ratio = null,
     width,
     pages,
+    eager = false,
   }: {
     id: number | null | undefined;
     ratio?: number | null;
@@ -18,6 +19,8 @@
      * its page count (null when that isn't known: a slim book). Left out, it's a flat picture.
      */
     pages?: number | null;
+    /** Fetch immediately without waiting for lazy-loading intersection checks (for above-the-fold Home covers). */
+    eager?: boolean;
   } = $props();
 
   let img = $state<HTMLImageElement>();
@@ -61,7 +64,7 @@
           bind:this={img}
           src={url!}
           alt=""
-          loading="lazy"
+          loading={eager ? "eager" : "lazy"}
           decoding="async"
           draggable="false"
           class:loaded

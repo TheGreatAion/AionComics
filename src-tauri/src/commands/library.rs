@@ -123,11 +123,11 @@ pub(crate) fn home(state: State<Shared>) -> CmdResult<Home> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Nav {
-    collections: Vec<db::CollectionSummary>,
+    pub(crate) collections: Vec<db::CollectionSummary>,
     /// How many things are on Want to read.
-    wanted: i64,
+    pub(crate) wanted: i64,
     /// The most recently added series across all libraries, for the side panel.
-    recently_added: Vec<db::SeriesSummary>,
+    pub(crate) recently_added: Vec<db::SeriesSummary>,
 }
 
 /// Everything the sidebar needs.
@@ -142,6 +142,60 @@ pub(crate) fn nav(state: State<Shared>) -> CmdResult<Nav> {
         })
     })()
     .map_err(err)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Boot {
+    pub(crate) home: Home,
+    pub(crate) nav: Nav,
+    pub(crate) has_root: bool,
+    pub(crate) scanning: bool,
+    pub(crate) story_arcs: bool,
+    pub(crate) test_home: bool,
+    pub(crate) open_request: Option<String>,
+}
+
+pub(crate) fn compute_boot(conn: &Connection, has_root: bool, scanning: bool, open_request: Option<String>) -> anyhow::Result<Boot> {
+    let now = scan::now();
+    Ok(Boot {
+        home: Home {
+            continue_reading: db::continue_reading(conn, now, 24)?,
+            pick_up_again: db::pick_up_again(conn, now, 24)?,
+        },
+        nav: Nav {
+            collections: db::collections(conn)?,
+            wanted: db::want_count(conn)?,
+            recently_added: db::recently_added_series(conn, 8)?,
+        },
+        has_root,
+        scanning,
+        story_arcs: cv::arcs_on(conn),
+        test_home: test_home().is_some(),
+        open_request,
+    })
+}
+
+/// Combined first-paint payload, served straight from the pre-warmed startup cache when available.
+#[tauri::command(async)]
+pub(crate) fn boot(state: State<Shared>) -> CmdResult<Boot> {
+    let pre = {
+        let mut slot = state.boot_cache.0.lock().unwrap();
+        while slot.is_none() {
+            slot = state.boot_cache.1.wait(slot).unwrap();
+        }
+        slot.as_mut().and_then(Option::take)
+    };
+    if let Some(mut pre) = pre {
+        pre.scanning = state.scanning.load(Ordering::SeqCst);
+        pre.open_request = state.open_request.lock().unwrap().take();
+        return Ok(pre);
+    }
+    let has_root = state.root().is_some();
+    let scanning = state.scanning.load(Ordering::SeqCst);
+    let open_request = state.open_request.lock().unwrap().take();
+    let conn = state.read();
+    compute_boot(&conn, has_root, scanning, open_request).map_err(err)
 }
 
 #[tauri::command(async)]

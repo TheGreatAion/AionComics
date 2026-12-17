@@ -185,6 +185,16 @@ export interface NavInfo {
   recentlyAdded: SeriesSummary[];
 }
 
+export interface BootInfo {
+  home: Home;
+  nav: NavInfo;
+  hasRoot: boolean;
+  scanning: boolean;
+  storyArcs: boolean;
+  testHome: boolean;
+  openRequest: string | null;
+}
+
 /** Your Want to read list, the last put on first; `seriesAt` and `booksAt` say when each went on. */
 export interface WantList {
   series: SeriesSummary[];
@@ -757,6 +767,7 @@ export const api = {
   backupNow: () => call<Backup>("backup_now"),
   /** Backs up today's state, then restarts AionComics with the chosen backup in place. */
   restoreBackup: (name: string) => call<void>("restore_backup", { name }),
+  boot: () => call<BootInfo>("boot"),
   home: () => call<Home>("home"),
   nav: () => call<NavInfo>("nav"),
   search: (q: string) => call<SearchHits>("search", { q }),

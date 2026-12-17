@@ -1,4 +1,4 @@
-import { api, remote, type CollectionSummary, type Home, type ReadState, type SeriesSummary, type Suggestion } from "./api";
+import { api, remote, type BootInfo, type CollectionSummary, type Home, type ReadState, type SeriesSummary, type Suggestion } from "./api";
 import type { IconName } from "./components/Icon.svelte";
 
 export type Route =
@@ -79,6 +79,24 @@ export const lib = $state({
 /** Features in Settings' Beta section, as last saved. */
 export const beta = $state({ storyArcs: false });
 
+let bootReq: Promise<BootInfo | null> | null = null;
+let bootStarted = false;
+
+/** Single startup payload, reusing the early IPC kicked off in `app.html` when available. */
+export function loadBoot(): Promise<BootInfo | null> {
+  if (!bootStarted) {
+    bootStarted = true;
+    const w = typeof window !== "undefined" ? (window as unknown as { __aionBoot?: Promise<BootInfo | null> }) : null;
+    if (w?.__aionBoot) {
+      bootReq = w.__aionBoot;
+      delete w.__aionBoot;
+    } else if (!remote) {
+      bootReq = api.boot().catch(() => null);
+    }
+  }
+  return bootReq ?? Promise.resolve(null);
+}
+
 let homeVersion = -1;
 let homeReq: Promise<Home> | null = null;
 let sugVersion = -1;
@@ -90,7 +108,11 @@ export function loadHome(): Promise<Home> {
   const version = lib.version;
   if (homeVersion === version && homeReq) return homeReq;
   homeVersion = version;
-  const req = api.home().then((h) => {
+  const req = (
+    version === 0 && !remote
+      ? loadBoot().then((b) => (b ? b.home : api.home()))
+      : api.home()
+  ).then((h) => {
     if (homeVersion === version) lib.home = h;
     return h;
   });
