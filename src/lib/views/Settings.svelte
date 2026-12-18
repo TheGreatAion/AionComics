@@ -11,7 +11,7 @@
   import { chord, loadOverrides, pretty, saveOverrides } from "$lib/reader/keys";
   import { FIT_LABEL } from "$lib/reader/ctl.svelte";
   import { prefs, savePrefs, type Prefs } from "$lib/reader/prefs.svelte";
-  import { beta, lib, nav } from "$lib/state.svelte";
+  import { beta, lib, nav, sheets } from "$lib/state.svelte";
   import { setTheme, theme, type ThemeChoice } from "$lib/theme.svelte";
   import { install, look as lookForUpdate, setAuto, shortVersion, updates } from "$lib/updates.svelte";
   import HelpSection from "$lib/report/HelpSection.svelte";
@@ -270,12 +270,6 @@
       error = String(e);
     }
   }
-  function setLayout(key: string) {
-    if (!s || s.layout === key || lib.scanning) return;
-    s.layout = key as typeof s.layout;
-    lib.scanning = true;
-    api.setLayout(key);
-  }
   function rescan() {
     lib.scanning = true;
     lib.notice = "";
@@ -529,17 +523,8 @@
             {#if error}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
             {#if lib.notice}<p class="err"><Icon name="alert" size={14} />{lib.notice}</p>{/if}
             <div class="row">
-              <div class="lbl">Folders in your comics folder<small>Only changes how they show here. Nothing is moved.</small></div>
-              {@render choice(
-                [
-                  { key: "auto", label: "Work it out" },
-                  { key: "libraries", label: "Libraries" },
-                  { key: "series", label: "Series" },
-                ] as const,
-                s.layout,
-                setLayout,
-                "Folders in your comics folder",
-              )}
+              <div class="lbl">Folder organization<small>{s.organized ? "Choose how individual folders appear in your library." : "Preview nested series, groups and folders of pages before switching."} Nothing is moved.</small></div>
+              <button class="btn" disabled={!s.libraryRoot || lib.scanning} onclick={() => (sheets.folders = { initial: s!.layout })}>Review folders</button>
             </div>
             {#if hiddenItems.length}
               <div class="row open">

@@ -66,7 +66,7 @@
       {#each shown as s (s.id)}
         <button class="opt" class:on={picked?.id === s.id} onclick={() => ((picked = s), (newName = null))}>
           <span class="cov">{#if s.coverId}<img src={coverUrl(s.coverId)} alt="" loading="lazy" decoding="async" />{/if}</span>
-          <span class="nm">{s.name}</span>
+          <span class="nm">{s.name}{#if s.group}<small>{s.group.replaceAll("/", " › ")}</small>{/if}</span>
           <span class="n">{s.count} {s.count === 1 ? "book" : "books"}{s.id === here ? " · where they are now" : ""}</span>
         </button>
       {/each}

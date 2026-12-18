@@ -1,11 +1,11 @@
 // Shared bits for driving the test copy over its debug port.
 import { writeFileSync, mkdirSync } from "node:fs";
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function connect(outDir) {
+export async function connect(outDir, port = 9333) {
   mkdirSync(outDir, { recursive: true });
   let targets = [];
   for (let i = 0; i < 40; i++) {
-    try { targets = await (await fetch("http://127.0.0.1:9333/json")).json(); if (targets.some((t) => t.type === "page" && /tauri\.localhost/.test(t.url))) break; } catch {}
+    try { targets = await (await fetch("http://127.0.0.1:" + port + "/json")).json(); if (targets.some((t) => t.type === "page" && /tauri\.localhost/.test(t.url))) break; } catch {}
     await wait(1000);
   }
   const t = targets.find((t) => t.type === "page");

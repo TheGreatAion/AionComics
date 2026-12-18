@@ -16,6 +16,8 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use crate::archive::EXTENSIONS;
+pub mod organization;
+use organization::Rules;
 
 #[derive(Serialize, Clone, Default)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +33,11 @@ pub struct ScanStats {
     pub kept_missing: i64,
     /// Missing books whose files turned up again, back with everything kept about them.
     pub back: i64,
+    pub suggestions: usize,
+    #[serde(skip)]
+    pub refresh: Vec<i64>,
+    #[serde(skip)]
+    pub ignored: Vec<i64>,
 }
 
 pub fn now() -> i64 {
@@ -72,7 +79,13 @@ struct Raw {
     mtime: i64,
 }
 
-fn walk(root: &Path) -> Vec<Raw> {
+fn walk(root: &Path, include_pages: bool) -> Vec<Raw> {
+    // Keep only direct, visible pages of leaf directories. A cover beside
+    // archives or a series' subfolders must never turn into another book.
+    #[derive(Default)]
+    struct Pages { count: usize, bytes: i64, stamp: u64, numbered: bool }
+    let mut dirs = HashSet::new();
+    let mut folders = HashMap::<std::path::PathBuf, Pages>::new();
     let mut out = Vec::new();
     let walker = WalkDir::new(root)
         .min_depth(1)
@@ -80,6 +93,9 @@ fn walk(root: &Path) -> Vec<Raw> {
         .filter_entry(|e| !not_comics(&e.file_name().to_string_lossy()));
     for e in walker.filter_map(|e| e.ok()) {
         if !e.file_type().is_file() {
+            if include_pages && e.file_type().is_dir() {
+                dirs.insert(e.path().parent().unwrap().to_path_buf());
+            }
             continue;
         }
         let ext = e
@@ -88,8 +104,21 @@ fn walk(root: &Path) -> Vec<Raw> {
             .map(|x| x.to_string_lossy().to_ascii_lowercase())
             .unwrap_or_default();
         if !EXTENSIONS.contains(&ext.as_str()) {
+            if include_pages && e.depth() > 1 && crate::archive::is_image(&e.file_name().to_string_lossy()) {
+                use std::hash::{Hash, Hasher};
+                let name = e.file_name().to_string_lossy();
+                let group = folders.entry(e.path().parent().unwrap().to_path_buf()).or_default();
+                let Ok(meta) = e.metadata() else { continue };
+                group.count += 1;
+                group.bytes += meta.len() as i64;
+                group.numbered |= name.chars().any(|c| c.is_ascii_digit());
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (name, meta.len(), meta.modified().ok()).hash(&mut h);
+                group.stamp ^= h.finish();
+            }
             continue;
         }
+        if include_pages { dirs.insert(e.path().parent().unwrap().to_path_buf()); }
         let Ok(rel) = e.path().strip_prefix(root) else { continue };
         let parts: Vec<String> = rel
             .components()
@@ -104,11 +133,20 @@ fn walk(root: &Path) -> Vec<Raw> {
             .unwrap_or(0);
         out.push(Raw { parts, size: meta.map(|m| m.len() as i64).unwrap_or(0), mtime });
     }
+    for (path, pages) in folders {
+        if dirs.contains(&path) || pages.count == 0 || (!pages.numbered && pages.count < 3) || crate::intake::is_comic(&path) { continue; }
+        let Ok(rel) = path.strip_prefix(root) else { continue };
+        let parts = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        // Negative stamps distinguish a page set from a file's Unix timestamp.
+        out.push(Raw { parts, size: pages.bytes, mtime: (pages.stamp as i64) | i64::MIN });
+    }
+    if include_pages { out.sort_unstable_by(|a,b| a.parts.cmp(&b.parts)); }
     out
 }
 
 /// How the folders at the top of the comics folder are read.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Layout {
     /// Worked out folder by folder.
     Auto,
@@ -139,7 +177,7 @@ struct Top<'a> {
 /// The name of the series a top folder is, when it's a series rather than a library. It is when its
 /// subfolders only number it ("Saga / Vol 1"), or its books are named after it, only by number, or
 /// all alike. Comics in folders with names of their own make it a library.
-fn top_series(name: &str, top: &Top, layout: Layout) -> Option<String> {
+fn top_series(name: &str, top: &Top, layout: Layout, smart: bool) -> Option<String> {
     use crate::intake::{norm, says_nothing, series_guess};
     match layout {
         Layout::Libraries => return None,
@@ -149,21 +187,28 @@ fn top_series(name: &str, top: &Top, layout: Layout) -> Option<String> {
     if !top.subs.is_empty() {
         return top.subs.iter().all(|s| says_nothing(s)).then(|| name.trim().to_string());
     }
+    let series_guess = if smart { series_guess } else { crate::intake::legacy_guess };
     let guesses: Vec<String> = top.loose.iter().map(|f| series_guess(f)).collect();
+    if smart && guesses.iter().filter_map(|g| year_for(g)).collect::<HashSet<_>>().len() > 1 {
+        return None;
+    }
     let folder = norm(name);
     let fits = |g: &String| says_nothing(g) || norm(g) == folder || norm(g).starts_with(&format!("{folder} "));
     if guesses.iter().all(fits) {
         return Some(name.trim().to_string());
     }
-    let alike = guesses.len() >= 2 && guesses.iter().all(|g| norm(g) == norm(&guesses[0]));
+    let key = if smart { crate::intake::series_key } else { norm };
+    let alike = guesses.len() >= 2 && guesses.iter().all(|g| key(g) == key(&guesses[0]));
     alike.then(|| guesses[0].clone())
 }
 
 /// Which series each loose book in a folder belongs to: (name, the series' place in the comics
 /// folder). Books that share a name are one series, and join a series folder beside them of that
 /// name; the place is where a folder for it would be. A book on its own is a series of one.
-fn group_loose(prefix: &str, files: &[&str], beside: &HashMap<String, (String, String)>) -> HashMap<String, (String, String)> {
+fn group_loose(prefix: &str, files: &[&str], beside: &HashMap<String, (String, String)>, smart: bool) -> HashMap<String, (String, String)> {
     use crate::intake::{norm, safe_folder, says_nothing, series_guess};
+    let series_guess = if smart { series_guess } else { crate::intake::legacy_guess };
+    let norm = if smart { crate::intake::series_key } else { norm };
     let place = |name: &str| if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
     let guesses: Vec<(&str, String)> = files.iter().map(|f| (*f, series_guess(f))).collect();
     let mut first: HashMap<String, (&str, usize)> = HashMap::new();
@@ -174,12 +219,15 @@ fn group_loose(prefix: &str, files: &[&str], beside: &HashMap<String, (String, S
     for (file, g) in &guesses {
         let key = norm(g);
         let (name, n) = first[&key];
-        let series = match beside.get(&key) {
+        let dated = smart.then(|| year_for(file)).flatten().map(|year| format!("{} ({year})", crate::intake::norm(g)));
+        let sibling = dated.as_ref().and_then(|k| beside.get(k)).or_else(|| beside.get(&key));
+        let series = match sibling {
             Some(home) if !key.is_empty() => home.clone(),
             _ if n >= 2 && !says_nothing(g) && !safe_folder(name).is_empty() => (name.to_string(), place(&safe_folder(name))),
             _ => {
                 let stem = Path::new(file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| file.to_string());
-                (clean_name(&stem), place(file))
+                let name = if smart && year_for(g).is_some() { g.clone() } else { clean_name(&stem) };
+                (name, place(file))
             }
         };
         out.insert(file.to_string(), series);
@@ -205,7 +253,7 @@ fn lay_out(raw: Vec<Raw>, home: &str, layout: Layout) -> Vec<Found> {
         }
     }
     let series_tops: HashMap<&str, String> =
-        tops.iter().filter_map(|(name, top)| top_series(name, top, layout).map(|s| (*name, s))).collect();
+        tops.iter().filter_map(|(name, top)| top_series(name, top, layout, false).map(|s| (*name, s))).collect();
     // A library of the same name is its own folder: the top's library says which it is.
     let clash = tops.keys().any(|t| !series_tops.contains_key(t) && t.eq_ignore_ascii_case(home));
     let home = if clash { format!("{home} (main folder)") } else { home.to_string() };
@@ -215,13 +263,13 @@ fn lay_out(raw: Vec<Raw>, home: &str, layout: Layout) -> Vec<Found> {
         root_beside.insert(crate::intake::norm(folder), (name.clone(), folder.to_string()));
         root_beside.insert(crate::intake::norm(name), (name.clone(), folder.to_string()));
     }
-    let loose_at_root = group_loose("", &at_root, &root_beside);
+    let loose_at_root = group_loose("", &at_root, &root_beside, false);
     let loose_in: HashMap<&str, HashMap<String, (String, String)>> = tops
         .iter()
         .filter(|(name, _)| !series_tops.contains_key(*name))
         .map(|(name, top)| {
             let beside = top.subs.iter().map(|s| (crate::intake::norm(s), (s.trim().to_string(), format!("{name}/{s}")))).collect();
-            (*name, group_loose(name, &top.loose, &beside))
+            (*name, group_loose(name, &top.loose, &beside, false))
         })
         .collect();
 
@@ -301,12 +349,19 @@ fn trim_num(n: &str) -> String {
     }
 }
 
+pub(crate) fn stem(file: &str) -> &str {
+    if crate::intake::is_comic(Path::new(file)) {
+        file.rsplit_once('.').map_or(file, |(s, _)| s)
+    } else { file }
+}
+
 fn label_for(file_name: &str, series: &str, is_manga: bool) -> String {
-    let stem = Path::new(file_name)
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let clean = clean_name(&stem);
+    let clean = clean_name(stem(file_name));
+    if let Some(n) = crate::editions::chapter_number(&clean) {
+        return crate::editions::label("chapter", Some(n), "");
+    }
+    static OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s+of\s+\d+\s*$").unwrap());
+    let clean = OF.replace(&clean,"").into_owned();
     if let Some(v) = VOLUME.captures(&clean).map(|c| trim_num(&c[1])) {
         return format!("Vol. {v}");
     }
@@ -330,30 +385,21 @@ pub(crate) fn year_for(file_name: &str) -> Option<String> {
 // ---------- scan ----------
 
 pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
-    let started = std::time::Instant::now();
-    // A disconnected or sleeping drive looks exactly like an empty library. Never act on that:
-    // the database holds reading progress, bookmarks, panel edits and metadata for every book.
-    if !root.is_dir() {
-        anyhow::bail!("Your library folder ({}) isn't available. Is the drive connected?", root.display());
-    }
     let layout = Layout::parse(crate::db::get_setting(conn, Layout::SETTING)?.as_deref());
-    let home = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Library".to_string());
-    // A new comics folder is taken as it is: what was hidden in the old one means nothing here.
+    let rules = Rules::read(conn)?;
+    scan_with(conn, root, layout, rules, None)
+}
+
+pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Option<Rules>, token: Option<&str>) -> Result<ScanStats> {
+    let started = std::time::Instant::now();
     let new_root = crate::db::get_setting(conn, NEW_ROOT)?.is_some();
-    if new_root {
-        conn.execute_batch("DELETE FROM hidden; DELETE FROM hidden_reading;")?;
+    let plan = organization::build(conn, root, layout, rules.as_ref(), new_root)?;
+    if let Some(token) = token {
+        let preview = plan.preview(conn, root, layout, rules.clone().unwrap_or_default())?;
+        anyhow::ensure!(token == preview.token, "The library changed. Preview the folders again before applying.");
     }
-    // What you've hidden is passed over: a file, or everything in a folder.
-    let hidden: Vec<String> =
-        conn.prepare("SELECT rel_path FROM hidden")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
-    let mut raw = walk(root);
-    // Before those are passed over: a folder of only hidden books isn't empty.
-    let empties = empty_libraries(root, &raw, layout, &hidden);
-    raw.retain(|r| {
-        let rel = r.parts.join("/");
-        !hidden.iter().any(|h| rel == *h || rel.starts_with(&format!("{h}/")))
-    });
-    let found = lay_out(raw, &home, layout);
+    let suggestions = plan.suggestions();
+    let organization::Plan { found, empties, .. } = plan;
 
     // Load current library state once in memory so an unchanged rescan performs zero writes
     // and changed rescans touch only rows that actually differed.
@@ -362,7 +408,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
             .collect::<rusqlite::Result<_>>()?
     };
-    let existing_series: HashMap<String, (i64, i64, String, Option<String>)> = {
+    let mut existing_series: HashMap<String, (i64, i64, String, Option<String>)> = {
         let mut st = conn.prepare("SELECT rel_path, id, collection_id, name, reading FROM series")?;
         st.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
             .collect::<rusqlite::Result<_>>()?
@@ -396,10 +442,13 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
     };
 
     let known = existing_comics.len() as i64;
-    if found.is_empty() && known > 0 && !new_root {
+    let ignored: HashSet<i64> = existing_comics.iter()
+        .filter(|(path, _)| !new_root && rules.as_ref().is_some_and(|r| r.ignored(path)))
+        .map(|(_, book)| book.id).collect();
+    if found.is_empty() && known > ignored.len() as i64 && !new_root {
         anyhow::bail!("No comics were found in {}. Nothing was changed.", root.display());
     }
-    let mut stats = ScanStats::default();
+    let mut stats = ScanStats { suggestions, ..ScanStats::default() };
     let highest: i64 = crate::db::get_setting(conn, HIGHEST_BOOK)?.and_then(|v| v.parse().ok()).unwrap_or(0);
     let max_book_id = existing_comics.values().map(|c| c.id).max().unwrap_or(0);
     let mut next_book = highest.max(max_book_id) + 1;
@@ -413,7 +462,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
     let mut next_series = highest_series.max(max_series_id) + 1;
 
     // Fast path: nothing on disk changed since the last scan, so skip the write transaction entirely.
-    if !new_root
+    if !new_root && token.is_none() && ignored.is_empty()
         && found.len() == existing_comics.len()
         && highest >= max_book_id
         && highest_series >= max_series_id
@@ -423,7 +472,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         let mut used_series: HashSet<i64> = HashSet::with_capacity(existing_series.len());
         let mut all_match = true;
         for f in &found {
-            let manga = f.collection.eq_ignore_ascii_case("manga");
+            let manga = f.collection.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("manga"));
             let Some(&(col_id, c_manga, c_top, _)) = existing_cols.get(&f.collection) else {
                 all_match = false;
                 break;
@@ -480,10 +529,45 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
     }
 
     let tx = conn.transaction()?;
+    if new_root {
+        tx.execute_batch("DELETE FROM hidden; DELETE FROM hidden_reading;")?;
+    }
+    if token.is_some() {
+        rules.as_ref().unwrap().save(&tx)?;
+        crate::db::set_setting(&tx, Layout::SETTING, serde_json::to_value(layout)?.as_str().unwrap())?;
+    }
+    if !ignored.is_empty() {
+        crate::missing::set_aside(&tx, &ignored.iter().copied().collect::<Vec<_>>(), "ignored", now())?;
+        stats.ignored.extend(&ignored);
+        let active: HashSet<_> = existing_comics.values().filter(|book| !ignored.contains(&book.id)).map(|book| book.series_id).collect();
+        existing_series.retain(|_, (id, ..)| active.contains(id));
+    }
+    // A change of layout may give the same series a different folder. Keep
+    // its ID only for a one-to-one mapping, never guess across splits/merges.
+    if rules.is_some() && !new_root {
+        let mut destinations = HashMap::<i64, HashSet<&str>>::new();
+        let mut origins = HashMap::<&str, HashSet<i64>>::new();
+        for f in &found {
+            if let Some(old) = existing_comics.get(&f.rel) {
+                destinations.entry(old.series_id).or_default().insert(&f.series_rel);
+                origins.entry(&f.series_rel).or_default().insert(old.series_id);
+            }
+        }
+        let keys: HashMap<_,_> = existing_series.iter().map(|(path,(id,..))| (*id,path.clone())).collect();
+        for (id, paths) in destinations {
+            let Some(old) = keys.get(&id) else { continue };
+            if paths.len() != 1 || origins.contains_key(old.as_str()) { continue; }
+            let path = *paths.iter().next().unwrap();
+            if origins[path].len() != 1 || existing_series.contains_key(path) { continue; }
+            let entry = existing_series.remove(old).unwrap();
+            tx.execute("UPDATE series SET rel_path=?1 WHERE id=?2", params![path,id])?;
+            existing_series.insert(path.to_owned(), entry);
+        }
+    }
     let mut seen_ids: HashSet<i64> = HashSet::with_capacity(found.len());
     let mut touched_meta: Vec<i64> = Vec::new();
     let mut sort_dirty = false;
-    let mut structure_dirty = new_root;
+    let mut structure_dirty = new_root || !ignored.is_empty();
     let seen_cols_len = {
         let mut ins_col = tx.prepare(
             "INSERT INTO collections(name, is_manga, at_top) VALUES(?1, ?2, ?3)
@@ -517,7 +601,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         let mut by_name: HashMap<(String, i64), Option<i64>> = HashMap::new();
         let mut by_date: HashMap<(i64, i64), Option<i64>> = HashMap::new();
         for (rel, ec) in &existing_comics {
-            if here.contains(rel.as_str()) {
+            if here.contains(rel.as_str()) || ignored.contains(&ec.id) {
                 continue;
             }
             let (size, mtime) = (ec.size.unwrap_or(0), ec.mtime.unwrap_or(0));
@@ -529,6 +613,8 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
         let mut claimed: HashSet<i64> = HashSet::new();
         // Missing books, by size, for a file that turns up to be known again (see missing.rs).
         let missing = crate::missing::candidates(&tx)?;
+        let restored: HashMap<String,i64> = tx.prepare("SELECT rel_path,id FROM missing WHERE reason='ignored'")?
+            .query_map([], |r| Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
         let mut back: HashSet<i64> = HashSet::new();
         let mut was_hidden = tx.prepare("DELETE FROM hidden_reading WHERE rel_path=?1 RETURNING current_page, read, last_read_at")?;
 
@@ -539,7 +625,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
             let (col_id, is_manga) = match col_ids.get(&f.collection) {
                 Some(v) => *v,
                 None => {
-                    let manga = f.collection.eq_ignore_ascii_case("manga");
+                    let manga = f.collection.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case("manga"));
                     let (id, reading) = match existing_cols.get(&f.collection) {
                         Some((id, c_manga, c_top, reading)) if *c_manga == manga && *c_top == f.at_top => (*id, reading.clone()),
                         _ => {
@@ -561,7 +647,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                         _ => {
                             structure_dirty = true;
                             // A missing series coming back takes its old row and number.
-                            crate::missing::series_back(&tx, &f.series_rel)?;
+                            crate::missing::series_back(&tx, &f.series_rel, col_id)?;
                             let s: (i64, Option<String>) =
                                 ins_series.query_row(params![next_series, col_id, f.series, f.series_rel], |r| Ok((r.get(0)?, r.get(1)?)))?;
                             if s.0 >= next_series {
@@ -590,11 +676,24 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                             sort_dirty = true;
                             structure_dirty = true;
                         }
+                        if f.mtime < 0 && ec.mtime != Some(f.mtime) {
+                            tx.execute("UPDATE comics SET num_pages=NULL, cover_color=NULL, cover_ratio=NULL, tall=NULL WHERE id=?1", [ec.id])?;
+                            stats.refresh.push(ec.id);
+                        }
                         update_file.execute(params![ec.id, series_id, f.section, f.file_name, f.size, f.mtime])?;
                         touched_meta.push(ec.id);
                     }
                 }
                 // Moved or renamed: the same, at its new place.
+                None if let Some(&id) = restored.get(&f.rel).filter(|_| !new_root) => {
+                    crate::missing::book_back(&tx, id, &f.rel, series_id)?;
+                    update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
+                    seen_ids.insert(id);
+                    touched_meta.push(id);
+                    stats.back += 1;
+                    sort_dirty = true;
+                    structure_dirty = true;
+                }
                 None if let Some(id) = by_name
                     .get(&(f.file_name.clone(), f.size))
                     .copied()
@@ -630,7 +729,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
                     seen_ids.insert(id);
                     sort_dirty = true;
                     structure_dirty = true;
-                    insert.execute(params![id, series_id, f.section, f.rel, f.file_name, f.size, f.mtime, f.mtime.max(1)])?;
+                    insert.execute(params![id, series_id, f.section, f.rel, f.file_name, f.size, f.mtime, if f.mtime < 0 { now() } else { f.mtime.max(1) }])?;
                     stats.added += 1;
                     let label = label_for(&f.file_name, &f.series, is_manga);
                     let year = year_for(&f.file_name);
@@ -670,7 +769,7 @@ pub fn scan(conn: &mut Connection, root: &Path) -> Result<ScanStats> {
     }
     // Losing more than a third of the library in one scan means a folder or drive dropped out, not
     // that you deleted that much. Keep those books until they're really gone.
-    let unseen: Vec<i64> = existing_comics.values().map(|c| c.id).filter(|id| !seen_ids.contains(id)).collect();
+    let unseen: Vec<i64> = existing_comics.values().map(|c| c.id).filter(|id| !seen_ids.contains(id) && !ignored.contains(id)).collect();
     let missing = unseen.len() as i64;
     if missing > 0 && known > 30 && missing * 3 > known && !new_root {
         stats.kept_missing = missing;
@@ -783,6 +882,27 @@ fn assign_sort_keys(conn: &Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_and_chapter_names() {
+        use crate::intake::series_guess;
+        for (file, title, label) in [
+            ("Batman_001_(2016)_[Digital].cbz","Batman","#1"),
+            ("Batman #12.5.cbz","Batman","#12.5"),
+            ("Batman 001 of 052.cbz","Batman","#1"),
+            ("Berserk v03 c021.cbz","Berserk","Ch. 21"),
+            ("One Piece - Ch. 1050.cbz","One Piece","Ch. 1050"),
+            ("Batman (2016) 001.cbz","Batman (2016)","#1"),
+            ("Spider-Man 2099 001.cbz","Spider-Man 2099","#1"),
+            ("001 - The Beginning.cbz","001","#1"),
+        ] {
+            assert_eq!(series_guess(file), title, "{file}");
+            let series = if title=="001" { "Saga" } else { title };
+            assert_eq!(label_for(file, series, false),label,"{file}");
+        }
+        assert_eq!(crate::editions::kind(true,"Vol 01","Chapter 001.cbz",0),"chapter");
+        assert_eq!(crate::editions::number("chapter","Berserk v03 c021.cbz","Berserk"),Some(21.0));
+    }
 
     #[test]
     fn labels() {
@@ -1055,6 +1175,126 @@ mod found_by_hunting {
     }
     fn count(c: &Connection, sql: &str) -> i64 {
         c.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn apply(conn: &mut Connection, root: &Path, rules: Rules) -> ScanStats {
+        let check = organization::preview(conn, root, Layout::Auto, Some(rules.clone())).unwrap();
+        scan_with(conn, root, Layout::Auto, Some(rules), Some(&check.token)).unwrap()
+    }
+
+    #[test]
+    fn review_is_read_only_and_changes_are_repeatable() {
+        let (base, root, mut conn) = fresh("review");
+        for f in ["DC/Batman/Batman (2011)/Issues/001.cbz", "DC/Batman/Batman (2016)/001.cbz",
+            "Manga/Completed/Berserk/Vol 01/Chapter 001.cbz", "Manga/Ongoing/One Piece/Ch. 1050.cbz",
+            "Saga/Issues/001.cbz", "Saga/Annuals/001.cbz"] { put(&root,f,8); }
+        scan(&mut conn,&root).unwrap();
+        conn.execute("UPDATE comics SET current_page=5", []).unwrap();
+        let id = count(&conn,"SELECT id FROM comics WHERE rel_path LIKE '%Berserk%'");
+        let series = count(&conn,"SELECT series_id FROM comics WHERE rel_path LIKE '%Berserk%'");
+        crate::db::toggle_bookmark(&conn,id,3,1).unwrap();
+        let before = conn.total_changes();
+        let preview = organization::preview(&conn,&root,Layout::Auto,None).unwrap();
+        assert_eq!(conn.total_changes(),before);
+        assert!(Rules::read(&conn).unwrap().is_none());
+        put(&root,"Maus.cbz",5);
+        assert!(scan_with(&mut conn,&root,Layout::Auto,Some(Rules::default()),Some(&preview.token)).is_err());
+        assert!(Rules::read(&conn).unwrap().is_none());
+        let stats = apply(&mut conn,&root,Rules::default());
+        assert_eq!((stats.collections,stats.series,stats.comics),(3,6,7));
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM series WHERE name LIKE 'Batman (%'"),2);
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM comics WHERE section IN ('Issues','Annuals')"),3);
+        assert_eq!(count(&conn,"SELECT id FROM series WHERE name='Berserk'"),series);
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM comics WHERE current_page=5"),6);
+        assert_eq!(crate::db::bookmarks(&conn,id).unwrap().len(),1);
+        let manga = count(&conn,"SELECT id FROM collections WHERE name='Manga'");
+        assert!(crate::db::collection_view(&conn,manga).unwrap().series.iter().any(|s| s.name=="Berserk" && s.group=="Completed"));
+        let before = conn.total_changes();
+        scan(&mut conn,&root).unwrap();
+        assert_eq!(conn.total_changes(),before);
+        let mut rules = Rules::default();
+        rules.0.insert("DC/Batman".into(),organization::Role::Series);
+        rules.0.insert("Manga".into(),organization::Role::Ignore);
+        assert_eq!(apply(&mut conn,&root,rules).comics,5);
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM series WHERE name='Batman'"),1);
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM missing WHERE reason='ignored'"),2);
+        assert_eq!(apply(&mut conn,&root,Rules::default()).back,2);
+        assert_eq!(count(&conn,"SELECT id FROM comics WHERE rel_path LIKE '%Berserk%' AND current_page=5"),id);
+        assert_eq!(crate::db::bookmarks(&conn,id).unwrap().len(),1);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn nested_groups_and_imports_respect_the_run() {
+        let (base, root, mut conn) = fresh("nested-import");
+        for file in ["Comics/Marvel/X-Men/Uncanny X-Men/Issues/001.cbz",
+            "DC/Batman/Batman (2011)/001.cbz", "DC/Batman/Batman (2016)/001.cbz",
+            "DC/Batman/Batman (2016)/Annuals/001.cbz", "DC/Batman/Batman (2016)/Issues/002.cbz"] {
+            put(&root,file,8);
+        }
+        apply(&mut conn,&root,Rules::default());
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM series WHERE name='Uncanny X-Men'"),1);
+        let dropped = base.join("Drop");
+        put(&dropped, "Batman 003.cbz", 12);
+        put(&dropped, "Batman (2016) Annual 003.cbz", 12);
+        put(&dropped, "Batman/Issues/004.cbz", 12);
+        let drop = |name: &str| {
+            let source = dropped.join(name).to_string_lossy().to_string();
+            let found = crate::intake::gather_all(&[source],&root);
+            crate::intake::plan(&conn,&root,found,None,None,None).unwrap().remove(0)
+        };
+        assert_eq!(drop("Batman 003.cbz").status,"no-place");
+        assert_eq!(drop("Batman (2016) Annual 003.cbz").folder.as_deref(),Some("DC/Batman/Batman (2016)/Annuals"));
+        assert_eq!(drop("Batman").guess,"Batman");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn nested_overrides_keep_unrelated_books_out_of_folder_actions() {
+        let (base, root, mut conn) = fresh("shared-series");
+        put(&root,"DC/Saga/Saga 001.cbz",8);
+        put(&root,"DC/Saga/Extras/Other 001.cbz",8);
+        let mut rules = Rules::default();
+        rules.0.insert("DC/Saga".into(), organization::Role::Series);
+        rules.0.insert("DC/Saga/Extras".into(), organization::Role::Series);
+        apply(&mut conn,&root,rules);
+        let id = count(&conn,"SELECT id FROM series WHERE name='Saga'");
+        assert!(!crate::removal::exclusive(&conn,"DC/Saga",id).unwrap());
+        let selected = crate::removal::find(&conn,&root,&crate::removal::Target::Series(id)).unwrap();
+        assert_eq!(selected.places,["DC/Saga/Saga 001.cbz"]);
+        assert_eq!(selected.books.len(),1);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_folder_of_pages_is_a_book_without_packing_it() {
+        let (base, root, mut conn) = fresh("page-set");
+        let rel = "Manga/One Piece/Chapter 001";
+        put(&root,&format!("{rel}/10.png"),10);
+        put(&root,&format!("{rel}/2.jpg"),2);
+        put(&root,"Manga/One Piece/cover.jpg",100);
+        put(&root,"Manga/One Piece/folder.jpg",100);
+        put(&root,"Art/cover.jpg",10);
+        let stats = apply(&mut conn,&root,Rules::default());
+        assert_eq!(stats.comics,1);
+        assert_eq!(count(&conn,"SELECT COUNT(*) FROM series WHERE name='One Piece'"),1);
+        let id = count(&conn,"SELECT id FROM comics WHERE file_name='Chapter 001' AND size=12");
+        let archives = crate::archive::Archives::new(&base.join("cache"));
+        let path = root.join(rel);
+        assert_eq!(archives.listing(id,&path).unwrap().pages,["2.jpg","10.png"]);
+        assert_eq!(archives.page(id,&path,0).unwrap().0.len(),2);
+        assert_eq!(archives.page(id,&path,1).unwrap().0.len(),10);
+        put(&root,&format!("{rel}/03.webp"),3);
+        let stats = scan(&mut conn,&root).unwrap();
+        assert_eq!(stats.refresh,[id]);
+        assert_eq!(count(&conn,"SELECT size FROM comics"),15);
+        assert_eq!(crate::files::check_page_folder(&path).unwrap(),15);
+        put(&root,&format!("{rel}/notes.txt"),3);
+        assert!(crate::files::check_page_folder(&path).is_err());
+        let before = conn.total_changes();
+        scan(&mut conn,&root).unwrap();
+        assert_eq!(conn.total_changes(),before);
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -38,6 +38,7 @@
   const loadMatcher = () => import("$lib/components/Matcher.svelte");
   const loadUpdateSheet = () => import("$lib/components/UpdateSheet.svelte");
   const loadDropZone = () => import("$lib/components/DropZone.svelte");
+  const loadFolderSheet = () => import("$lib/components/FolderSheet.svelte");
   const loadReviewSheet = () => import("$lib/components/ReviewSheet.svelte");
   const loadMoveSheet = () => import("$lib/components/MoveSheet.svelte");
   const loadActivityPanel = () => import("$lib/components/ActivityPanel.svelte");
@@ -370,6 +371,9 @@
 {#if sheets.matching}<Lazy load={loadMatcher} props={{ seriesId: sheets.matching.seriesId, isManga: sheets.matching.isManga, name: sheets.matching.name, comicId: sheets.matching.comicId, comicIds: sheets.matching.comicIds, others: sheets.matching.others, label: sheets.matching.label, count: sheets.matching.count }} />{/if}
 {#if menu.open}<Lazy load={loadContextMenu} />{/if}
 {#if !remote && (shellReady || adding.newLibrary)}<Lazy load={loadDropZone} />{/if}
+{#if !remote && sheets.folders}
+  <Lazy load={loadFolderSheet} props={{ ...sheets.folders, onclose: () => (sheets.folders = null) }} />
+{/if}
 {#if !remote && files.review}<Lazy load={loadReviewSheet} />{/if}
 {#if !remote && files.move}<Lazy load={loadMoveSheet} />{/if}
 {#if !remote && showActivity}<Lazy load={loadActivityPanel} />{/if}

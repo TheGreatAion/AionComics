@@ -391,6 +391,23 @@ impl Drop for Awake {
     }
 }
 
+/// A library book can be a directory of pages. Never recycle or move a
+/// directory as a single book if it would take other files along with it.
+pub fn check_page_folder(path: &Path) -> Result<u64> {
+    let mut bytes = 0;
+    let mut any = false;
+    for item in std::fs::read_dir(path)? {
+        let item = item?;
+        if !item.file_type()?.is_file() || !crate::archive::is_image(&item.file_name().to_string_lossy()) {
+            bail!("{} also contains other files or folders. Move those out first.", path.display());
+        }
+        any = true;
+        bytes += item.metadata()?.len();
+    }
+    anyhow::ensure!(any, "This page folder is empty.");
+    Ok(bytes)
+}
+
 // ---------- telling books apart ----------
 
 /// A quick fingerprint of a file: its size and a checksum of its first and last 16 KB. Enough to

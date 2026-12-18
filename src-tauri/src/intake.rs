@@ -59,7 +59,7 @@ pub fn watch(root: &Path, changes: Arc<Changes>) -> Result<notify::RecommendedWa
         let relevant = ev.paths.iter().any(|p| {
             let hidden = p.strip_prefix(&base).ok().is_some_and(|r| r.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')));
             // A folder has no extension; comic files have theirs.
-            !hidden && (is_comic(p) || p.extension().is_none())
+            !hidden && (is_comic(p) || p.extension().is_none() || p.file_name().is_some_and(|n| crate::archive::is_image(&n.to_string_lossy())))
         });
         if relevant {
             changes.touch();
@@ -170,6 +170,28 @@ pub(crate) fn as_folder(p: &Path) -> PathBuf {
 
 /// The series a file name belongs to: "Absolute Batman 018 (2026) (Digital).cbz" → "Absolute Batman".
 pub fn series_guess(file_name: &str) -> String {
+    // A run year before the issue is part of the title. A year after the
+    // issue usually dates that issue and should not split a run by year.
+    static RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)^(.+?)\s*(\((?:19|20)\d\d\))[\s._-]+(?:v(?:ol)?\.?|ch(?:apter)?\.?|#)?\s*\d").unwrap());
+    static CHAPTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"(?i)[\s._-]+(?:ch(?:ap(?:ter)?)?|c|issue|episode|ep)\.?[\s._-]*\d+(?:\.\d+)?\b.*$").unwrap());
+    static LEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#?(\d{1,4}(?:\.\d+)?)\s+-\s+").unwrap());
+    let stem = crate::scan::stem(file_name).replace('_', " ");
+    if let Some(c) = RUN.captures(&stem) {
+        return format!("{} {}", c[1].trim(), &c[2]);
+    }
+    let clean = crate::scan::clean_name(&stem);
+    if let Some(c) = LEADING.captures(&clean) { return c[1].to_owned(); }
+    let base = CHAPTER.replace(&clean, "");
+    if base != clean {
+        let title = VOLUME_TAIL.replace(&base, "");
+        return title.trim_end_matches([' ', '-', '.']).to_string();
+    }
+    legacy_guess(file_name)
+}
+
+pub(crate) fn legacy_guess(file_name: &str) -> String {
     let stem = Path::new(file_name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let clean = crate::scan::clean_name(&stem.replace('_', " "));
     if let Some(c) = TWO_NUMBERS.captures(&clean) {
@@ -199,6 +221,13 @@ pub(crate) fn norm(s: &str) -> String {
     let words: Vec<&str> = w.split_whitespace().collect();
     let words = if words.first() == Some(&"the") { &words[1..] } else { &words[..] };
     words.join(" ")
+}
+
+pub(crate) fn series_key(s: &str) -> String {
+    match crate::scan::year_for(s) {
+        Some(year) => format!("{} ({year})", norm(s)),
+        None => norm(s),
+    }
 }
 
 /// A folder name Windows accepts.
@@ -474,11 +503,14 @@ pub fn gather(src: &str) -> Vec<Found> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let walk = walkdir::WalkDir::new(&p).max_depth(8).sort_by(|a, b| natord::compare_ignore_case(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
+    let walk = walkdir::WalkDir::new(&p).sort_by(|a, b| natord::compare_ignore_case(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
     for e in walk.into_iter().filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')).flatten() {
         let here = e.path();
         // The folder it sits in, as long as that's part of what was dropped.
-        let parent = || (e.depth() > 0).then(|| here.parent().map(|d| last_part(&d.to_string_lossy()).to_string())).flatten();
+        let parent = || here.ancestors().skip(1).take(e.depth())
+            .filter_map(|d| d.file_name()?.to_str())
+            .find(|n| !crate::scan::organization::section(n))
+            .map(str::to_owned);
         if e.file_type().is_file() {
             if is_comic(here) {
                 out.extend(file(here, parent()));
@@ -508,7 +540,7 @@ pub fn gather(src: &str) -> Vec<Found> {
                 source: here.to_string_lossy().into_owned(),
                 file_name: format!("{name}.cbz"),
                 size,
-                hint: (e.depth() > 0).then(|| here.parent().map(|d| last_part(&d.to_string_lossy()).to_string())).flatten(),
+                hint: parent(),
             });
         }
     }
@@ -535,6 +567,50 @@ pub fn refused(src: &str, root: &Path) -> Option<&'static str> {
     }
     None
 }
+
+struct Destination {
+    collection: String,
+    title: String,
+    year: Option<String>,
+    folder: String,
+}
+
+impl Destination {
+    fn new(collection: String, name: String, rel: String, root: &Path) -> Self {
+        Self { collection, title: norm(&name), year: crate::scan::year_for(&name), folder: series_folder(&rel, root) }
+    }
+}
+
+/// Prefer a run named in the file or its parent. A bare title can only
+/// identify a run when there is a single match across the chosen library.
+fn match_folder(known: &[Destination], library: Option<&str>, title: &str, hint: Option<&str>, file: &str) -> Result<Option<String>> {
+    let key = norm(title);
+    let matches: Vec<_> = known.iter()
+        .filter(|s| library.is_none_or(|c| c == s.collection) && s.title == key)
+        .collect();
+    if matches.is_empty() { return Ok(None); }
+    let year = crate::scan::year_for(title)
+        .or_else(|| hint.filter(|h| norm(h) == key).and_then(crate::scan::year_for))
+        .or_else(|| crate::scan::year_for(file));
+    if let Some(year) = &year {
+        let mut exact = matches.iter().filter(|s| s.year.as_ref() == Some(year));
+        if let Some(hit) = exact.next() && exact.next().is_none() { return Ok(Some(hit.folder.clone())); }
+    }
+    if matches.len() > 1 { bail!("Several series match {title}. Choose a series for {file}."); }
+    let hit = matches[0];
+    if crate::scan::year_for(title).is_some() && hit.year != year {
+        return Ok(None);
+    }
+    Ok(Some(hit.folder.clone()))
+}
+
+fn match_book(known: &[Destination], library: Option<&str>, title: &str, hint: Option<&str>, file: &str) -> Result<Option<String>> {
+    let find = |n| match_folder(known,library,n,hint,file);
+    if let Some(found) = find(title)? { return Ok(Some(found)); }
+    if let Some(name) = hint && let Some(found) = find(name)? { return Ok(Some(found)); }
+    match without_format(title) { Some(name) => find(&name), None => Ok(None) }
+}
+
 
 /// Where each dropped path goes. `series` is the series page you dropped on, `collection` the
 /// collection page; with neither, a file goes to the series of the same name anywhere. `name` puts
@@ -564,13 +640,15 @@ pub fn plan(
         _ => safe,
     };
     let no_libraries = conn.query_row("SELECT COUNT(*) FROM collections", [], |r| r.get::<_, i64>(0))? == 0;
-    // Existing series: (collection, normalized name, folder).
+    let rules = crate::scan::organization::Rules::read(conn)?.unwrap_or_default();
+    let pages = page_folders(conn)?;
+    // Existing series: (collection, name including run year, folder).
     let mut st = conn.prepare("SELECT col.name, s.name, s.rel_path FROM series s JOIN collections col ON col.id=s.collection_id")?;
-    let known: Vec<(String, String, String)> = st
+    let known: Vec<Destination> = st
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?
         .into_iter()
-        .map(|(c, n, rel)| (c, norm(&n), series_folder(&rel, root)))
+        .map(|(c, n, rel)| Destination::new(c,n,rel,root))
         .collect();
     let root_real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut planned = std::collections::HashMap::<PathBuf, u64>::new();
@@ -613,6 +691,7 @@ pub fn plan(
             // A name like "v01.cbz" says nothing: the folder it came in names the series.
             let own = series_guess(&b.file_name);
             let guess = match &b.hint {
+                Some(h) if says_nothing(&own) && crate::scan::year_for(h).is_some() => h.clone(),
                 Some(h) if says_nothing(&own) => crate::scan::clean_name(h),
                 _ => own,
             };
@@ -633,36 +712,34 @@ pub fn plan(
                 section: None,
                 replaces: None,
             };
-            let same = |c: &Option<String>| {
-                let find = |g: &str| known.iter().find(|(col, n, _)| *n == norm(g) && c.as_ref().is_none_or(|c| c == col)).map(|k| k.2.clone());
-                // "Saga Annual" joins your Saga when there's no series of that name.
-                find(&guess).or_else(|| b.hint.as_deref().and_then(find)).or_else(|| without_format(&guess).and_then(|g| find(&g)))
-            };
+            let same = |c: Option<&str>| match_book(&known, c, &guess, b.hint.as_deref(), &b.file_name);
             let (folder, new) = if let Some(rel) = &target_series {
                 (Some(series_folder(rel, root)), false)
             } else if let Some(name) = name.filter(|_| chosen.is_some() || no_libraries) {
-                match known.iter().find(|(c, n, _)| collection_name.as_ref().is_none_or(|col| c == col) && *n == norm(name)) {
-                    Some(k) => (Some(k.2.clone()), false),
-                    None => match safe_folder(name) {
+                match match_folder(&known, collection_name.as_deref(), name, None, &b.file_name) {
+                    Ok(Some(f)) => (Some(f), false),
+                    Err(_) => (None, false),
+                    Ok(None) => match safe_folder(name) {
                         safe if safe.is_empty() => (None, false),
                         safe => (Some(in_library(safe)), true),
                     },
                 }
             } else if chosen.is_some() {
-                match same(&collection_name) {
-                    Some(f) => (Some(f), false),
+                match same(collection_name.as_deref()) {
+                    Err(_) => (None, false),
+                    Ok(Some(f)) => (Some(f), false),
                     // A new series this drop already made a folder for, under a name spelled a little
                     // differently ("Vanya - The Lost Warrior" and "Vanya the Lost Warrior"): the same.
-                    None => {
-                        let folder = new_series.entry(norm(&guess)).or_insert_with(|| in_library(safe_folder(&guess)));
+                    Ok(None) => {
+                        let folder = new_series.entry(series_key(&guess)).or_insert_with(|| in_library(safe_folder(&guess)));
                         (Some(folder.clone()), true)
                     }
                 }
             } else {
-                match same(&None) {
-                    Some(f) => (Some(f), false),
-                    None if no_libraries => (Some(new_series.entry(norm(&guess)).or_insert_with(|| safe_folder(&guess)).clone()), true),
-                    None => (None, false),
+                match same(None) {
+                    Ok(Some(f)) => (Some(f), false),
+                    Ok(None) if no_libraries => (Some(new_series.entry(series_key(&guess)).or_insert_with(|| safe_folder(&guess)).clone()), true),
+                    _ => (None, false),
                 }
             };
             let Some(folder) = folder.filter(|f| !f.is_empty()) else {
@@ -681,6 +758,10 @@ pub fn plan(
                 Some(s) => format!("{folder}/{s}"),
                 None => folder,
             };
+            if rules.ignored(&folder) || pages.contains(&folder) {
+                out.push(place(None, "no-place"));
+                continue;
+            }
             // Already in the comics folder (dragged from it): nothing to copy.
             let inside = match &b.from {
                 Source::File(p)
@@ -801,7 +882,7 @@ fn old_version_snap(snap: &SeriesSnapshot, file_name: &str, taken: &std::collect
     let n = crate::editions::number(want, file_name, &snap.name)?;
     let mut same = snap.rows.iter().filter(|(_, _, section, file, pages, own, _)| {
         let k = own.as_deref().unwrap_or_else(|| crate::editions::kind(snap.manga, section, file, *pages));
-        k == want && !file.eq_ignore_ascii_case(file_name) && crate::editions::number(k, file, &snap.name) == Some(n)
+        is_comic(Path::new(file)) && k == want && !file.eq_ignore_ascii_case(file_name) && crate::editions::number(k, file, &snap.name) == Some(n)
     });
     match (same.next(), same.next()) {
         (Some((id, _, _, file_name, _, _, size)), None) if !taken.contains(id) => {
@@ -809,6 +890,13 @@ fn old_version_snap(snap: &SeriesSnapshot, file_name: &str, taken: &std::collect
         }
         _ => None,
     }
+}
+
+/// Adding a file to a book made of loose pages would turn it into a
+/// mixed directory on the next scan. Keep the page set intact.
+pub(crate) fn page_folders(conn: &Connection) -> Result<std::collections::HashSet<String>> {
+    let mut st = conn.prepare("SELECT rel_path FROM comics WHERE mtime<0")?;
+    Ok(st.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
 /// A placement's name checked against what Windows takes, and what's there already noted.
@@ -867,11 +955,13 @@ pub fn retarget(
         _ if col.is_some() => None,
         _ => bail!("Pick a series or type a name"),
     };
-    let known: Vec<(String, String)> = match (&one, collection) {
+    let rules = crate::scan::organization::Rules::read(conn)?.unwrap_or_default();
+    let pages = page_folders(conn)?;
+    let known: Vec<Destination> = match (&one, collection) {
         (None, Some(id)) => {
             let mut st = conn.prepare("SELECT name, rel_path FROM series WHERE collection_id=?1")?;
             let rows = st.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|(n, rel)| (norm(&n), series_folder(&rel, root))).collect()
+            rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|(n, rel)| Destination::new(String::new(),n,rel,root)).collect()
         }
         _ => Vec::new(),
     };
@@ -887,17 +977,14 @@ pub fn retarget(
     for p in places.iter_mut().filter(|p| indices.contains(&p.index) && p.from.is_some()) {
         let (folder, existing) = match &one {
             Some(f) => (f.clone(), series.is_some() || root.join(f).is_dir()),
-            None => match known.iter().find(|(n, _)| *n == norm(&p.guess)).or_else(|| {
-                let base = without_format(&p.guess)?;
-                known.iter().find(|(n, _)| *n == norm(&base))
-            }) {
-                Some(k) => (k.1.clone(), true),
+            None => match match_book(&known, None, &p.guess, None, &p.file_name)? {
+                Some(folder) => (folder, true),
                 None => {
                     let safe = safe_folder(&p.guess);
                     if safe.is_empty() {
                         continue;
                     }
-                    (new_series.entry(norm(&p.guess)).or_insert_with(|| in_library(safe)).clone(), false)
+                    (new_series.entry(series_key(&p.guess)).or_insert_with(|| in_library(safe)).clone(), false)
                 }
             },
         };
@@ -907,6 +994,7 @@ pub fn retarget(
             Some(s) => format!("{folder}/{s}"),
             None => folder,
         };
+        if rules.ignored(&folder) || pages.contains(&folder) { bail!("Choose a different folder. This one is ignored or holds loose pages."); }
         let dest = root.join(&folder).join(&p.file_name);
         let twin = planned.get(&dest).copied();
         planned.entry(dest.clone()).or_insert(p.size);
@@ -946,11 +1034,17 @@ pub fn new_library(conn: &Connection, root: &Path, name: &str) -> Result<i64> {
     if crate::scan::Layout::parse(layout.as_deref()) == crate::scan::Layout::Series {
         bail!("Your folders are set to read as series. Change that in Settings to make libraries.");
     }
+    let rules = crate::scan::organization::Rules::read(conn)?;
+    if rules.as_ref().is_some_and(|r| r.ignored(&safe)) { bail!("This folder is ignored. Change its setting first."); }
     let dir = root.join(&safe);
     if dir.exists() && (!dir.is_dir() || std::fs::read_dir(&dir)?.next().is_some()) {
         bail!("Something called {safe} is already in your comics folder");
     }
     std::fs::create_dir_all(&dir)?;
+    if let Some(mut rules) = rules {
+        rules.0.insert(safe.clone(), crate::scan::organization::Role::Library);
+        rules.save(conn)?;
+    }
     let id = conn.query_row(
         "INSERT INTO collections(name, is_manga) VALUES(?1, ?2)
          ON CONFLICT(name) DO UPDATE SET name=excluded.name RETURNING id",

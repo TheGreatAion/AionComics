@@ -433,7 +433,7 @@ pub(crate) fn rel_of(root: &Path, p: &Path) -> Option<String> {
 fn fill_fingerprints(state: &Shared, conn: &Connection) {
     let Some(root) = state.root() else { return };
     let rows: Vec<(i64, String)> = conn
-        .prepare("SELECT id, rel_path FROM comics WHERE fp IS NULL")
+        .prepare("SELECT id, rel_path FROM comics WHERE fp IS NULL AND (mtime IS NULL OR mtime>=0)")
         .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
         .unwrap_or_default();
     let mut batch: Vec<(i64, String)> = Vec::with_capacity(50);
@@ -560,53 +560,69 @@ fn start_scan(app: &AppHandle, state: &Shared) {
         });
         state.scanning.store(false, Ordering::SeqCst);
         match result {
-            Ok((stats, mut c)) => {
-                state.invalidate_paths();
-                let _ = app.emit("library-changed", stats);
-                // New books in series already matched to Comic Vine can be matched straight away.
-                state.comicvine.wake.notify_all();
-                // Learn the page lists of the books you're likely to open next, so even a big CBR opens at once.
-                // Wait a little first: on a spinning drive this shouldn't compete with the first book you open.
-                std::thread::sleep(std::time::Duration::from_secs(10));
-                let now = scan::now();
-                let likely = [
-                    db::continue_reading(&c, now, 30),
-                    db::up_next(&c, 30),
-                    db::pick_up_again(&c, now, 30),
-                ];
-                for card in likely.into_iter().flatten().flatten() {
-                    if let Ok((path, _)) = state.comic_path(card.id) {
-                        let _ = state.archives.listing(card.id, &path);
-                    }
-                }
-                // The covers pages show first, made now so those pages don't wait on them.
-                if let Ok(ids) = db::covers_wanted(&c, true) {
-                    make_covers(&state, ids);
-                }
-                // Fingerprints, so a book that goes missing can be known again when it turns up.
-                fill_fingerprints(&state, &c);
-                // Covers' colors, from the covers already made (new covers get theirs as they're made).
-                if let Ok(n) = scan::cover_colors(&mut c, &state.thumbs_dir)
-                    && n > 0 {
-                    let _ = app.emit("library-changed", ());
-                }
-                // A cover printed for behind each series' name and its collection's, and for each
-                // book on Home, so those pages never wait on one.
-                make_prints(&state, &c);
-                // Then every other book's cover, for series pages.
-                if let Ok(ids) = db::covers_wanted(&c, false) {
-                    make_covers(&state, ids);
-                }
-                // Then the details stored inside the files themselves.
-                if Options::load(&c).read_file_details {
-                    read_comic_info(&app, &state, c, &root);
-                }
+            Ok((stats, c)) => {
+                finish_scan(&app, &state, stats);
+                after_scan(app, state, c, root);
             }
             Err(e) => {
                 let _ = app.emit("scan-failed", e.to_string());
             }
         }
     });
+}
+
+fn finish_scan(app: &AppHandle, state: &Shared, stats: scan::ScanStats) {
+    state.invalidate_paths();
+    for &id in &stats.ignored {
+        state.invalidate_book(id);
+    }
+    for &id in &stats.refresh {
+        state.invalidate_book(id);
+        let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{id}.jpg")));
+        let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{id}.jpg")));
+    }
+    let _ = app.emit("library-changed", stats);
+}
+
+fn after_scan(app: AppHandle, state: Shared, mut c: Connection, root: PathBuf) {
+    // New books in series already matched to Comic Vine can be matched straight away.
+    state.comicvine.wake.notify_all();
+    // Learn the page lists of the books you're likely to open next, so even a big CBR opens at once.
+    // Wait a little first: on a spinning drive this shouldn't compete with the first book you open.
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    let now = scan::now();
+    let likely = [
+        db::continue_reading(&c, now, 30),
+        db::up_next(&c, 30),
+        db::pick_up_again(&c, now, 30),
+    ];
+    for card in likely.into_iter().flatten().flatten() {
+        if let Ok((path, _)) = state.comic_path(card.id) {
+            let _ = state.archives.listing(card.id, &path);
+        }
+    }
+    // The covers pages show first, made now so those pages don't wait on them.
+    if let Ok(ids) = db::covers_wanted(&c, true) {
+        make_covers(&state, ids);
+    }
+    // Fingerprints, so a book that goes missing can be known again when it turns up.
+    fill_fingerprints(&state, &c);
+    // Covers' colors, from the covers already made (new covers get theirs as they're made).
+    if let Ok(n) = scan::cover_colors(&mut c, &state.thumbs_dir)
+        && n > 0 {
+        let _ = app.emit("library-changed", ());
+    }
+    // A cover printed for behind each series' name and its collection's, and for each
+    // book on Home, so those pages never wait on one.
+    make_prints(&state, &c);
+    // Then every other book's cover, for series pages.
+    if let Ok(ids) = db::covers_wanted(&c, false) {
+        make_covers(&state, ids);
+    }
+    // Then the details stored inside the files themselves.
+    if Options::load(&c).read_file_details {
+        read_comic_info(&app, &state, c, &root);
+    }
 }
 
 // ---------- image protocol: aion://localhost/cover/{id}, /print/{id}, /page/{id}/{n} ----------
@@ -1293,7 +1309,8 @@ pub fn run() {
             commands::filework::remove_books,
             commands::filework::hidden_list,
             commands::filework::put_back,
-            commands::settings::set_layout,
+            commands::settings::preview_folders,
+            commands::settings::apply_folders,
             commands::library::new_library,
             commands::settings::take_open_request,
             commands::settings::remote_status,

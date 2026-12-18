@@ -240,6 +240,10 @@ pub(crate) fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices
     }
     let originals: Vec<String> = if choices.move_originals { originals_to_bin(&root, &places, &added) } else { Vec::new() };
     let conn = state.conn.lock().unwrap();
+    let rules = scan::organization::Rules::read(&conn).map_err(err)?.unwrap_or_default();
+    if items.iter().any(|item| rules.ignored(&item.dest)) {
+        return Err("This folder is ignored. Choose another folder or change its setting first.".into());
+    }
     // Adding to somewhere you've hidden means you want it back.
     for i in &items {
         if let Some((folder, _)) = i.dest.rsplit_once('/') {
@@ -344,6 +348,11 @@ pub(crate) fn delete_check_for(state: &AppState, root: &Path, books: Option<Vec<
         let rows = st.query_map([arg], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
+    for (_, rel, _, _) in &rows {
+        if !intake::is_comic(Path::new(rel)) {
+            files::check_page_folder(&root.join(rel))?;
+        }
+    }
     // Folders that go if nothing else is left in them: each book's series folder, and the
     // library's own folder for a whole library.
     let mut folders: Vec<String> = Vec::new();
@@ -484,7 +493,7 @@ pub(crate) fn queue_move(
         // A whole series into another library: its folder moves, under its own name.
         let l = library.ok_or("Pick a library")?;
         let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [s], |r| r.get(0)).map_err(err)?;
-        if !root.join(&rel).is_dir() {
+        if !root.join(&rel).is_dir() || !removal::exclusive(&conn, &rel, s).map_err(err)? {
             return Err("This series isn't in a folder of its own, so move its books instead".into());
         }
         let last = rel.rsplit('/').next().unwrap_or(&rel).to_string();
@@ -537,6 +546,14 @@ pub(crate) fn queue_move(
     }
     if items.is_empty() {
         return Err("They're already there".into());
+    }
+    let rules = scan::organization::Rules::read(&conn).map_err(err)?.unwrap_or_default();
+    let pages = intake::page_folders(&conn).map_err(err)?;
+    if items.iter().any(|item| item.to.rsplit_once('/').is_some_and(|(parent,_)| pages.contains(parent))) {
+        return Err("Choose another series. This folder holds loose pages.".into());
+    }
+    if items.iter().any(|item| rules.ignored(&item.to)) {
+        return Err("This folder is ignored. Choose another folder or change its setting first.".into());
     }
     let id = jobs::queue(&conn, &title, &jobs::Spec::Move { items, folders }).map_err(err)?;
     jobs::emit(&app, &conn);
