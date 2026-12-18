@@ -3,6 +3,7 @@
   // and how the folders were read, with a way to correct that.
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type CollectionSummary } from "$lib/api";
+  import { restoreFromFile } from "$lib/backups";
   import Icon from "$lib/components/Icon.svelte";
   import { lib, sheets } from "$lib/state.svelte";
 
@@ -15,6 +16,19 @@
   let libraries = $state<CollectionSummary[]>([]);
   let layout = $state<"auto" | "libraries" | "series">("auto");
   let suggestions = $state(0);
+  let restoring = $state(false);
+
+  async function restore() {
+    restoring = true;
+    error = null;
+    try {
+      await restoreFromFile();
+    } catch (e) {
+      error = String(e);
+    } finally {
+      restoring = false;
+    }
+  }
 
   async function begin(start: () => Promise<unknown>) {
     error = null;
@@ -64,8 +78,9 @@
   {#if step === "start"}
     <p>A place for your comics and manga. It never renames what's in your comics folder, and only moves or deletes what you ask it to.</p>
     <div class="choices">
-      <button class="btn" onclick={() => pick("Choose your comics folder")}><Icon name="folder" size={16} />I have a comics folder</button>
-      <button class="btn quiet" onclick={() => (step = "fresh")}><Icon name="plus" size={16} />I'm starting fresh</button>
+      <button class="btn" disabled={restoring} onclick={() => pick("Choose your comics folder")}><Icon name="folder" size={16} />I have a comics folder</button>
+      <button class="btn quiet" disabled={restoring} onclick={() => (step = "fresh")}><Icon name="plus" size={16} />I'm starting fresh</button>
+      <button class="link" disabled={restoring} onclick={restore}>{restoring ? "Checking backup…" : "Restore from a backup"}</button>
     </div>
   {:else if step === "fresh"}
     <p>A folder called Comics will be made in your Documents, to keep what you add.</p>

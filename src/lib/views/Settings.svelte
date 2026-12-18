@@ -2,6 +2,9 @@
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { listen } from "@tauri-apps/api/event";
+  import { exportBackup, restoreFromFile } from "$lib/backups";
+  import type { BackupDestination } from "$lib/api";
   import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings } from "$lib/api";
   import { files } from "$lib/files.svelte";
   import Cover from "$lib/components/Cover.svelte";
@@ -26,6 +29,8 @@
   let backups = $state<Backup[]>([]);
   let backupBusy = $state(false);
   let backupError = $state("");
+  let backupMessage = $state("");
+  let destination = $state<BackupDestination | null>(null);
   // The backup you've asked to restore, waiting for a yes.
   let confirming = $state<string | null>(null);
   let showAll = $state(false);
@@ -47,7 +52,12 @@
   $effect(() => {
     if (shown !== "backups") return;
     void lib.version;
-    api.backups().then((v) => (backups = v)).catch((e) => (backupError = String(e)));
+    refreshBackups();
+  });
+  $effect(() => {
+    if (shown !== "backups") return;
+    const sub = listen("backups-changed", refreshBackups);
+    return () => { void sub.then((off) => off()); };
   });
   $effect(() => {
     if (shown !== "reading") return;
@@ -292,27 +302,36 @@
   }
 
   // ---------- backups ----------
-  async function backupNow() {
+  async function refreshBackups() {
+    try {
+      backups = await api.backups();
+      destination = await api.backupDestination();
+    } catch (e) {
+      backupError = String(e);
+    }
+  }
+  async function backupAction(action: () => Promise<unknown>) {
+    if (backupBusy) return;
     backupBusy = true;
     backupError = "";
+    backupMessage = "";
     try {
-      await api.backupNow();
-      backups = await api.backups();
+      await action();
     } catch (e) {
       backupError = String(e);
     } finally {
-      backupBusy = false;
-    }
-  }
-  async function restore(name: string) {
-    backupBusy = true;
-    try {
-      await api.restoreBackup(name);
-    } catch (e) {
-      backupError = String(e);
+      await refreshBackups();
       backupBusy = false;
       confirming = null;
     }
+  }
+  async function chooseDestination() {
+    const folder = await open({ directory: true, title: "Choose a folder for a second copy of each new backup" });
+    if (folder) await api.setBackupDestination(folder);
+  }
+  async function saveBackup(name: string) {
+    const path = await exportBackup(name);
+    if (path) backupMessage = `Backup saved to ${path}`;
   }
 
   const bytes = (n: number) =>
@@ -695,14 +714,15 @@
             <div class="caption">Backups</div>
             <div class="row">
               <div class="lbl">
-                Last backup
+                Last local backup
                 <small class="fine">{backups.length ? `${when(backups[0].madeAt)} · one a day` : "None yet"}</small>
               </div>
-              <button class="ico" title="Back up now" aria-label="Back up now" disabled={backupBusy} onclick={backupNow}>
+              <button class="ico" title="Back up now" aria-label="Back up now" disabled={backupBusy} onclick={() => backupAction(api.backupNow)}>
                 <span class:spin={backupBusy && !confirming}><Icon name={backupBusy && !confirming ? "rescan" : "plus"} size={17} /></span>
               </button>
             </div>
-            {#if backupError}<p class="err"><Icon name="alert" size={14} />{backupError}</p>{/if}
+            {#if backupError}<p class="err" role="alert"><Icon name="alert" size={14} />{backupError}</p>{/if}
+            {#if backupMessage}<p class="backup-path fine" role="status">{backupMessage}</p>{/if}
             {#if backups.length}
               <ul class="backups">
                 {#each showAll ? backups : backups.slice(0, 3) as b (b.name)}
@@ -711,12 +731,15 @@
                     <span class="fine dim">{bytes(b.size)}</span>
                     {#if confirming === b.name}
                       <span class="ask">Restart with this backup?</span>
-                      <button class="ico" title="Restore and restart" aria-label="Restore and restart" disabled={backupBusy} onclick={() => restore(b.name)}>
+                      <button class="ico" title="Restore and restart" aria-label="Restore and restart" disabled={backupBusy} onclick={() => backupAction(() => api.restoreBackup(b.name))}>
                         <span class:spin={backupBusy}><Icon name={backupBusy ? "rescan" : "check"} size={16} /></span>
                       </button>
                       <button class="ico" title="Cancel" aria-label="Cancel" disabled={backupBusy} onclick={() => (confirming = null)}><Icon name="close" size={15} /></button>
                     {:else}
-                      <button class="ico" title="Restore this backup (it backs up first, so it can be undone)" aria-label="Restore this backup" onclick={() => (confirming = b.name)}>
+                      <button class="ico" title="Export backup" aria-label="Export backup" disabled={backupBusy} onclick={() => backupAction(() => saveBackup(b.name))}>
+                        <Icon name="download" size={16} />
+                      </button>
+                      <button class="ico" title="Restore this backup (it backs up first, so it can be undone)" aria-label="Restore this backup" disabled={backupBusy} onclick={() => (confirming = b.name)}>
                         <Icon name="undo" size={16} />
                       </button>
                     {/if}
@@ -726,7 +749,7 @@
               {#if backups.length > 3 && !showAll}<button class="link more" onclick={() => (showAll = true)}>{backups.length - 3} more</button>{/if}
             {/if}
             <div class="row">
-              <div class="lbl">Keep<small>Older backups are removed</small></div>
+              <div class="lbl">Keep<small>Older backups are removed from both locations. Exports are kept.</small></div>
               {@render choice(
                 [
                   { key: 7, label: "7" },
@@ -737,6 +760,27 @@
                 (v) => setOption("backupsKeep", v),
                 "Backups to keep",
               )}
+            </div>
+            <div class="row">
+              <div class="lbl">Second copy
+                {#if destination?.folder}
+                  <small class="backup-path">{destination.folder}</small>
+                  <small>{destination.latest ? `Last copied backup · ${when(destination.latest)}` : "Waiting for the first copy"}</small>
+                {:else}
+                  <small>Save new backups to another drive too. Choose a private folder. Copies are unencrypted.</small>
+                {/if}
+              </div>
+              <div class="backup-actions">
+                <button class="link" disabled={backupBusy} onclick={() => backupAction(chooseDestination)}>{destination?.folder ? "Change" : "Choose folder"}</button>
+                {#if destination?.folder}
+                  <button class="link" title="Leave existing copies in place" disabled={backupBusy} onclick={() => backupAction(() => api.setBackupDestination(null))}>Turn off</button>
+                {/if}
+              </div>
+            </div>
+            {#if destination?.error}<p class="err" role="alert">Second copy failed. {destination.error} Retrying hourly.</p>{/if}
+            <div class="row">
+              <div class="lbl">Restore from a file<small>Restores library data and reading progress. Comic files are separate.</small></div>
+              <button class="link backup-actions" disabled={backupBusy} onclick={() => backupAction(restoreFromFile)}>Choose backup</button>
             </div>
           </section>
         </div>
@@ -1319,6 +1363,16 @@
     text-decoration-color: currentColor;
   }
 
+  .backup-path {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .backup-actions {
+    flex: none;
+    display: flex;
+    gap: 16px;
+    font-size: 13px;
+  }
   .backups {
     list-style: none;
     margin: 0;
@@ -1328,7 +1382,8 @@
     display: flex;
     align-items: center;
     gap: 16px;
-    height: 40px;
+    min-height: 40px;
+    flex-wrap: wrap;
     font-size: 12px;
     border-bottom: 1px solid var(--line);
   }

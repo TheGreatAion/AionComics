@@ -166,7 +166,15 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 - **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, and duplicates.
 - **Details**: your Comic Vine key, and reading the details stored in the files.
 - **Storage**: the page previews kept so books open instantly, and whether to keep them for books you haven't opened.
-- **Backups**: a copy of the database (reading progress, bookmarks, panel fixes, Comic Vine matches and your edits) is made once a day while AionComics runs, and the newest few are kept. Restoring one restarts the app with it.
+- **Backups** saves a copy of your library database every 24 hours while AionComics runs. It includes reading progress, bookmarks, panel fixes, Comic Vine matches and your edits. Back up your comic files separately.
+
+### Backing up and restoring
+
+In **Settings › Backups**, use **Back up now** to save a copy at any time. Keep the newest 7, 10 or 30 backups. To save a copy that stays outside this limit, use **Export backup** beside a date and choose a new file name.
+
+Choose **Second copy** to save new backups to another drive. AionComics creates a folder there and starts with a fresh backup. If the drive is disconnected, local backups continue. AionComics checks again every hour and copies any new backups still available locally. Turning this off leaves the copies on the drive. Backups are unencrypted, so choose a private folder.
+
+To restore, choose a date or select **Restore from a file**. On a new installation, choose **Restore from a backup** on the welcome screen. Use a trusted AionComics `.db` file. AionComics checks the backup, saves your current library and restarts with the selected database. To undo a restore, restore the copy made just before the restart. Your comic files stay where they are.
 
 ## Interface
 

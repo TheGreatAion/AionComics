@@ -165,6 +165,12 @@ export interface Backup {
   size: number;
 }
 
+export interface BackupDestination {
+  folder: string | null;
+  latest: number | null;
+  error: string | null;
+}
+
 export interface CollectionSummary {
   id: number;
   name: string;
@@ -785,6 +791,10 @@ export const api = {
   newLibrary: (name: string) => call<number>("new_library", { name }),
   backups: () => call<Backup[]>("backups"),
   backupNow: () => call<Backup>("backup_now"),
+  backupDestination: () => call<BackupDestination>("backup_destination"),
+  setBackupDestination: (folder: string | null) => call<void>("set_backup_destination", { folder }),
+  exportBackup: (name: string, path: string) => call<void>("export_backup", { name, path }),
+  restoreFile: (path: string) => call<void>("restore_backup", { path }),
   /** Backs up today's state, then restarts AionComics with the chosen backup in place. */
   restoreBackup: (name: string) => call<void>("restore_backup", { name }),
   boot: () => call<BootInfo>("boot"),
