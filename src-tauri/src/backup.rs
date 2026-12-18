@@ -1,33 +1,33 @@
-//! Copies of the library database, so reading progress, bookmarks, panel edits, Comic Vine matches
-//! and hand edits survive a bad day. One a day while AionComics runs (and at launch when the last
-//! is older than that), the newest few kept. A copy is a standalone database made by SQLite itself
-//! (`VACUUM INTO`), consistent even while the app is writing.
-//!
-//! Restoring can't swap the database out from under the open app, so it's done on the next launch:
-//! the choice is written down, the app restarts, and the copy goes in before anything opens it.
+//! Standalone SQLite snapshots. Only complete files are visible to rotation.
+//! A restore is staged locally before creating the safety copy, then installed
+//! on the next launch, before any other connection opens the library.
 
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-use anyhow::{bail, Result};
+use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
 use serde::Serialize;
 
-/// How many copies are kept unless Settings says otherwise; older ones are deleted as new ones are made.
-pub const KEEP: usize = 10;
+use crate::db;
 
-/// How many copies to keep, as chosen in Settings.
+pub const KEEP: usize = 10;
+const EVERY_SECS: i64 = 86_400;
+const PENDING: &str = "restore-pending.db";
+const LEGACY: &str = "restore-pending";
+
+// Scheduled copies have their own connection and can race manual snapshots.
+static WRITER: Mutex<()> = Mutex::new(());
+
 pub fn keep(conn: &Connection) -> usize {
-    crate::db::get_setting(conn, "backups_keep").ok().flatten().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(KEEP)
+    db::get_setting(conn, "backups_keep").ok().flatten().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(KEEP)
 }
-/// How old the newest copy may get before another is made.
-pub const EVERY_SECS: i64 = 86_400;
-const PENDING: &str = "restore-pending";
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
     pub name: String,
-    /// Unix seconds.
     pub made_at: i64,
     pub size: u64,
 }
@@ -36,106 +36,280 @@ pub fn dir(data_dir: &Path) -> PathBuf {
     data_dir.join("backups")
 }
 
-/// The copies there are, newest first.
+fn timestamp(name: &str) -> Option<i64> {
+    let digits = name.strip_prefix("library-")?.strip_suffix(".db")?;
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 pub fn list(dir: &Path) -> Result<Vec<Backup>> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(Vec::new()) };
-    let mut out: Vec<Backup> = entries
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            let made_at = name.strip_prefix("library-")?.strip_suffix(".db")?.parse().ok()?;
-            Some(Backup { name, made_at, size: e.metadata().ok()?.len() })
-        })
-        .collect();
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(made_at) = timestamp(&name) && entry.file_type()?.is_file() {
+            out.push(Backup { name, made_at, size: entry.metadata()?.len() });
+        }
+    }
     out.sort_by_key(|b| std::cmp::Reverse(b.made_at));
     Ok(out)
 }
 
-/// Make a copy now, then keep only the newest few.
+pub fn local(data: &Path, name: &str) -> Result<PathBuf> {
+    ensure!(timestamp(name).is_some(), "Choose a library backup.");
+    let path = dir(data).join(name);
+    ensure!(path.symlink_metadata().is_ok_and(|m| m.is_file()), "This backup is no longer available.");
+    Ok(path)
+}
+
+fn verify(path: &Path) -> Result<()> {
+    ensure!(path.metadata()?.len() > 0, "This backup is empty.");
+    let conn = db::open_readonly(path)?;
+    let result: String = conn.query_row("PRAGMA integrity_check(1)", [], |r| r.get(0))?;
+    ensure!(result == "ok", "The backup failed its integrity check. {result}");
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    ensure!((0..=db::SCHEMA_VERSION as i64).contains(&version), "Update AionComics before restoring this backup.");
+    // Check the original tables before migrations can create an empty library.
+    conn.prepare("SELECT settings.key, settings.value, comics.rel_path, comics.current_page,
+                  series.collection_id, collections.name FROM settings, comics, series, collections LIMIT 0")
+        .context("This file isn't an AionComics library.")?;
+    if version == db::SCHEMA_VERSION as i64 {
+        db::check_backup_schema(&conn)?;
+    }
+    Ok(())
+}
+
+fn sync(path: &Path) -> Result<()> {
+    File::options().write(true).open(path)?.sync_all()?;
+    Ok(())
+}
+
 pub fn make(conn: &Connection, dir: &Path, now: i64) -> Result<Backup> {
-    std::fs::create_dir_all(dir)?;
-    // Two copies in the same second (a restore right after a scheduled copy) get the next second.
+    let _guard = WRITER.lock().unwrap();
+    snapshot(conn, dir, now)
+}
+
+fn snapshot(conn: &Connection, dir: &Path, now: i64) -> Result<Backup> {
+    fs::create_dir_all(dir)?;
+    let temp = tempfile::tempdir_in(dir)?;
+    let path = temp.path().join("snapshot.db");
+    conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
+    verify(&path)?;
+    sync(&path)?;
+    let size = path.metadata()?.len();
     let mut at = now;
-    while dir.join(format!("library-{at}.db")).exists() {
+    while dir.join(format!("library-{at}.db")).try_exists()? {
         at += 1;
     }
     let name = format!("library-{at}.db");
-    let path = dir.join(&name);
-    conn.execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
-    let size = std::fs::metadata(&path)?.len();
+    fs::rename(path, dir.join(&name))?;
     for old in list(dir)?.into_iter().skip(keep(conn)) {
-        let _ = std::fs::remove_file(dir.join(old.name));
+        fs::remove_file(dir.join(old.name)).context("Backup saved, but an older copy couldn't be removed.")?;
     }
     Ok(Backup { name, made_at: at, size })
 }
 
-/// Whether the newest copy is old enough that another is due.
-pub fn due(dir: &Path, now: i64) -> bool {
-    list(dir).ok().and_then(|l| l.first().map(|b| now - b.made_at >= EVERY_SECS)).unwrap_or(true)
+pub fn due(dir: &Path, now: i64) -> Result<bool> {
+    Ok(list(dir)?.first().is_none_or(|b| now - b.made_at >= EVERY_SECS))
 }
 
-/// Ask for `name` to be put back on the next launch.
-pub fn schedule(data_dir: &Path, name: &str) -> Result<()> {
-    if !list(&dir(data_dir))?.iter().any(|b| b.name == name) {
-        bail!("There's no backup called {name}");
-    }
-    std::fs::write(data_dir.join(PENDING), name)?;
+fn copy_to(src: &Path, dest: &Path) -> Result<()> {
+    let mut out = File::create_new(dest)?;
+    std::io::copy(&mut File::open(src)?, &mut out)?;
+    out.sync_all()?;
     Ok(())
 }
 
-/// At launch, before the database is opened: put back the copy that was asked for, if any.
-/// Returns its name when one went in.
-pub fn apply_pending(data_dir: &Path, db_path: &Path) -> Result<Option<String>> {
-    let marker = data_dir.join(PENDING);
-    let Ok(name) = std::fs::read_to_string(&marker) else { return Ok(None) };
-    let name = name.trim().to_string();
-    let src = dir(data_dir).join(&name);
-    // Done with the request either way, so a missing copy can't wedge every launch after.
-    std::fs::remove_file(&marker)?;
-    if !src.is_file() {
-        return Ok(None);
+/// Keep a private copy even when the selected backup is the next one to expire.
+/// Only publish the request after the current library is safely backed up.
+pub fn schedule(conn: &Connection, data: &Path, src: &Path, now: i64, restart: impl FnOnce() -> Result<()>) -> Result<()> {
+    let _guard = WRITER.lock().unwrap();
+    let pending = data.join(PENDING);
+    ensure!(!pending.try_exists()? && !data.join(LEGACY).try_exists()?, "A restore is already waiting. Restart AionComics.");
+    let temp = tempfile::tempdir_in(data)?;
+    let staged = temp.path().join("library.db");
+    copy_to(src, &staged)?;
+    verify(&staged)?;
+    snapshot(conn, &dir(data), now)?;
+    fs::rename(staged, &pending)?;
+    if let Err(e) = restart() {
+        fs::remove_file(pending)?;
+        return Err(e);
     }
-    for ext in ["-wal", "-shm"] {
-        let side = PathBuf::from(format!("{}{ext}", db_path.display()));
-        let _ = std::fs::remove_file(side);
+    Ok(())
+}
+
+pub fn pending(data: &Path) -> bool {
+    data.join(PENDING).exists() || data.join(LEGACY).exists()
+}
+
+/// Close a WAL left by an interrupted shutdown through SQLite. Never discard
+/// uncheckpointed changes if the replacement subsequently fails.
+fn close_journal(db_path: &Path) -> Result<()> {
+    let sides = ["db-wal", "db-shm", "db-journal"].map(|ext| db_path.with_extension(ext));
+    if sides.iter().any(|p| p.try_exists().unwrap_or(true)) {
+        let conn = Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        conn.close().map_err(|(_, e)| e)?;
+        ensure!(busy == 0 && !sides.iter().any(|p| p.try_exists().unwrap_or(true)), "Close other windows using the library and try again.");
     }
-    std::fs::copy(&src, db_path)?;
-    Ok(Some(name))
+    Ok(())
+}
+
+pub fn apply_pending(data: &Path, db_path: &Path) -> Result<bool> {
+    if !pending(data) {
+        return Ok(false);
+    }
+    let temp = tempfile::tempdir_in(data)?;
+    let staged = temp.path().join("library.db");
+    // Consume the request once, including on validation or replacement failure.
+    if data.join(PENDING).try_exists()? {
+        fs::rename(data.join(PENDING), &staged)?;
+    } else {
+        let marker = data.join(LEGACY);
+        let name = fs::read_to_string(&marker)?;
+        fs::remove_file(marker)?;
+        copy_to(&local(data, name.trim())?, &staged)?;
+    }
+    verify(&staged)?;
+    let conn = db::open(&staged)?;
+    db::check_backup_schema(&conn)?;
+    // Old jobs must never clean up temporary files from the current library.
+    conn.execute("UPDATE jobs SET part=NULL WHERE part IS NOT NULL", [])?;
+    let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    ensure!(mode == "delete", "Couldn't finish preparing the backup.");
+    conn.close().map_err(|(_, e)| e)?;
+    sync(&staged)?;
+    close_journal(db_path)?;
+    // Same filesystem, one rename. A failed rename leaves the original in place.
+    fs::rename(&staged, db_path)?;
+    Ok(true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn library(data: &Path, value: &str) -> Connection {
+        let conn = db::open(&data.join("library.db")).unwrap();
+        db::set_setting(&conn, "test", value).unwrap();
+        conn
+    }
+
+    fn value(path: &Path) -> String {
+        db::get_setting(&db::open_readonly(path).unwrap(), "test").unwrap().unwrap()
+    }
+
     #[test]
-    fn copies_keeps_and_restores() {
-        let data = std::env::temp_dir().join(format!("aion-backup-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&data);
-        std::fs::create_dir_all(&data).unwrap();
-        let db_path = data.join("library.db");
-        let conn = Connection::open(&db_path).unwrap();
-        conn.execute_batch("CREATE TABLE t(v TEXT); INSERT INTO t VALUES('first');").unwrap();
-        let dir = dir(&data);
-        assert!(due(&dir, 1000));
-        let first = make(&conn, &dir, 1000).unwrap();
-        assert!(!due(&dir, 1000 + EVERY_SECS - 1) && due(&dir, 1000 + EVERY_SECS));
-        // Only the newest KEEP survive.
-        for k in 1..=KEEP as i64 + 2 {
-            make(&conn, &dir, 1000 + k).unwrap();
+    fn oldest_at_capacity_restores_and_can_be_undone() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let live = data.join("library.db");
+        let dir = dir(data);
+        let conn = library(data, "oldest");
+        assert!(due(&dir, 1000)?);
+        let first = make(&conn, &dir, 1000)?;
+        assert!(!due(&dir, 1000 + EVERY_SECS - 1)?);
+        assert!(due(&dir, 1000 + EVERY_SECS)?);
+        db::set_setting(&conn, "test", "later")?;
+        for _ in 1..KEEP {
+            make(&conn, &dir, 1000)?;
         }
-        let kept = list(&dir).unwrap();
-        assert_eq!(kept.len(), KEEP);
-        assert!(kept.iter().all(|b| b.name != first.name));
-        // Change the library, then put a copy back the way a launch would.
-        let copy = kept.last().unwrap().name.clone();
-        conn.execute("UPDATE t SET v='changed'", []).unwrap();
+        let source = local(data, &first.name)?;
+        db::set_setting(&conn, "test", "current")?;
+        schedule(&conn, data, &source, 2000, || Ok(()))?;
         drop(conn);
-        schedule(&data, &copy).unwrap();
-        assert!(schedule(&data, "library-1.db").is_err());
-        assert_eq!(apply_pending(&data, &db_path).unwrap(), Some(copy));
-        let back: String = Connection::open(&db_path).unwrap().query_row("SELECT v FROM t", [], |r| r.get(0)).unwrap();
-        assert_eq!(back, "first");
-        // Nothing asked for, nothing done.
-        assert_eq!(apply_pending(&data, &db_path).unwrap(), None);
+        assert!(!source.exists());
+        let kept = list(&dir)?;
+        assert_eq!(kept.len(), KEEP);
+        let safety = dir.join(&kept[0].name);
+        assert_eq!(value(&safety), "current");
+        assert!(apply_pending(data, &live)?);
+        assert_eq!(value(&live), "oldest");
+        assert!(!apply_pending(data, &live)?);
+        schedule(&db::open(&live)?, data, &safety, 2001, || Ok(()))?;
+        assert!(apply_pending(data, &live)?);
+        assert_eq!(value(&live), "current");
+        Ok(())
+    }
+
+    #[test]
+    fn reject_invalid_sources_before_rotation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let conn = library(data, "current");
+        let src = data.join("bad.db");
+        assert!(local(data, "../library-1.db").is_err());
+        for contents in ["", "not a database"] {
+            fs::write(&src, contents)?;
+            assert!(schedule(&conn, data, &src, 1, || panic!()).is_err());
+        }
+        fs::remove_file(&src)?;
+        Connection::open(&src)?.execute_batch("CREATE TABLE t(v TEXT)")?;
+        assert!(schedule(&conn, data, &src, 1, || panic!()).is_err());
+        assert!(list(&dir(data))?.is_empty());
+        assert!(!pending(data));
+        Ok(())
+    }
+
+    #[test]
+    fn restart_failure_and_damaged_staging_keep_live_library() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let live = data.join("library.db");
+        let conn = library(data, "past");
+        let src = dir(data).join(make(&conn, &dir(data), 1)?.name);
+        db::set_setting(&conn, "test", "current")?;
+        assert!(schedule(&conn, data, &src, 2, || anyhow::bail!("restart failed")).is_err());
+        assert!(!pending(data));
+        schedule(&conn, data, &src, 3, || Ok(()))?;
+        drop(conn);
+        fs::write(data.join(PENDING), "truncated")?;
+        assert!(apply_pending(data, &live).is_err());
+        assert_eq!(value(&live), "current");
+        assert!(!pending(data));
+        Ok(())
+    }
+
+    #[test]
+    fn busy_wal_and_invalid_legacy_request_leave_library_untouched() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let live = data.join("library.db");
+        let conn = library(data, "old");
+        let backup = make(&conn, &dir(data), 10)?;
+        db::set_setting(&conn, "test", "in WAL")?;
+        fs::write(data.join(LEGACY), "../library-1.db")?;
+        assert!(apply_pending(data, &live).is_err());
+        fs::write(data.join(LEGACY), &backup.name)?;
+        assert!(apply_pending(data, &live).is_err());
+        assert_eq!(value(&live), "in WAL");
+        drop(conn);
+        fs::write(data.join(LEGACY), &backup.name)?;
+        assert!(apply_pending(data, &live)?);
+        assert_eq!(value(&live), "old");
+        Ok(())
+    }
+
+    #[test]
+    fn missing_table_fails_before_replacement() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let conn = library(data, "current");
+        let backup = make(&conn, &dir(data), 1)?;
+        drop(conn);
+        let damaged = dir(data).join(&backup.name);
+        Connection::open(&damaged)?.execute_batch("DROP TABLE bookmarks")?;
+        fs::write(data.join(LEGACY), &backup.name)?;
+        assert!(apply_pending(data, &data.join("library.db")).is_err());
+        assert_eq!(value(&data.join("library.db")), "current");
+        Ok(())
     }
 }

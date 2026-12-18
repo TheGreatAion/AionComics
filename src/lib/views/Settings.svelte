@@ -47,7 +47,7 @@
   $effect(() => {
     if (shown !== "backups") return;
     void lib.version;
-    api.backups().then((v) => (backups = v));
+    api.backups().then((v) => (backups = v)).catch((e) => (backupError = String(e)));
   });
   $effect(() => {
     if (shown !== "reading") return;

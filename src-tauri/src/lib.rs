@@ -121,6 +121,7 @@ impl ReadPool {
 
 pub struct AppState {
     data_dir: PathBuf,
+    restore_error: Option<String>,
     db_path: PathBuf,
     conn: Mutex<Connection>,
     readers: ReadPool,
@@ -973,21 +974,15 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     crash_log(&data_dir);
     let db_path = data_dir.join("library.db");
     // A backup you chose to restore goes in before anything opens the database.
-    let restored = match backup::apply_pending(&data_dir, &db_path) {
-        Ok(Some(name)) => {
-            eprintln!("restored backup {name}");
-            true
-        }
-        Ok(None) => false,
-        Err(e) => {
-            eprintln!("couldn't restore a backup: {e}");
-            false
-        }
+    let (restored, restore_error) = match backup::apply_pending(&data_dir, &db_path) {
+        Ok(restored) => (restored, None),
+        Err(e) => (false, Some(err(e))),
     };
     let conn = db::open(&db_path)?;
     let readers = ReadPool::open(&db_path, 1, 3)?;
     let state: Shared = Arc::new(AppState {
         data_dir: data_dir.clone(),
+        restore_error,
         db_path,
         conn: Mutex::new(conn),
         readers,
@@ -1040,10 +1035,17 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     Ok(state)
 }
 
+fn backup_warning(app: &AppHandle, message: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    eprintln!("{message}");
+    app.dialog().message(message).title("AionComics backups").kind(MessageDialogKind::Warning).show(|_| {});
+}
+
 pub fn run() {
     // Start opening SQLite and pre-computing the Home/Nav boot payload on a background thread
     // while WebView2 initializes on the main thread.
-    let pre_init = predicted_dirs().map(|(d, c)| {
+    // A second launch must pass the single-instance check before consuming a restore.
+    let pre_init = predicted_dirs().filter(|(d, _)| !backup::pending(d)).map(|(d, c)| {
         let (dc, cc) = (d.clone(), c.clone());
         let handle = std::thread::spawn(move || init_state(dc, cc));
         (d, c, handle)
@@ -1113,6 +1115,9 @@ pub fn run() {
                 wb = wb.inner_size(1400.0, 900.0).center();
             }
             let main_win = wb.build()?;
+            if let Some(e) = &state.restore_error {
+                backup_warning(app.handle(), format!("Couldn't restore the backup. The current library was kept.\n\n{e}"));
+            }
             if let Some(ref p) = initial {
                 window::settle_physical(&main_win, p);
             }
@@ -1169,14 +1174,23 @@ pub fn run() {
                 }
                 // A copy of the database a day, on a connection of its own.
                 {
-                    let state = state_bg.clone();
+                    let (state, app) = (state_bg.clone(), app_bg.clone());
+                    let mut warned = false;
                     std::thread::spawn(move || loop {
                         let dir = backup::dir(&state.data_dir);
-                        if backup::due(&dir, scan::now()) {
-                            match db::open(&state.db_path).and_then(|c| backup::make(&c, &dir, scan::now())) {
-                                Ok(b) => eprintln!("backed up to {}", b.name),
-                                Err(e) => eprintln!("backup failed: {e}"),
+                        let result = backup::due(&dir, scan::now()).and_then(|due| {
+                            if due {
+                                backup::make(&db::open(&state.db_path)?, &dir, scan::now())?;
                             }
+                            Ok(())
+                        });
+                        if let Err(e) = result {
+                            if !warned {
+                                backup_warning(&app, format!("Automatic backup failed. Check Settings > Backups. AionComics will try again in an hour.\n\n{}", err(e)));
+                            }
+                            warned = true;
+                        } else {
+                            warned = false;
                         }
                         std::thread::sleep(std::time::Duration::from_secs(3600));
                     });
