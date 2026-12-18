@@ -121,7 +121,8 @@ impl ReadPool {
 
 pub struct AppState {
     data_dir: PathBuf,
-    restore_error: Option<String>,
+    backup_error: Option<String>,
+    mirror: backup::mirror::Worker,
     db_path: PathBuf,
     conn: Mutex<Connection>,
     readers: ReadPool,
@@ -963,6 +964,18 @@ fn predicted_dirs() -> Option<(PathBuf, PathBuf)> {
     None
 }
 
+fn clear_restored_thumbnails(thumbs: &Path) {
+    for dir in [thumbs.to_owned(), thumbs.join("prints"), thumbs.join("resume")] {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name();
+            if let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".jpg"))
+                && stem.split('-').all(|part| part.parse::<u64>().is_ok()) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// Build `AppState` quickly so window creation and WebView2 startup begin immediately, then
 /// warm `boot_cache` and migrate secrets on a background thread while WebView2 boots.
 fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
@@ -974,15 +987,23 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     crash_log(&data_dir);
     let db_path = data_dir.join("library.db");
     // A backup you chose to restore goes in before anything opens the database.
-    let (restored, restore_error) = match backup::apply_pending(&data_dir, &db_path) {
+    let (restored, mut backup_error) = match backup::apply_pending(&data_dir, &db_path) {
         Ok(restored) => (restored, None),
-        Err(e) => (false, Some(err(e))),
+        Err(e) => (false, Some(format!("Couldn't restore the backup. The current library was kept.\n\n{}", err(e)))),
     };
     let conn = db::open(&db_path)?;
+    if restored {
+        // Numeric book IDs may belong to different comics in the restored library.
+        clear_restored_thumbnails(&thumbs_dir);
+        if let Err(e) = backup::prune(&backup::dir(&data_dir), backup::keep(&conn)) {
+            backup_error = Some(format!("Library restored. Couldn't remove older backups.\n\n{}", err(e)));
+        }
+    }
     let readers = ReadPool::open(&db_path, 1, 3)?;
     let state: Shared = Arc::new(AppState {
         data_dir: data_dir.clone(),
-        restore_error,
+        backup_error,
+        mirror: Default::default(),
         db_path,
         conn: Mutex::new(conn),
         readers,
@@ -1115,8 +1136,8 @@ pub fn run() {
                 wb = wb.inner_size(1400.0, 900.0).center();
             }
             let main_win = wb.build()?;
-            if let Some(e) = &state.restore_error {
-                backup_warning(app.handle(), format!("Couldn't restore the backup. The current library was kept.\n\n{e}"));
+            if let Some(e) = &state.backup_error {
+                backup_warning(app.handle(), e.clone());
             }
             if let Some(ref p) = initial {
                 window::settle_physical(&main_win, p);
@@ -1173,6 +1194,7 @@ pub fn run() {
                     });
                 }
                 // A copy of the database a day, on a connection of its own.
+                backup::mirror::start(app_bg.clone(), state_bg.clone());
                 {
                     let (state, app) = (state_bg.clone(), app_bg.clone());
                     let mut warned = false;
@@ -1181,6 +1203,7 @@ pub fn run() {
                         let result = backup::due(&dir, scan::now()).and_then(|due| {
                             if due {
                                 backup::make(&db::open(&state.db_path)?, &dir, scan::now())?;
+                                state.mirror.wake();
                             }
                             Ok(())
                         });
@@ -1223,6 +1246,9 @@ pub fn run() {
             commands::settings::rescan,
             commands::settings::backups,
             commands::settings::backup_now,
+            commands::settings::export_backup,
+            commands::settings::backup_destination,
+            commands::settings::set_backup_destination,
             commands::settings::restore_backup,
             commands::library::boot,
             commands::library::home,

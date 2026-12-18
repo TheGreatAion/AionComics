@@ -12,6 +12,8 @@ use serde::Serialize;
 
 use crate::db;
 
+pub mod mirror;
+
 pub const KEEP: usize = 10;
 const EVERY_SECS: i64 = 86_400;
 const PENDING: &str = "restore-pending.db";
@@ -93,7 +95,9 @@ fn sync(path: &Path) -> Result<()> {
 
 pub fn make(conn: &Connection, dir: &Path, now: i64) -> Result<Backup> {
     let _guard = WRITER.lock().unwrap();
-    snapshot(conn, dir, now)
+    let saved = snapshot(conn, dir, now)?;
+    prune(dir, keep(conn))?;
+    Ok(saved)
 }
 
 fn snapshot(conn: &Connection, dir: &Path, now: i64) -> Result<Backup> {
@@ -110,10 +114,14 @@ fn snapshot(conn: &Connection, dir: &Path, now: i64) -> Result<Backup> {
     }
     let name = format!("library-{at}.db");
     fs::rename(path, dir.join(&name))?;
-    for old in list(dir)?.into_iter().skip(keep(conn)) {
+    Ok(Backup { name, made_at: at, size })
+}
+
+pub fn prune(dir: &Path, limit: usize) -> Result<()> {
+    for old in list(dir)?.into_iter().skip(limit) {
         fs::remove_file(dir.join(old.name)).context("Backup saved, but an older copy couldn't be removed.")?;
     }
-    Ok(Backup { name, made_at: at, size })
+    Ok(())
 }
 
 pub fn due(dir: &Path, now: i64) -> Result<bool> {
@@ -127,6 +135,34 @@ fn copy_to(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Verify the bytes on the destination volume before publishing a new file.
+/// Exports may never replace an existing database, including the live one.
+pub fn export(data: &Path, name: &str, dest: &Path) -> Result<()> {
+    let src = local(data, name)?;
+    ensure!(dest.is_absolute() && dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("db")), "Choose a .db file.");
+    ensure!(!dest.try_exists()?, "That file already exists. Choose a new name.");
+    let parent = dest.parent().context("Choose a destination folder.")?;
+    ensure!(!parent.canonicalize()?.starts_with(data.canonicalize()?), "Choose a folder outside AionComics data.");
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut File::open(src)?, &mut tmp)?;
+    tmp.as_file().sync_all()?;
+    let path = tmp.into_temp_path();
+    verify(&path)?;
+    path.persist_noclobber(dest)?;
+    Ok(())
+}
+
+pub fn external_source(data: &Path, path: PathBuf) -> Result<PathBuf> {
+    ensure!(path.is_absolute() && path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("db")), "Choose a .db backup file.");
+    ensure!(path.canonicalize()? != data.join("library.db").canonicalize()?, "Choose a backup instead of the open library.");
+    for suffix in ["-wal", "-journal"] {
+        let mut log = path.as_os_str().to_owned();
+        log.push(suffix);
+        ensure!(!Path::new(&log).try_exists()?, "Choose a standalone backup. This database has a separate write log.");
+    }
+    Ok(path)
+}
+
 /// Keep a private copy even when the selected backup is the next one to expire.
 /// Only publish the request after the current library is safely backed up.
 pub fn schedule(conn: &Connection, data: &Path, src: &Path, now: i64, restart: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -137,6 +173,8 @@ pub fn schedule(conn: &Connection, data: &Path, src: &Path, now: i64, restart: i
     let staged = temp.path().join("library.db");
     copy_to(src, &staged)?;
     verify(&staged)?;
+    // Delay pruning until a successful restart. Even the oldest restore
+    // point stays available if launch, verification or replacement fails.
     snapshot(conn, &dir(data), now)?;
     fs::rename(staged, &pending)?;
     if let Err(e) = restart() {
@@ -208,6 +246,31 @@ mod tests {
     }
 
     #[test]
+    fn exported_backup_restores_after_the_drive_is_removed() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let data = home.path();
+        let drive = tempfile::tempdir()?;
+        let dest = drive.path().join("Reading history.db");
+        let live = data.join("library.db");
+        let conn = library(data, "exported");
+        let saved = make(&conn, &dir(data), 1)?;
+        assert!(external_source(data, live.clone()).is_err());
+        assert!(export(data, &saved.name, &data.join("restore-pending.db")).is_err());
+        assert!(export(data, "../library-1.db", &dest).is_err());
+        export(data, &saved.name, &dest)?;
+        assert!(export(data, &saved.name, &dest).is_err());
+        db::set_setting(&conn, "test", "current")?;
+        let src = external_source(data, dest)?;
+        schedule(&conn, data, &src, 2, || Ok(()))?;
+        drive.close()?;
+        drop(conn);
+        assert!(apply_pending(data, &live)?);
+        assert_eq!(value(&live), "exported");
+        assert_eq!(value(&dir(data).join("library-2.db")), "current");
+        Ok(())
+    }
+
+    #[test]
     fn oldest_at_capacity_restores_and_can_be_undone() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let data = temp.path();
@@ -226,12 +289,14 @@ mod tests {
         db::set_setting(&conn, "test", "current")?;
         schedule(&conn, data, &source, 2000, || Ok(()))?;
         drop(conn);
+        assert!(source.exists());
+        assert!(apply_pending(data, &live)?);
+        prune(&dir, KEEP)?;
         assert!(!source.exists());
         let kept = list(&dir)?;
         assert_eq!(kept.len(), KEEP);
         let safety = dir.join(&kept[0].name);
         assert_eq!(value(&safety), "current");
-        assert!(apply_pending(data, &live)?);
         assert_eq!(value(&live), "oldest");
         assert!(!apply_pending(data, &live)?);
         schedule(&db::open(&live)?, data, &safety, 2001, || Ok(()))?;
@@ -265,10 +330,12 @@ mod tests {
         let data = temp.path();
         let live = data.join("library.db");
         let conn = library(data, "past");
+        db::set_setting(&conn, "backups_keep", "1")?;
         let src = dir(data).join(make(&conn, &dir(data), 1)?.name);
         db::set_setting(&conn, "test", "current")?;
         assert!(schedule(&conn, data, &src, 2, || anyhow::bail!("restart failed")).is_err());
         assert!(!pending(data));
+        assert_eq!(value(&src), "past");
         schedule(&conn, data, &src, 3, || Ok(()))?;
         drop(conn);
         fs::write(data.join(PENDING), "truncated")?;
@@ -295,6 +362,45 @@ mod tests {
         fs::write(data.join(LEGACY), &backup.name)?;
         assert!(apply_pending(data, &live)?);
         assert_eq!(value(&live), "old");
+        Ok(())
+    }
+
+    #[test]
+    fn restored_covers_are_rebuilt_without_removing_other_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let thumbs = temp.path();
+        fs::create_dir(thumbs.join("prints"))?;
+        fs::create_dir(thumbs.join("resume"))?;
+        let cached = ["42.jpg", "prints/42.jpg", "resume/42-2.jpg"];
+        for name in cached {
+            fs::write(thumbs.join(name), "old cover")?;
+        }
+        fs::write(thumbs.join("library-42.db"), "other")?;
+        crate::clear_restored_thumbnails(thumbs);
+        assert!(cached.iter().all(|name| !thumbs.join(name).exists()));
+        assert!(thumbs.join("library-42.db").exists());
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_atomic_rename_preserves_original_bytes() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir()?;
+        let data = temp.path();
+        let live = data.join("library.db");
+        let conn = library(data, "past");
+        let src = dir(data).join(make(&conn, &dir(data), 1)?.name);
+        db::set_setting(&conn, "test", "current")?;
+        schedule(&conn, data, &src, 2, || Ok(()))?;
+        drop(conn);
+        let original = fs::read(&live)?;
+        let lock = File::options().read(true).share_mode(0).open(&live)?;
+        assert!(apply_pending(data, &live).is_err());
+        drop(lock);
+        assert_eq!(fs::read(&live)?, original);
+        assert_eq!(value(&live), "current");
+        assert!(!pending(data));
         Ok(())
     }
 
