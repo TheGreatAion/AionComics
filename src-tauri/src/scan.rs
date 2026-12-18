@@ -821,6 +821,27 @@ mod layouts {
     }
 
     #[test]
+    fn legacy_layout_keeps_nested_paths_and_runs_distinct() {
+        let paths = [
+            "DC/Batman/Batman (2011)/Issues/001.cbz",
+            "DC/Batman/Batman (2016)/001.cbz",
+            "Manga/Completed/Berserk/Vol 01/Chapter 001.cbz",
+            "Saga/Issues/001.cbz",
+            "Saga/Annuals/001.cbz",
+            "Indie/Saga (2012)/001.cbz",
+            "Indie/Saga (2022)/001.cbz",
+        ];
+        let got = sorted(&paths, Layout::Auto);
+        assert_eq!(got[0], row("DC", "Batman", "DC/Batman", "Batman (2011) / Issues"));
+        assert_eq!(got[1], row("DC", "Batman", "DC/Batman", "Batman (2016)"));
+        assert_eq!(got[2], row("Manga", "Completed", "Manga/Completed", "Berserk / Vol 01"));
+        assert_eq!(got[3], row("Saga", "Issues", "Saga/Issues", ""));
+        assert_eq!(got[4], row("Saga", "Annuals", "Saga/Annuals", ""));
+        assert_ne!(got[5].2, got[6].2);
+        assert_eq!(sorted(&paths, Layout::Series)[4], row("Comics", "Saga", "Saga", "Annuals"));
+    }
+
+    #[test]
     fn libraries_as_always() {
         let got = sorted(&["DC/Absolute Batman/Absolute Batman 001.cbz", "DC/Saga/Vol 1/Saga 001.cbz"], Layout::Auto);
         assert_eq!(got[0], row("DC", "Absolute Batman", "DC/Absolute Batman", ""));
