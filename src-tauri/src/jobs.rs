@@ -552,6 +552,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 };
                 let result = files::rel_ok(&item.dest).and_then(|_| files::inside(&root, &dest)).and_then(|_| {
                     if item.replace {
+                        anyhow::ensure!(!dest.is_dir(), "A folder with this name is already here.");
                         replace(state, conn, id, &root, &dest, &item.from, &mut noted, &mut moved)
                     } else if dest.exists() {
                         bail!("Something with this name got there first")
@@ -640,7 +641,13 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                     if !p.exists() {
                         return Ok(None);
                     }
-                    let size = p.metadata().map(|m| m.len()).unwrap_or(0);
+                    let size = if p.is_dir() {
+                        let pages: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM comics WHERE rel_path=?1 AND mtime<0)", [rel], |r| r.get(0))?;
+                        anyhow::ensure!(pages, "This file has been replaced by a folder. Rescan before deleting.");
+                        let size = files::check_page_folder(&p)?;
+                        anyhow::ensure!(files::bin(&root).fits(size), "The Recycle Bin has no room for these pages.");
+                        size
+                    } else { p.metadata()?.len() };
                     files::recycle(&p).map(|_| Some(size))
                 });
                 match r {
@@ -701,6 +708,9 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                     .and_then(|_| files::inside(&root, &from))
                     .and_then(|_| files::inside(&root, &to))
                     .and_then(|_| {
+                        if item.book.is_some() && from.is_dir() {
+                            files::check_page_folder(&from)?;
+                        }
                         if let Some(dir) = to.parent() {
                             std::fs::create_dir_all(crate::intake::as_folder(dir))?;
                         }
@@ -828,6 +838,7 @@ fn take_over(state: &Shared, conn: &Connection, job: i64, root: &Path, old: i64,
     // Its open file, and the pages unpacked from it (kept under its number, which the new file takes).
     state.archives.release(old);
     if path.exists() {
+        anyhow::ensure!(!path.is_dir(), "The old book is a folder of pages.");
         let size = path.metadata().map(|m| m.len()).unwrap_or(0);
         if !files::bin(root).fits(size) {
             bail!("the Recycle Bin has no room for it");
@@ -935,6 +946,17 @@ fn moved_in_db(conn: &Connection, item: &MoveItem) -> Result<()> {
         conn.execute("UPDATE series SET rel_path=?2 WHERE id=?1", params![s, item.to])?;
     }
     if item.book.is_none() {
+        if let Some(mut rules) = crate::scan::organization::Rules::read(conn)? {
+            let prefix = format!("{}/", item.from);
+            let moved: Vec<_> = rules.0.keys().filter(|p| **p == item.from || p.starts_with(&prefix)).cloned().collect();
+            if !moved.is_empty() {
+                for old in moved {
+                    let role = rules.0.remove(&old).unwrap();
+                    rules.0.insert(format!("{}{}", item.to, &old[item.from.len()..]), role);
+                }
+                rules.save(conn)?;
+            }
+        }
         // A whole folder: everything under it.
         let from = format!("{}/", item.from);
         conn.execute(

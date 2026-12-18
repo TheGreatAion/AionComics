@@ -204,6 +204,7 @@ export interface WantList {
 }
 
 export interface SeriesSummary {
+  group?: string;
   id: number;
   name: string;
   isManga: boolean;
@@ -558,9 +559,27 @@ export interface ScanStats {
   finishedAt: number;
   /** Books that seemed missing but were kept, because too many vanished at once. */
   keptMissing?: number;
+  suggestions?: number;
+}
+
+export type FolderRole = "library" | "group" | "series" | "section" | "ignore";
+export type FolderRules = Record<string, FolderRole>;
+export interface FolderPreview {
+  token: string;
+  rules: FolderRules;
+  folders: { path: string; role: FolderRole; books: number; pages: boolean; suggestion: string | null }[];
+  books: number;
+  libraries: number;
+  series: number;
+  ignored: number;
+  changed: number;
+  merges: number;
+  splits: number;
+  examples: string[];
 }
 
 export interface Settings {
+  organized: boolean;
   libraryRoot: string | null;
   lastScan: ScanStats | null;
   scanning: boolean;
@@ -718,7 +737,8 @@ export const api = {
   rescan: () => call<void>("rescan"),
   /** A Comics folder in Documents becomes the comics folder. Returns where it is. */
   startFresh: () => call<string>("start_fresh"),
-  setLayout: (layout: string) => call<void>("set_layout", { layout }),
+  previewFolders: (layout: Settings["layout"], rules: FolderRules | null) => call<FolderPreview>("preview_folders", { layout, rules }),
+  applyFolders: (layout: Settings["layout"], rules: FolderRules, token: string) => call<void>("apply_folders", { layout, rules, token }),
   setSeriesReading: (id: number, reading: string | null) => call<void>("set_series_reading", { id, reading }),
   /** Returns how they were, for Undo. */
   setFormatOrder: (id: number, order: string[] | null) => call<string[] | null>("set_format_order", { id, order }),

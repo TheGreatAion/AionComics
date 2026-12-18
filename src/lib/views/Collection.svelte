@@ -53,6 +53,19 @@
   let letterCovers = $state.raw<number[]>(initialPick?.letterCovers ?? []);
   let backdrop = $state.raw<BackdropPick | null>(initialPick?.backdrop ?? null);
   let filter = $state("");
+  let pickedGroup = $state("");
+  const groups = $derived.by(() => {
+    const names = new Set<string>();
+    for (const s of data?.series ?? []) {
+      let path = s.group ?? "";
+      while (path) {
+        names.add(path);
+        path = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+      }
+    }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  });
+  const group = $derived(groups.includes(pickedGroup) ? pickedGroup : "");
   let sort = $state<Sort>((localStorage.getItem("aion.collectionSort") as Sort | null) ?? "name");
   let showing = $state<Show | null>(stored === "unread" || stored === "reading" || stored === "liked" ? stored : null);
 
@@ -123,8 +136,9 @@
   });
   const shown = $derived.by(() => {
     const q = filter.trim().toLowerCase();
-    if (!q && !showing) return ordered;
+    if (!q && !showing && !group) return ordered;
     return ordered.filter((s) => {
+      if (group && s.group !== group && !s.group?.startsWith(group + "/")) return false;
       if (q && !s.name.toLowerCase().includes(q)) return false;
       if (showing === "unread") return unfinished(s);
       if (showing === "reading") return started(s);
@@ -154,7 +168,7 @@
   });
 
   // With only one or two series there's room to tell each one properly instead of a grid.
-  const few = $derived(!!data && data.series.length > 0 && data.series.length <= 2 && !filter.trim() && !showing);
+  const few = $derived(!!data && data.series.length > 0 && data.series.length <= 2 && !filter.trim() && !showing && !group);
   let features = $state<SeriesView[]>([]);
   $effect(() => {
     const ss = few ? (data?.series ?? []) : [];
@@ -257,6 +271,15 @@
     </button>
   </div>
 
+  {#if groups.length}
+    <label class="group-filter">Group
+      <select aria-label="Filter by group" value={group} onchange={(e) => (pickedGroup = e.currentTarget.value)}>
+        <option value="">All groups</option>
+        {#each groups as path}<option value={path}>{path.replaceAll("/", " › ")}</option>{/each}
+      </select>
+      {#if group}<span class="fine">{shown.length.toLocaleString()} series</span>{/if}
+    </label>
+  {/if}
   {#if !data.series.length}
     <p class="empty">Press + to add a series, or drag comics anywhere in this window. Their covers will fill these letters.</p>
   {:else if few && !beside}
@@ -371,6 +394,22 @@
     align-items: center;
     gap: 8px;
     margin-top: 20px;
+  }
+  .group-filter {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    margin: 0 var(--pad) 18px;
+    font-size: var(--u-fine);
+    color: var(--text-2);
+  }
+  .group-filter select {
+    max-width: 60%;
+    padding: 6px 10px;
+    color: var(--text);
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
   }
   .tools {
     margin-left: auto;

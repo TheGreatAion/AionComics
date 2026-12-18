@@ -15,6 +15,7 @@ pub(crate) struct Settings {
     yacreader: Option<YacStatus>,
     /// How the top folders are read: "auto", "libraries" or "series".
     layout: String,
+    organized: bool,
     /// Running on a test home (AION_TEST_HOME): the window lets test scripts reach its file jobs.
     test_home: bool,
 }
@@ -45,6 +46,7 @@ pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
             .map_err(err)?
             .and_then(|s| serde_json::from_str(&s).ok()),
         scanning: state.scanning.load(Ordering::SeqCst),
+        organized: db::get_setting(&conn, scan::organization::SETTING).map_err(err)?.is_some(),
         layout: db::get_setting(&conn, scan::Layout::SETTING).map_err(err)?.unwrap_or_else(|| "auto".to_string()),
         test_home: test_home().is_some(),
         options,
@@ -125,7 +127,8 @@ pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: Strin
         let conn = state.conn.lock().unwrap();
         let tidy = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase();
         let old = db::get_setting(&conn, "library_root").map_err(err)?;
-        if old.is_some_and(|old| tidy(&old) != tidy(&path)) {
+        let changed = old.as_ref().is_none_or(|old| tidy(old) != tidy(&path));
+        if old.is_some() && changed {
             // What's kept about the old folder's books goes with them, so keep a copy first.
             if let Err(e) = backup::make(&conn, &backup::dir(&state.data_dir), scan::now()) {
                 eprintln!("backup failed: {e}");
@@ -133,6 +136,10 @@ pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: Strin
             db::note_new_root(&conn).map_err(err)?;
             // Another drive, perhaps: learned again on the next look.
             conn.execute("DELETE FROM settings WHERE key=?1", [LIBRARY_DRIVE]).map_err(err)?;
+        }
+        if changed {
+            scan::organization::Rules::default().save(&conn).map_err(err)?;
+            db::set_setting(&conn, scan::Layout::SETTING, "auto").map_err(err)?;
         }
         db::set_setting(&conn, "library_root", &path).map_err(err)?;
     }
@@ -156,11 +163,33 @@ pub(crate) fn start_fresh(app: AppHandle, state: State<Shared>) -> CmdResult<Str
     Ok(path)
 }
 
-/// How the top folders are read (see `scan::Layout`); takes effect with a rescan.
 #[tauri::command(async)]
-pub(crate) fn set_layout(app: AppHandle, state: State<Shared>, layout: String) -> CmdResult<()> {
-    db::set_setting(&state.conn.lock().unwrap(), scan::Layout::SETTING, &layout).map_err(err)?;
-    start_scan(&app, &state);
+pub(crate) fn preview_folders(state: State<Shared>, layout: scan::Layout, rules: Option<scan::organization::Rules>) -> CmdResult<scan::organization::Preview> {
+    let root = state.root().ok_or("Choose a comics folder first.")?;
+    let conn = Connection::open_with_flags(&state.db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(err)?;
+    scan::organization::preview(&conn, &root, layout, rules).map_err(err)
+}
+
+/// Save the reviewed rules and their scan together. A stale preview or a
+/// failed scan leaves both the settings and the library as they were.
+#[tauri::command(async)]
+pub(crate) fn apply_folders(app: AppHandle, state: State<Shared>, layout: scan::Layout, rules: scan::organization::Rules, token: String) -> CmdResult<()> {
+    let root = state.root().ok_or("Choose a comics folder first.")?;
+    if state.jobs.busy.load(Ordering::SeqCst) || state.scanning.swap(true, Ordering::SeqCst) {
+        return Err("Wait for the current scan or file job to finish.".into());
+    }
+    let result = (|| -> anyhow::Result<_> {
+        let mut conn = db::open(&state.db_path)?;
+        backup::make(&conn, &backup::dir(&state.data_dir), scan::now())?;
+        let stats = scan::scan_with(&mut conn, &root, layout, Some(rules), Some(&token))?;
+        db::set_setting(&conn, "last_scan", &serde_json::to_string(&stats)?)?;
+        Ok((conn,stats))
+    })();
+    state.scanning.store(false, Ordering::SeqCst);
+    let (conn, stats) = result.map_err(err)?;
+    finish_scan(&app, &state, stats);
+    let shared = state.inner().clone();
+    std::thread::spawn(move || after_scan(app, shared, conn, root));
     Ok(())
 }
 

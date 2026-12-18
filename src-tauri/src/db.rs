@@ -589,6 +589,8 @@ pub fn collections(conn: &Connection) -> Result<Vec<CollectionSummary>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesSummary {
+    /// The series' parent folders inside its library, for filtering.
+    pub group: String,
     pub id: i64,
     pub name: String,
     pub is_manga: bool,
@@ -640,13 +642,16 @@ const SERIES_SELECT: &str = concat!(
     "),
        COALESCE((SELECT sr.stars FROM series_ratings sr WHERE sr.series_id=s.id),
          (SELECT CASE WHEN COUNT(*) >= MIN(2, (SELECT COUNT(*) FROM comics c4 WHERE c4.series_id=s.id)) THEN AVG(r.stars) END
-            FROM ratings r JOIN comics c4 ON c4.id=r.comic_id WHERE c4.series_id=s.id))
+            FROM ratings r JOIN comics c4 ON c4.id=r.comic_id WHERE c4.series_id=s.id)),
+       CASE WHEN col.at_top THEN s.rel_path ELSE substr(s.rel_path, length(col.name)+2) END
      FROM series s JOIN collections col ON col.id=s.collection_id LEFT JOIN comics c ON c.series_id=s.id
      LEFT JOIN comics fc ON fc.id=(SELECT c2.id FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1)"
 );
 
 fn series_summary(r: &Row) -> rusqlite::Result<SeriesSummary> {
+    let rel: String = r.get(14)?;
     Ok(SeriesSummary {
+        group: rel.rsplit_once('/').map_or_else(String::new, |(dir,_)| dir.to_owned()),
         id: r.get(0)?,
         name: r.get(1)?,
         is_manga: r.get(2)?,

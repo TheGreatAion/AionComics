@@ -24,14 +24,16 @@ AionComics **only reads that folder**, with exceptions you start yourself: comic
 
 ## How your folders are read
 
-Any way of keeping comics works, and nothing on disk is rearranged to fit:
+New libraries use automatic folder detection. If you already have a library, open **Settings › Library › Review folders** to preview the changes. Your current layout stays in use until you choose **Apply**. AionComics saves a database backup before applying and leaves your files in place.
 
-- `Marvel / Saga / Saga 001.cbz`: Marvel is a library, Saga a series. Folders under a series (`Issues`, `Compendium`, `Annuals`…) are its formats.
-- `Saga / Saga 001.cbz`: a folder whose books are named after it, only by number, or all alike is a series. So is one with only numbered folders inside (`Saga / Vol 1 / ...`). These go in a library named after your comics folder.
-- `Saga 001.cbz` loose in the comics folder: books sharing a name are one series, in that same library. A book alone is a series of one, and so it goes loose in a library's folder too.
-- An empty folder at the top is a library waiting for its first series.
+- `Marvel / Spider-Man / 001.cbz` puts Spider-Man in the Marvel library. `Spider-Man / 001.cbz` and loose books such as `Spider-Man 001.cbz` can also sit directly in your comics folder.
+- `DC / Batman / Batman (2011) / Issues / 001.cbz` keeps the 2011 and 2016 runs separate. Choose **Batman** in the group filter on the DC page to see both.
+- `Manga / Completed / Berserk / Vol 01 / Chapter 001.cbz` puts Berserk in Manga, under the Completed group. Volume folders keep chapters in order.
+- `Saga / Issues` and `Saga / Annuals` appear as sections of one series.
+- `One Piece / Chapter 001 / 001.jpg` opens as a book directly from its folder. Pages are sorted by number. A folder with no subfolders or comic files qualifies if it has a numbered image or at least three images. JPG, PNG, WebP and GIF are supported. A cover beside your books stays out of the library.
+- An empty top-level folder is a library waiting for its first series.
 
-If the guess is wrong, *Settings › Library › Folders in your comics folder* says which they are. It only changes how they show.
+**Review folders** is also available during setup. Search for a folder or review suggestions. A library appears in the side panel, a group lets you filter a library, a series holds books, and a section divides a series. Choose **Ignore** to leave a branch out of the library, or **Automatic** to remove a choice. AionComics remembers these choices for future scans. Returning an ignored book at the same path restores its reading position. The preview flags series splits and merges. Check series ratings and settings after either change.
 
 Moving or renaming a book or folder in Explorer keeps its place and details, when there's exactly one book it could be: the same name and size, or for a big file the same size and date.
 

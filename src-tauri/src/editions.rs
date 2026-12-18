@@ -55,11 +55,16 @@ pub fn named_folder(name: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn chapter_number(name: &str) -> Option<f64> {
+    CH_NUM.captures(name).and_then(|c| c[1].parse().ok())
+}
+
 /// The format a file's name says for certain, before it's opened: a word for it ("v14", "Annual",
 /// "Omnibus"), or a number of its own past the series' name (an issue, or a chapter in manga).
 /// None when only its page count could tell ("Batman - The Long Halloween"), or the only number is
 /// the series' own ("Spider-Man 2099").
 pub fn named_file(manga: bool, file_name: &str, series: &str) -> Option<&'static str> {
+    if chapter_number(file_name).is_some() { return Some("chapter"); }
     let file = file_name.to_lowercase();
     if let Some((k, _)) = WORDS.iter().find(|(_, p)| p.is_match(&file)) {
         return Some(k);
@@ -77,6 +82,9 @@ pub fn folder_kind(section: &str) -> Option<&'static str> {
 
 /// The format of one book. `section` is its subfolder within the series ("" for none).
 pub fn kind(manga: bool, section: &str, file_name: &str, pages: i64) -> &'static str {
+    if chapter_number(file_name).is_some() && matches!(folder_kind(section), None | Some("volume")) {
+        return "chapter";
+    }
     if let Some(k) = folder_kind(section) {
         return k;
     }
@@ -111,7 +119,7 @@ static NON_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[^\p{L}\p{N}]+"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+"));
 static LEADING: LazyLock<Regex> = LazyLock::new(|| re(r"^0*(\d{1,4})\s+\D"));
 static VOL_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\b|_)(?:vol(?:ume)?|v|book|part|omnibus|tpb)[\s._]*0*(\d{1,3})(?:\b|_)"));
-static CH_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"\bch(?:apter)?\.?\s*0*(\d{1,4}(?:\.\d)?)"));
+static CH_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"(?:\b|_)(?:ch(?:ap(?:ter)?)?|c)\.?[\s_-]*0*(\d{1,5}(?:\.\d+)?)\b"));
 static AFTER_WORD: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:annual|special|issue)[\s#._-]*0*(\d{1,3})\b"));
 static ANY_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|[\s#_-])0*(\d{1,4}(?:\.\d)?)(?:[\s(._-]|$)"));
 static WORD_NUM: LazyLock<Regex> = LazyLock::new(|| re(r"\bbook (one|two|three|four|five|six|seven|eight|nine|ten)\b"));
@@ -178,7 +186,7 @@ pub fn order_number(file_name: &str, series: &str) -> Option<f64> {
 /// "Titans Annual 002" is 2 as an annual. `series` is the series' name, skipped where the file
 /// name starts with it.
 pub fn number(kind: &str, file_name: &str, series: &str) -> Option<f64> {
-    let stem = file_name.rsplit_once('.').map_or(file_name, |(s, _)| s);
+    let stem = crate::scan::stem(file_name);
     let stem = without_series(stem, series);
     // Years in brackets and dates would otherwise pass for numbers: "Titans 019 (2018)".
     let stem = YEAR.replace_all(stem, " ");

@@ -143,7 +143,7 @@ pub struct Candidate {
 /// Missing books by size.
 pub fn candidates(conn: &Connection) -> Result<HashMap<i64, Vec<Candidate>>> {
     let mut out: HashMap<i64, Vec<Candidate>> = HashMap::new();
-    let mut st = conn.prepare("SELECT id, file_name, COALESCE(size, 0), COALESCE(mtime, 0), fp FROM missing")?;
+    let mut st = conn.prepare("SELECT id, file_name, COALESCE(size, 0), COALESCE(mtime, 0), fp FROM missing WHERE reason!='ignored'")?;
     let rows = st.query_map([], |r| Ok((r.get::<_, i64>(2)?, Candidate { id: r.get(0)?, file_name: r.get(1)?, mtime: r.get(3)?, fp: r.get(4)? })))?;
     for row in rows {
         let (size, c) = row?;
@@ -171,7 +171,7 @@ pub fn which(cands: &[Candidate], name: &str, mtime: i64, fp: &mut dyn FnMut() -
 }
 
 /// A series coming back: its old row, under its old number, before the scan files books into it.
-pub fn series_back(conn: &Connection, rel: &str) -> Result<()> {
+pub fn series_back(conn: &Connection, rel: &str, collection_id: i64) -> Result<()> {
     let row: Option<(i64, String)> =
         conn.query_row("SELECT id, row FROM missing_series WHERE rel_path=?1", [rel], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     if let Some((id, row)) = row {
@@ -181,7 +181,7 @@ pub fn series_back(conn: &Connection, rel: &str) -> Result<()> {
             |r| r.get(0),
         )?;
         if free {
-            insert_row(conn, "series", &row, &[])?;
+            insert_row(conn, "series", &row, &[("collection_id", Value::Integer(collection_id))])?;
         }
         conn.execute("DELETE FROM missing_series WHERE id=?1", [id])?;
     }
@@ -215,7 +215,7 @@ pub fn forget(conn: &Connection, ids: &[i64]) -> Result<()> {
 /// Forget what's been missing longer than it's kept.
 pub fn expire(conn: &Connection, now: i64) -> Result<usize> {
     let old: Vec<i64> = conn
-        .prepare("SELECT id FROM missing WHERE since < ?1")?
+        .prepare("SELECT id FROM missing WHERE reason!='ignored' AND since < ?1")?
         .query_map([now - KEEP_SECS], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     if old.is_empty() {
@@ -241,7 +241,7 @@ pub struct Missing {
 
 pub fn list(conn: &Connection) -> Result<Vec<Missing>> {
     let mut st = conn.prepare(
-        "SELECT id, row, rel_path, since, reason FROM missing ORDER BY since DESC, rel_path COLLATE NOCASE",
+        "SELECT id, row, rel_path, since, reason FROM missing WHERE reason!='ignored' ORDER BY since DESC, rel_path COLLATE NOCASE",
     )?;
     let rows = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?, r.get::<_, String>(4)?)))?;
     let mut out = Vec::new();

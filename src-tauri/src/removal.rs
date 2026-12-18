@@ -30,10 +30,18 @@ fn books_of(conn: &Connection, series: i64) -> Result<Vec<(i64, String)>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// A series can contain another, separately assigned series. Its parent
+/// folder is only a safe target if all the books inside belong to it.
+pub fn exclusive(conn: &Connection, rel: &str, series: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM comics WHERE series_id<>?2 AND substr(rel_path,1,length(?1)+1)=?1||'/')",
+        params![rel,series], |r| r.get(0))?)
+}
+
 fn add_series(conn: &Connection, root: &Path, series: i64, out: &mut Found) -> Result<()> {
     let rel: String = conn.query_row("SELECT rel_path FROM series WHERE id=?1", [series], |r| r.get(0))?;
     let books = books_of(conn, series)?;
-    let folder = root.join(&rel).is_dir();
+    let folder = root.join(&rel).is_dir() && exclusive(conn, &rel, series)?;
     if folder {
         out.places.push(rel.clone());
     }
@@ -76,7 +84,10 @@ pub fn find(conn: &Connection, root: &Path, target: &Target) -> Result<Found> {
                 add_series(conn, root, s, &mut out)?;
             }
             // Its own folder as a whole; the library with no folder of its own is never the comics folder.
-            if !at_top && root.join(&name).is_dir() {
+            if !at_top && root.join(&name).is_dir() && !conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM series s JOIN comics c ON c.series_id=s.id
+                 WHERE s.collection_id<>?2 AND substr(c.rel_path,1,length(?1)+1)=?1||'/')",
+                params![name,id], |r| r.get::<_,bool>(0))? {
                 out.places = vec![name];
             }
         }

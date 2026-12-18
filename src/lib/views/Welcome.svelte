@@ -4,7 +4,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type CollectionSummary } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
-  import { lib } from "$lib/state.svelte";
+  import { lib, sheets } from "$lib/state.svelte";
 
   const SHOWN = 5;
 
@@ -13,8 +13,8 @@
   let books = $state(0);
   let series = $state(0);
   let libraries = $state<CollectionSummary[]>([]);
-  let layout = $state("auto");
-  let correcting = $state(false);
+  let layout = $state<"auto" | "libraries" | "series">("auto");
+  let suggestions = $state(0);
 
   async function begin(start: () => Promise<unknown>) {
     error = null;
@@ -52,14 +52,8 @@
     series = s.lastScan.series;
     libraries = n.collections;
     layout = s.layout;
+    suggestions = s.lastScan.suggestions ?? 0;
     step = "found";
-  }
-
-  async function read(as: string) {
-    correcting = false;
-    lib.scanning = true;
-    step = "looking";
-    await api.setLayout(as);
   }
 
   const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
@@ -90,22 +84,12 @@
       {/each}
       {#if libraries.length > SHOWN}<li class="rest">and {libraries.length - SHOWN} more</li>{/if}
     </ul>
-    {#if correcting}
-      <div class="ways">
-        {#if layout !== "libraries"}
-          <button onclick={() => read("libraries")}>Each folder is a library<small class="code">Marvel / Saga / Saga 001.cbz</small></button>
-        {/if}
-        {#if layout !== "series"}
-          <button onclick={() => read("series")}>Each folder is a series<small class="code">Saga / Saga 001.cbz</small></button>
-        {/if}
-        {#if layout !== "auto"}
-          <button onclick={() => read("auto")}>Work it out for me<small class="fine">Folder by folder</small></button>
-        {/if}
-      </div>
+    {#if suggestions}
+      <p>{many(suggestions, "folder could", "folders could")} be one series or several. Review the suggestions or keep the current grouping.</p>
     {/if}
     <div class="choices">
       <button class="btn" onclick={() => (lib.welcoming = false)}>Looks right</button>
-      {#if !correcting}<button class="link" onclick={() => (correcting = true)}>Something's off</button>{/if}
+      <button class="link" onclick={() => (sheets.folders = { initial: layout, onapplied: show })}>Review folders</button>
     </div>
   {/if}
   {#if error}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
@@ -180,28 +164,6 @@
   .rest {
     color: var(--text-3);
     font-size: var(--u-fine);
-  }
-  .ways {
-    display: grid;
-    gap: 8px;
-    margin-bottom: 28px;
-  }
-  .ways button {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 12px 16px;
-    border-radius: var(--r-lg);
-    text-align: left;
-    box-shadow: inset 0 0 0 1px var(--line);
-    transition: background var(--quick);
-  }
-  .ways button:hover {
-    background: rgb(var(--fg) / 0.07);
-  }
-  .ways small {
-    color: var(--text-3);
-    font-size: 12px;
   }
   .err {
     display: flex;
