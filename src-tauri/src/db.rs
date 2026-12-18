@@ -93,6 +93,27 @@ pub fn open_readonly(path: &Path) -> Result<Connection> {
 /// changes go at the end as a new step; a step that has shipped is never changed or reordered.
 const STEPS: &[fn(&Connection) -> Result<()>] = &[to_1_4, to_1_5_indexes];
 
+/// A database can pass SQLite's integrity check but be missing tables used by the reader.
+/// Check against a fresh library after migrating the staged copy, before replacing anything.
+pub fn check_backup_schema(conn: &Connection) -> Result<()> {
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(SCHEMA)?;
+    migrate(&expected)?;
+    let mut tables = expected.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")?;
+    for table in tables.query_map([], |r| r.get::<_, String>(0))? {
+        let table = table?;
+        let mut cols = expected.prepare("SELECT name FROM pragma_table_info(?1)")?;
+        let mut actual = conn.prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name=?2")?;
+        for col in cols.query_map([&table], |r| r.get::<_, String>(0))? {
+            let col = col?;
+            anyhow::ensure!(actual.exists([&table, &col])?, "The backup is missing {table}.{col}.");
+        }
+    }
+    Ok(())
+}
+
+pub const SCHEMA_VERSION: usize = STEPS.len();
+
 fn migrate(conn: &Connection) -> Result<()> {
     let version = |c: &Connection| -> Result<usize> { Ok(c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?.max(0) as usize) };
     if version(conn)? >= STEPS.len() {

@@ -130,9 +130,8 @@ pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: Strin
         let changed = old.as_ref().is_none_or(|old| tidy(old) != tidy(&path));
         if old.is_some() && changed {
             // What's kept about the old folder's books goes with them, so keep a copy first.
-            if let Err(e) = backup::make(&conn, &backup::dir(&state.data_dir), scan::now()) {
-                eprintln!("backup failed: {e}");
-            }
+            backup::make(&conn, &backup::dir(&state.data_dir), scan::now())
+                .map_err(|e| format!("Couldn't back up the current library. {}", err(e)))?;
             db::note_new_root(&conn).map_err(err)?;
             // Another drive, perhaps: learned again on the next look.
             conn.execute("DELETE FROM settings WHERE key=?1", [LIBRARY_DRIVE]).map_err(err)?;
@@ -227,10 +226,11 @@ pub(crate) fn backup_now(state: State<Shared>) -> CmdResult<backup::Backup> {
 /// restarts and the copy goes in before the database opens.
 #[tauri::command(async)]
 pub(crate) fn restore_backup(app: AppHandle, state: State<Shared>, name: String) -> CmdResult<()> {
-    let dir = backup::dir(&state.data_dir);
-    backup::make(&state.conn.lock().unwrap(), &dir, scan::now()).map_err(err)?;
-    backup::schedule(&state.data_dir, &name).map_err(err)?;
-    relaunch().map_err(err)?;
+    if state.jobs.busy.load(Ordering::SeqCst) || state.scanning.load(Ordering::SeqCst) {
+        return Err("Wait for the current scan or file job to finish.".into());
+    }
+    let src = backup::local(&state.data_dir, &name).map_err(err)?;
+    backup::schedule(&state.conn.lock().unwrap(), &state.data_dir, &src, scan::now(), relaunch).map_err(err)?;
     app.exit(0);
     Ok(())
 }
