@@ -116,23 +116,7 @@ impl Client {
             params.push((k, v.as_str()));
         }
         let url = reqwest::Url::parse_with_params(&format!("{BASE}/{path}/"), &params)?;
-        let resp = tauri::async_runtime::block_on(client.get(url).send());
-        let body: Value = match resp {
-            Ok(r) => {
-                let code = r.status().as_u16();
-                if !(200..300).contains(&code) {
-                    match code {
-                        401 => bail!("Comic Vine didn't accept the API key."),
-                        420 | 429 => bail!("Comic Vine says we're asking too often. It will continue later."),
-                        _ => bail!("Comic Vine answered {code}."),
-                    }
-                }
-                let text = tauri::async_runtime::block_on(r.text())
-                    .map_err(|_| anyhow!("Couldn't reach Comic Vine. Check your connection."))?;
-                serde_json::from_str(&text)?
-            }
-            Err(_) => bail!("Couldn't reach Comic Vine. Check your connection."),
-        };
+        let body = Self::request_json(client.get(url))?;
         match body.get("status_code").and_then(|v| v.as_i64()) {
             Some(1) => {}
             Some(100) => bail!("Comic Vine didn't accept the API key."),
@@ -141,6 +125,21 @@ impl Client {
         }
         let _ = std::fs::write(&cache, serde_json::to_vec(&body)?);
         Ok(body)
+    }
+
+    fn request_json(request: reqwest::RequestBuilder) -> Result<Value> {
+        // The queue runs on a plain thread. Enter Tokio before send() creates its timeout.
+        let text = tauri::async_runtime::block_on(async {
+            let offline = |_| anyhow!("Couldn't reach Comic Vine. Check your connection.");
+            let response = request.send().await.map_err(offline)?;
+            match response.status().as_u16() {
+                200..=299 => response.text().await.map_err(offline),
+                401 => bail!("Comic Vine didn't accept the API key."),
+                420 | 429 => bail!("Comic Vine says we're asking too often. It will continue later."),
+                code => bail!("Comic Vine answered {code}."),
+            }
+        })?;
+        Ok(serde_json::from_str(&text)?)
     }
 
     /// Drop a cached answer, so the next ask goes to Comic Vine.
@@ -1915,6 +1914,19 @@ pub fn series_missing(client: &Client, conn: &Connection, series_id: i64, now: i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_request_times_out_without_an_ambient_runtime() -> Result<()> {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        // Leave the connection unanswered so the request hits its own timeout.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_millis(100)).build()?;
+        let request = client.get(format!("http://{}/?api_key=test", listener.local_addr()?));
+        let err = Client::request_json(request).unwrap_err();
+        assert_eq!(err.to_string(), "Couldn't reach Comic Vine. Check your connection.");
+        Ok(())
+    }
 
     fn vol(id: &str, name: &str, year: &str, publisher: &str, count: i64) -> Volume {
         Volume {
