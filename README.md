@@ -170,11 +170,18 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 
 ### Backing up and restoring
 
-In **Settings › Backups**, use **Back up now** to save a copy at any time. Keep the newest 7, 10 or 30 backups. To save a copy that stays outside this limit, use **Export backup** beside a date and choose a new file name.
+In **Settings › Backups**, use **Back up now** to save a copy at any time. The timeline shows when each copy was made and why. You can name a backup or pin it to keep it until you unpin it. Older backups made before this feature may have fewer details.
 
-Choose **Second copy** to save new backups to another drive. AionComics creates a folder there and starts with a fresh backup. If the drive is disconnected, local backups continue. AionComics checks again every hour and copies any new backups still available locally. Turning this off leaves the copies on the drive. Backups are unencrypted, so choose a private folder.
+- **Smart retention** keeps the seven most recent copies, one per day for seven days with backups, then four weekly and six monthly copies. You can also keep a fixed number of copies (7, 10 or 30). Pinned backups are extra.
+- **Second copy** creates a folder on another drive and starts with a fresh backup. Local backups continue if the drive is disconnected. AionComics retries hourly and copies retained backups made since you enabled it. Turning this off leaves existing copies in place.
+- **Export** next to a date saves a standalone `.db` file outside automatic cleanup. Local backups, second copies and these exports are unencrypted. Keep them in a private folder.
+- **Export library** creates a compressed `.aionbackup` file with the current database, folder rules, shortcuts, appearance and reader preferences. You can include cached covers and prints and set a password. Keep the password somewhere safe. It can't be recovered. The archive excludes comics, device credentials, your Comic Vine key and file job history.
 
-To restore, choose a date or select **Restore from a file**. On a new installation, choose **Restore from a backup** on the welcome screen. Use a trusted AionComics `.db` file. AionComics checks the backup, saves your current library and restarts with the selected database. To undo a restore, restore the copy made just before the restart. Your comic files stay where they are.
+Choose **Review** next to a date or **Choose backup** to open a trusted file. AionComics verifies the copy and compares it with your library. Restore everything or choose categories. Selective restore matches books by relative path and checks size when available. Series match by their folder path. Selected categories replace the matching data, so a bookmark missing from the backup will be removed. Unmatched books stay in your library. AionComics saves a safety copy before restarting. Restore that copy to undo the change.
+
+On another PC, copy your comics separately, keeping their folder structure. Choose **Restore from a backup** on the welcome screen and use **Reconnect folder** to point to the new location before restoring the entire library. Enter your Comic Vine key again on the new PC.
+
+If AionComics can't open the database at startup, the recovery screen lets you find the latest verified local backup, review an older copy or choose a file. It saves the damaged database and its journals in a separate folder under the app data folder before replacement.
 
 ## Interface
 

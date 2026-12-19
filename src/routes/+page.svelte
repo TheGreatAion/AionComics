@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { saveBackupPreferences } from "$lib/backupPreferences";
   import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
   import { beta, lib, loadBoot, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
@@ -18,6 +19,7 @@
   import { startUpdates, updates } from "$lib/updates.svelte";
   import { noteErrorEarly, openBugReport, reportShell } from "$lib/report/boot.svelte";
 
+      void saveBackupPreferences();
   const loadDoor = () => import("$lib/components/Door.svelte");
   const loadCollection = () => import("$lib/views/Collection.svelte");
   const loadSearchOverlay = () => import("$lib/components/SearchOverlay.svelte");

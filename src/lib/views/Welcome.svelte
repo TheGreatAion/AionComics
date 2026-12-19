@@ -3,7 +3,8 @@
   // and how the folders were read, with a way to correct that.
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type CollectionSummary } from "$lib/api";
-  import { restoreFromFile } from "$lib/backups";
+  import RestoreDialog from "$lib/components/RestoreDialog.svelte";
+  import { chooseBackup } from "$lib/backups";
   import Icon from "$lib/components/Icon.svelte";
   import { lib, sheets } from "$lib/state.svelte";
 
@@ -16,13 +17,14 @@
   let libraries = $state<CollectionSummary[]>([]);
   let layout = $state<"auto" | "libraries" | "series">("auto");
   let suggestions = $state(0);
+  let backupFile = $state<string | null>(null);
   let restoring = $state(false);
 
   async function restore() {
     restoring = true;
     error = null;
     try {
-      await restoreFromFile();
+      backupFile = await chooseBackup();
     } catch (e) {
       error = String(e);
     } finally {
@@ -73,6 +75,7 @@
   const many = (n: number, one: string, more: string) => `${n.toLocaleString()} ${n === 1 ? one : more}`;
 </script>
 
+{#if backupFile}<RestoreDialog source={{ path: backupFile }} onclose={() => backupFile = null} />{/if}
 <div class="welcome">
   <h1>AionComics</h1>
   {#if step === "start"}
