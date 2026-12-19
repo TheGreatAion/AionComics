@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open, save } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
-  import { exportBackup, restoreFromFile } from "$lib/backups";
+  import RestoreDialog from "$lib/components/RestoreDialog.svelte";
+  import { saveBackupPreferences } from "$lib/backupPreferences";
+  import { exportBackup, chooseBackup } from "$lib/backups";
   import type { BackupDestination } from "$lib/api";
   import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings } from "$lib/api";
   import { files } from "$lib/files.svelte";
@@ -31,8 +33,13 @@
   let backupError = $state("");
   let backupMessage = $state("");
   let destination = $state<BackupDestination | null>(null);
-  // The backup you've asked to restore, waiting for a yes.
-  let confirming = $state<string | null>(null);
+  let previewSource = $state<{ name?: string; path?: string } | null>(null);
+  let editing = $state("");
+  let label = $state("");
+  let portable = $state(false);
+  let artwork = $state(false);
+  let password = $state("");
+  let repeat = $state("");
   let showAll = $state(false);
   let version = $state("");
   // Books taken off Continue reading, to put back.
@@ -302,6 +309,12 @@
   }
 
   // ---------- backups ----------
+  $effect(() => {
+    if (shown !== "backups") {
+      password = repeat = "";
+      portable = false;
+    }
+  });
   async function refreshBackups() {
     try {
       backups = await api.backups();
@@ -322,8 +335,28 @@
     } finally {
       await refreshBackups();
       backupBusy = false;
-      confirming = null;
+      editing = "";
     }
+  }
+  async function browseBackups() {
+    const path = await chooseBackup();
+    if (path) previewSource = { path };
+  }
+  async function exportPortable() {
+    if (password && password !== repeat) throw new Error("Passwords don't match.");
+    const passphrase = password;
+    const includeArt = artwork;
+    const path = await save({
+      title: "Save portable backup",
+      defaultPath: `AionComics-${new Date().toISOString().slice(0,10)}.aionbackup`,
+      filters: [{ name: "Portable backup", extensions: ["aionbackup"] }],
+    });
+    if (!path) return;
+    await saveBackupPreferences();
+    await api.exportPortable(path, includeArt, passphrase);
+    password = repeat = "";
+    portable = false;
+    backupMessage = `Portable backup saved to ${path}`;
   }
   async function chooseDestination() {
     const folder = await open({ directory: true, title: "Choose a folder for a second copy of each new backup" });
@@ -341,6 +374,7 @@
 </script>
 
 <svelte:window onkeydowncapture={capture} />
+{#if previewSource}<RestoreDialog source={previewSource} onclose={() => { previewSource = null; void refreshBackups(); }} />{/if}
 
 {#snippet toggle(on: boolean, flip: () => void, label: string)}
   <button class="tog" class:on role="switch" aria-checked={on} aria-label={label} onclick={flip}><i></i></button>
@@ -717,8 +751,8 @@
                 Last local backup
                 <small class="fine">{backups.length ? `${when(backups[0].madeAt)} · one a day` : "None yet"}</small>
               </div>
-              <button class="ico" title="Back up now" aria-label="Back up now" disabled={backupBusy} onclick={() => backupAction(api.backupNow)}>
-                <span class:spin={backupBusy && !confirming}><Icon name={backupBusy && !confirming ? "rescan" : "plus"} size={17} /></span>
+              <button class="ico" title="Back up now" aria-label="Back up now" disabled={backupBusy} onclick={() => backupAction(async () => { await saveBackupPreferences(); await api.backupNow(); })}>
+                <span class:spin={backupBusy}><Icon name={backupBusy ? "rescan" : "plus"} size={17} /></span>
               </button>
             </div>
             {#if backupError}<p class="err" role="alert"><Icon name="alert" size={14} />{backupError}</p>{/if}
@@ -727,31 +761,38 @@
               <ul class="backups">
                 {#each showAll ? backups : backups.slice(0, 3) as b (b.name)}
                   <li>
-                    <span class="fine">{when(b.madeAt)}</span>
-                    <span class="fine dim">{bytes(b.size)}</span>
-                    {#if confirming === b.name}
-                      <span class="ask">Restart with this backup?</span>
-                      <button class="ico" title="Restore and restart" aria-label="Restore and restart" disabled={backupBusy} onclick={() => backupAction(() => api.restoreBackup(b.name))}>
-                        <span class:spin={backupBusy}><Icon name={backupBusy ? "rescan" : "check"} size={16} /></span>
-                      </button>
-                      <button class="ico" title="Cancel" aria-label="Cancel" disabled={backupBusy} onclick={() => (confirming = null)}><Icon name="close" size={15} /></button>
-                    {:else}
-                      <button class="ico" title="Export backup" aria-label="Export backup" disabled={backupBusy} onclick={() => backupAction(() => saveBackup(b.name))}>
-                        <Icon name="download" size={16} />
-                      </button>
-                      <button class="ico" title="Restore this backup (it backs up first, so it can be undone)" aria-label="Restore this backup" disabled={backupBusy} onclick={() => (confirming = b.name)}>
-                        <Icon name="undo" size={16} />
-                      </button>
-                    {/if}
+                    <div class="snapshot">
+                      {#if editing === b.name}
+                        <form onsubmit={(e) => { e.preventDefault(); void backupAction(() => api.editBackup(b.name, label, b.pinned)); }}>
+                          <input bind:value={label} maxlength="100" aria-label="Backup name" placeholder={b.reason || "Backup name"} />
+                          <button disabled={backupBusy}>Save</button>
+                          <button type="button" class="link" onclick={() => editing = ""}>Cancel</button>
+                        </form>
+                      {:else}
+                        <strong>{b.label || b.reason || "Library backup"}{b.pinned ? " · Pinned" : ""}</strong>
+                      {/if}
+                      <small>{when(b.madeAt)} · {bytes(b.size)}{b.label && b.reason ? ` · ${b.reason}` : ""}</small>
+                      <small title={b.verifiedAt ? when(b.verifiedAt) : undefined}>
+                        {#if b.failed}<span class="failed">Verification failed</span>{:else}{b.verifiedAt ? "Verified" : "Check on preview"}{/if}
+                        {#if b.counts} · {b.counts.books.toLocaleString()} comics · {b.counts.read.toLocaleString()} read · {b.counts.bookmarks.toLocaleString()} bookmarks{/if}
+                      </small>
+                    </div>
+                    <div class="backup-actions">
+                      <button class="link" disabled={backupBusy} onclick={() => { editing = b.name; label = b.label; }}>Rename</button>
+                      <button class="link" disabled={backupBusy} onclick={() => backupAction(() => api.editBackup(b.name,b.label,!b.pinned))}>{b.pinned ? "Unpin" : "Pin"}</button>
+                      <button class="link" title="Save an unencrypted .db copy" disabled={backupBusy} onclick={() => backupAction(() => saveBackup(b.name))}>Export</button>
+                      <button disabled={backupBusy} onclick={() => previewSource = { name: b.name }}>Review</button>
+                    </div>
                   </li>
                 {/each}
               </ul>
               {#if backups.length > 3 && !showAll}<button class="link more" onclick={() => (showAll = true)}>{backups.length - 3} more</button>{/if}
             {/if}
             <div class="row">
-              <div class="lbl">Keep<small>Older backups are removed from both locations. Exports are kept.</small></div>
+              <div class="lbl">Keep<small>{s.options.backupsKeep === 0 ? "7 daily, 4 weekly and 6 monthly, plus recent changes." : "Older backups are removed from both locations."} Pins and exports are kept.</small></div>
               {@render choice(
                 [
+                  { key: 0, label: "Smart" },
                   { key: 7, label: "7" },
                   { key: 10, label: "10" },
                   { key: 30, label: "30" },
@@ -779,8 +820,25 @@
             </div>
             {#if destination?.error}<p class="err" role="alert">Second copy failed. {destination.error} Retrying hourly.</p>{/if}
             <div class="row">
+              <div class="lbl">Portable backup<small>Save your current library, folder rules, reader preferences and shortcuts. Comic files are separate.</small></div>
+              <button class="link backup-actions" disabled={backupBusy} onclick={() => { portable = !portable; password = repeat = ""; }}>{portable ? "Cancel" : "Export library"}</button>
+            </div>
+            {#if portable}
+              <form class="portable" onsubmit={(e) => { e.preventDefault(); void backupAction(exportPortable); }}>
+                <label><input type="checkbox" bind:checked={artwork} /> Include cached covers and prints</label>
+                <label>Password (optional)<input type="password" autocomplete="new-password" bind:value={password} /></label>
+                {#if password}
+                  <label>Confirm password<input required type="password" autocomplete="new-password" bind:value={repeat} /></label>
+                  <small>Keep your password safe. It can't be recovered.</small>
+                {:else}
+                  <small>Leave the password blank to save an unencrypted file.</small>
+                {/if}
+                <button class="btn" disabled={backupBusy || (!!password && password !== repeat)}>{backupBusy ? "Saving…" : "Save portable backup"}</button>
+              </form>
+            {/if}
+            <div class="row">
               <div class="lbl">Restore from a file<small>Restores library data and reading progress. Comic files are separate.</small></div>
-              <button class="link backup-actions" disabled={backupBusy} onclick={() => backupAction(restoreFromFile)}>Choose backup</button>
+              <button class="link backup-actions" disabled={backupBusy} onclick={() => backupAction(browseBackups)}>Choose backup</button>
             </div>
           </section>
         </div>
@@ -1387,14 +1445,15 @@
     font-size: 12px;
     border-bottom: 1px solid var(--line);
   }
-  .backups .dim {
-    color: var(--text-3);
-    margin-right: auto;
-  }
-  .backups .ask {
-    color: var(--text);
-  }
-
+  .backups li { padding: 14px 0; }
+  .snapshot { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+  .snapshot strong { font-size: 14px; font-weight: 500; }
+  .snapshot .failed { color: var(--danger-text); }
+  .snapshot small, .portable small { display: block; margin-top: 4px; color: var(--text-3); font-size: 12px; }
+  .snapshot form, .portable label { display: flex; align-items: center; gap: 10px; }
+  .snapshot input, .portable input[type="password"] { flex: 1; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgb(var(--fg) / .04); }
+  .portable { display: grid; gap: 12px; padding: 16px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+  .portable .btn { justify-self: start; }
   .about {
     margin: 56px var(--pad) 0;
     display: flex;

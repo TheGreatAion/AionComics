@@ -158,7 +158,42 @@ export interface Home {
 }
 
 /** A copy of the library database: reading progress, bookmarks, panel edits and metadata. */
+export interface BackupCounts {
+  books: number;
+  read: number;
+  bookmarks: number;
+  ratings: number;
+  matched: number;
+  edits: number;
+  panels: number;
+  wanted: number;
+}
+
+export interface RestorePreview {
+  token: number;
+  source: string;
+  backup: BackupCounts;
+  root: string | null;
+  artwork: number;
+  preferences: boolean;
+  comparison: null | {
+    current: BackupCounts;
+    matched: number;
+    newer: number;
+    added: number;
+    missing: number;
+    conflicts: number;
+    examples: string[];
+  };
+}
+
 export interface Backup {
+  reason: string;
+  pinned: boolean;
+  label: string;
+  verifiedAt: number | null;
+  failed: boolean;
+  counts: BackupCounts | null;
   name: string;
   /** Unix seconds. */
   madeAt: number;
@@ -794,9 +829,15 @@ export const api = {
   backupDestination: () => call<BackupDestination>("backup_destination"),
   setBackupDestination: (folder: string | null) => call<void>("set_backup_destination", { folder }),
   exportBackup: (name: string, path: string) => call<void>("export_backup", { name, path }),
-  restoreFile: (path: string) => call<void>("restore_backup", { path }),
-  /** Backs up today's state, then restarts AionComics with the chosen backup in place. */
-  restoreBackup: (name: string) => call<void>("restore_backup", { name }),
+  editBackup: (name: string, label: string, pinned: boolean) => call<void>("edit_backup", { name, label, pinned }),
+  exportPortable: (path: string, artwork: boolean, password: string) => call<void>("export_portable", { path, artwork, password }),
+  previewBackup: (args: { name?: string; path?: string; password?: string }) => call<RestorePreview>("preview_backup", args),
+  latestVerified: () => call<RestorePreview>("latest_verified"),
+  recoveryInfo: () => call<[string, Backup[]]>("recovery_info"),
+  cancelPreview: (token: number) => call<void>("cancel_preview", { token }),
+  restoreBackup: (token: number, selection: Record<string, boolean> | null, root: string | null) =>
+    call<void>("restore_backup", { token, selection, root }),
+  saveBackupPreferences: (preferences: Record<string, string>) => call<void>("save_backup_preferences", { preferences }),
   boot: () => call<BootInfo>("boot"),
   home: () => call<Home>("home"),
   nav: () => call<NavInfo>("nav"),

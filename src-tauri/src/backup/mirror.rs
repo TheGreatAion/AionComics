@@ -82,10 +82,27 @@ fn copy_pending(data: &Path, limit: usize) -> Result<()> {
     let Some(mut dest) = read(data)? else { return Ok(()) };
     // Never recreate a missing folder on a different drive with the same letter.
     ensure!(dest.folder.is_dir(), "Reconnect the drive or choose another folder.");
-    for b in list(&dir(data))?.into_iter().take(limit).filter(|b| b.made_at >= dest.since) {
+    let all = list(&dir(data))?;
+    // An empty or partially lost local folder must not erase the surviving copies.
+    let mut history = all.clone();
+    for owned in list(&dest.folder)? {
+        if dest.copies.contains(&owned.made_at) && !all.iter().any(|b| b.made_at == owned.made_at) {
+            history.push(owned);
+        }
+    }
+    history.sort_by_key(|b| std::cmp::Reverse(b.made_at));
+    let kept = timeline::retained(&history, limit);
+    for b in all.iter().filter(|b| !b.details.failed && kept.contains(&b.made_at) && b.made_at >= dest.since) {
         let target = dest.folder.join(&b.name);
         if dest.copies.contains(&b.made_at) && target.try_exists()? {
-            ensure!(target.metadata()?.len() == b.size, "The size of {} has changed. Move it out of the backup folder to retry.", b.name);
+            ensure!(
+                target.metadata()?.len() == b.size,
+                "The size of {} has changed. Move it out of the backup folder to retry.",
+                b.name
+            );
+            if timeline::read(&target).ok().as_ref() != Some(&b.details) {
+                timeline::write(&target, &b.details)?;
+            }
             continue;
         }
         export(data, &b.name, &target)?;
@@ -94,13 +111,18 @@ fn copy_pending(data: &Path, limit: usize) -> Result<()> {
             dest.copies.sort_unstable();
             save(data, &dest)?;
         }
+        timeline::write(&target, &b.details)?;
     }
-    while dest.copies.len() > limit {
-        let path = dest.folder.join(format!("library-{}.db", dest.copies[0]));
+    if kept.is_empty() {
+        return Ok(());
+    }
+    while let Some(index) = dest.copies.iter().position(|t| !kept.contains(t)) {
+        let path = dest.folder.join(format!("library-{}.db", dest.copies[index]));
         if path.try_exists()? {
-            fs::remove_file(path)?;
+            fs::remove_file(&path)?;
+            let _ = fs::remove_file(path.with_extension("json"));
         }
-        dest.copies.remove(0);
+        dest.copies.remove(index);
         save(data, &dest)?;
     }
     Ok(())
@@ -114,19 +136,26 @@ pub fn start(app: crate::AppHandle, state: crate::Shared) {
     if state.mirror.signal.set(tx).is_err() {
         return;
     }
-    std::thread::spawn(move || loop {
-        let limit = keep(&state.read());
-        {
-            let _guard = COPYING.lock().unwrap();
-            let error = copy_pending(&state.data_dir, limit).err().map(crate::err);
-            let mut last = state.mirror.error.lock().unwrap();
-            if let Some(e) = &error && last.is_none() {
-                crate::backup_warning(&app, format!("Couldn't save the second copy. Local backups continue. AionComics will try again in an hour.\n\n{e}"));
+    std::thread::spawn(move || {
+        loop {
+            let limit = keep(&state.read());
+            {
+                let _guard = COPYING.lock().unwrap();
+                let error = copy_pending(&state.data_dir, limit).err().map(crate::err);
+                let mut last = state.mirror.error.lock().unwrap();
+                if let Some(e) = &error
+                    && last.is_none()
+                {
+                    crate::backup_warning(
+                        &app,
+                        format!("Couldn't save the second copy. Local backups continue. AionComics will try again in an hour.\n\n{e}"),
+                    );
+                }
+                *last = error;
             }
-            *last = error;
+            let _ = app.emit("backups-changed", ());
+            let _ = rx.recv_timeout(std::time::Duration::from_secs(3600));
         }
-        let _ = app.emit("backups-changed", ());
-        let _ = rx.recv_timeout(std::time::Duration::from_secs(3600));
     });
 }
 

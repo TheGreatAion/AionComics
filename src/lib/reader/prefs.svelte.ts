@@ -1,3 +1,4 @@
+import { scheduleBackupPreferences } from "$lib/backupPreferences";
 // Reader preferences that persist between books and launches: the reader's own changes included.
 
 export type Fit = "height" | "width" | "page" | "full";
@@ -45,6 +46,7 @@ export const prefs = $state<Prefs>(load());
 export function savePrefs() {
   try {
     localStorage.setItem("aion.reader", JSON.stringify(prefs));
+    void scheduleBackupPreferences();
   } catch {}
 }
 

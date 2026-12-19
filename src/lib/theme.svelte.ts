@@ -1,3 +1,4 @@
+import { saveBackupPreferences } from "$lib/backupPreferences";
 // Dark (warm charcoal) or light (Paper), or whichever Windows is set to. app.html applies the saved
 // choice before the first paint, so the window never flashes the other one.
 export type Theme = "dark" | "light";
@@ -33,5 +34,6 @@ export function setTheme(c: ThemeChoice) {
   apply();
   try {
     localStorage.setItem(KEY, c);
+    void saveBackupPreferences();
   } catch {}
 }

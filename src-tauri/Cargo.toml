@@ -60,6 +60,8 @@ tauri-plugin-updater = { version = "2.14.1", default-features = false, features 
 tauri-plugin-process = "2.4.0"
 # Pictures and files sent with a report.
 base64 = "0.23"
+# Password-protected portable library exports.
+age = { version = "0.11.3", default-features = false }
 
 
 # Optimize for size by default, while keeping CPU-bound SIMD image and archive inner loops fast.

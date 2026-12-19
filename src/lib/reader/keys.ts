@@ -1,3 +1,4 @@
+import { saveBackupPreferences } from "$lib/backupPreferences";
 // Keyboard shortcuts: one string per chord, e.g. "ctrl+ArrowLeft", "shift+c", "+", "F1".
 
 /** Turn a key event into a chord string. Shift only counts for letters and named keys,
@@ -45,5 +46,6 @@ export function loadOverrides(): Record<string, string[]> {
 export function saveOverrides(o: Record<string, string[]>) {
   try {
     localStorage.setItem("aion.keys", JSON.stringify(o));
+    void saveBackupPreferences();
   } catch {}
 }

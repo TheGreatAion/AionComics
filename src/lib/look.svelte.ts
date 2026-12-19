@@ -1,3 +1,4 @@
+import { saveBackupPreferences } from "$lib/backupPreferences";
 // How the app moves, and the cover behind collections' names: choices on the Settings page, kept
 // in this window's storage. app.html applies the motion choice before the first paint.
 
@@ -23,6 +24,7 @@ export const look = $state({
 function store(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
+    void saveBackupPreferences();
   } catch {}
 }
 

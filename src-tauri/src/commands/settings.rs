@@ -130,7 +130,7 @@ pub(crate) fn set_library_root(app: AppHandle, state: State<Shared>, path: Strin
         let changed = old.as_ref().is_none_or(|old| tidy(old) != tidy(&path));
         if old.is_some() && changed {
             // What's kept about the old folder's books goes with them, so keep a copy first.
-            backup::make(&conn, &backup::dir(&state.data_dir), scan::now())
+            backup::create(&conn, &backup::dir(&state.data_dir), scan::now(), "Before changing library")
                 .map_err(|e| format!("Couldn't back up the current library. {}", err(e)))?;
             state.mirror.wake();
             db::note_new_root(&conn).map_err(err)?;
@@ -180,7 +180,7 @@ pub(crate) fn apply_folders(app: AppHandle, state: State<Shared>, layout: scan::
     }
     let result = (|| -> anyhow::Result<_> {
         let mut conn = db::open(&state.db_path)?;
-        backup::make(&conn, &backup::dir(&state.data_dir), scan::now())?;
+        backup::create(&conn, &backup::dir(&state.data_dir), scan::now(), "Before reorganizing folders")?;
         state.mirror.wake();
         let stats = scan::scan_with(&mut conn, &root, layout, Some(rules), Some(&token))?;
         db::set_setting(&conn, "last_scan", &serde_json::to_string(&stats)?)?;
@@ -220,6 +220,13 @@ pub(crate) fn backups(state: State<Shared>) -> CmdResult<Vec<backup::Backup>> {
 }
 
 #[tauri::command(async)]
+pub(crate) fn edit_backup(state: State<Shared>, name: String, label: String, pinned: bool) -> CmdResult<()> {
+    backup::timeline::edit(&state.data_dir, &name, label, pinned).map_err(err)?;
+    state.mirror.wake();
+    Ok(())
+}
+
+#[tauri::command(async)]
 pub(crate) fn backup_now(state: State<Shared>) -> CmdResult<backup::Backup> {
     let conn = db::open(&state.db_path).map_err(err)?;
     let saved = backup::make(&conn, &backup::dir(&state.data_dir), scan::now()).map_err(err)?;
@@ -249,20 +256,23 @@ pub(crate) fn set_backup_destination(state: State<Shared>, folder: Option<PathBu
     state.mirror.configure(&state.data_dir, folder, since).map_err(err)
 }
 
-/// Put a backup back: today's state is backed up first (so this can be undone), then AionComics
-/// restarts and the copy goes in before the database opens.
 #[tauri::command(async)]
-pub(crate) fn restore_backup(app: AppHandle, state: State<Shared>, name: Option<String>, path: Option<PathBuf>) -> CmdResult<()> {
-    if state.jobs.busy.load(Ordering::SeqCst) || state.scanning.load(Ordering::SeqCst) {
-        return Err("Wait for the current scan or file job to finish.".into());
+pub(crate) fn export_portable(state: State<Shared>, path: PathBuf, artwork: bool, password: String) -> CmdResult<()> {
+    let conn = db::open(&state.db_path).map_err(err)?;
+    let thumbs = artwork.then_some(state.thumbs_dir.as_path());
+    backup::portable::export_current(&conn, &state.data_dir, thumbs, &path, password).map_err(err)
+}
+
+#[tauri::command(async)]
+pub(crate) fn save_backup_preferences(state: State<Shared>, preferences: std::collections::BTreeMap<String, String>) -> CmdResult<()> {
+    let json = serde_json::to_string(&preferences).map_err(err)?;
+    if json.len() > 262144 || preferences.keys().any(|k| !backup::PREFERENCE_KEYS.contains(&k.as_str())) {
+        return Err("Invalid reader preferences.".into());
     }
-    let src = match (name, path) {
-        (Some(name), None) => backup::local(&state.data_dir, &name),
-        (None, Some(path)) => backup::external_source(&state.data_dir, path),
-        _ => return Err("Choose one backup to restore.".into()),
-    }.map_err(err)?;
-    backup::schedule(&state.conn.lock().unwrap(), &state.data_dir, &src, scan::now(), relaunch).map_err(err)?;
-    app.exit(0);
+    let c = state.conn.lock().unwrap();
+    if db::get_setting(&c, backup::selective::PREFS).map_err(err)?.as_ref() != Some(&json) {
+        db::set_setting(&c, backup::selective::PREFS, &json).map_err(err)?;
+    }
     Ok(())
 }
 

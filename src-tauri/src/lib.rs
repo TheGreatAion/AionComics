@@ -122,6 +122,7 @@ impl ReadPool {
 pub struct AppState {
     data_dir: PathBuf,
     backup_error: Option<String>,
+    restored: bool,
     mirror: backup::mirror::Worker,
     db_path: PathBuf,
     conn: Mutex<Connection>,
@@ -386,7 +387,7 @@ impl Options {
         let flag = |b: bool| if b { "1" } else { "0" };
         db::set_setting(conn, "watch_folder", flag(self.watch_folder))?;
         db::set_setting(conn, "read_file_details", flag(self.read_file_details))?;
-        db::set_setting(conn, "backups_keep", &self.backups_keep.max(1).to_string())?;
+        db::set_setting(conn, "backups_keep", &self.backups_keep.to_string())?;
         db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))?;
         db::set_setting(conn, cv::ARCS_SETTING, flag(self.story_arcs))
     }
@@ -987,14 +988,18 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     crash_log(&data_dir);
     let db_path = data_dir.join("library.db");
     // A backup you chose to restore goes in before anything opens the database.
-    let (restored, mut backup_error) = match backup::apply_pending(&data_dir, &db_path) {
+    let (restored, mut backup_error) = match backup::install(&data_dir, &db_path, &thumbs_dir) {
         Ok(restored) => (restored, None),
         Err(e) => (false, Some(format!("Couldn't restore the backup. The current library was kept.\n\n{}", err(e)))),
     };
+    if db_path.try_exists()? {
+        anyhow::ensure!(db_path.metadata()?.len() > 0, "The library database is empty.");
+    } else if !backup::list(&backup::dir(&data_dir))?.is_empty() {
+        anyhow::bail!("The library database is missing.");
+    }
     let conn = db::open(&db_path)?;
+    conn.prepare("SELECT comics.rel_path,series.name,settings.key,bookmarks.page FROM comics,series,settings,bookmarks LIMIT 0")?;
     if restored {
-        // Numeric book IDs may belong to different comics in the restored library.
-        clear_restored_thumbnails(&thumbs_dir);
         if let Err(e) = backup::prune(&backup::dir(&data_dir), backup::keep(&conn)) {
             backup_error = Some(format!("Library restored. Couldn't remove older backups.\n\n{}", err(e)));
         }
@@ -1003,6 +1008,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     let state: Shared = Arc::new(AppState {
         data_dir: data_dir.clone(),
         backup_error,
+        restored,
         mirror: Default::default(),
         db_path,
         conn: Mutex::new(conn),
@@ -1102,7 +1108,11 @@ pub fn run() {
             _ => {}
         })
         .register_asynchronous_uri_scheme_protocol("aion", |ctx, request, responder| {
-            let state = ctx.app_handle().state::<Shared>().inner().clone();
+            let Some(shared) = ctx.app_handle().try_state::<Shared>() else {
+                responder.respond(Response::builder().status(503).body(Vec::<u8>::new()).unwrap());
+                return;
+            };
+            let state = shared.inner().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 responder.respond(handle_image(&state, &request));
             });
@@ -1112,12 +1122,20 @@ pub fn run() {
                 Some(home) => (home.join("data"), home.join("cache")),
                 None => (app.path().app_data_dir()?, app.path().app_cache_dir()?),
             };
-            let state: Shared = match pre_init.lock().unwrap().take() {
-                Some((pd, pc, handle)) if pd == data_dir && pc == cache_dir => match handle.join() {
-                    Ok(Ok(s)) => s,
-                    _ => init_state(data_dir.clone(), cache_dir.clone())?,
-                },
-                _ => init_state(data_dir.clone(), cache_dir.clone())?,
+            let loaded = match pre_init.lock().unwrap().take() {
+                Some((pd, pc, handle)) if pd == data_dir && pc == cache_dir => {
+                    handle.join().unwrap_or_else(|_| init_state(data_dir.clone(), cache_dir.clone()))
+                }
+                _ => init_state(data_dir.clone(), cache_dir.clone()),
+            };
+            app.manage(backup::recovery::Recovery::new(data_dir.clone(), loaded.as_ref().err().map(err)));
+            let state = match loaded {
+                Ok(state) => state,
+                Err(_) => {
+                    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("recovery".into()))
+                        .title("AionComics recovery").inner_size(860., 700.).build()?;
+                    return Ok(());
+                }
             };
             app.manage(state.clone());
             // Create the main window visibly at its saved placement with its dark native background
@@ -1130,6 +1148,28 @@ pub fn run() {
                 .shadow(true)
                 .background_color(tauri::window::Color(0x1a, 0x1b, 0x1d, 0xff))
                 .visible(true);
+            if state.restored {
+                // Apply the restored preferences before Svelte reads them, once per restart.
+                let prefs = db::get_setting(&state.read(), backup::selective::PREFS)?
+                    .and_then(|v| serde_json::from_str::<HashMap<String, String>>(&v).ok());
+                if let Some(prefs) = prefs {
+                    let keys = serde_json::to_string(&backup::PREFERENCE_KEYS)?;
+                    let json = serde_json::to_string(&prefs)?;
+                    wb = wb.initialization_script(format!(r#"
+                        if (window === window.top) {{
+                            try {{
+                                if (!sessionStorage.getItem('aion.restored')) {{
+                                    const prefs = {json};
+                                    for (const k of {keys}) {{
+                                        if (typeof prefs[k] === 'string') localStorage.setItem(k, prefs[k]);
+                                        else localStorage.removeItem(k);
+                                    }}
+                                    sessionStorage.setItem('aion.restored', '1');
+                                }}
+                            }} catch {{}}
+                        }}"#));
+                }
+            }
             if let Some(ref p) = initial {
                 wb = wb.position(p.x, p.y).inner_size(p.width, p.height).maximized(p.maximized);
             } else {
@@ -1202,7 +1242,7 @@ pub fn run() {
                         let dir = backup::dir(&state.data_dir);
                         let result = backup::due(&dir, scan::now()).and_then(|due| {
                             if due {
-                                backup::make(&db::open(&state.db_path)?, &dir, scan::now())?;
+                                backup::create(&db::open(&state.db_path)?, &dir, scan::now(), "Automatic")?;
                                 state.mirror.wake();
                             }
                             Ok(())
@@ -1246,10 +1286,17 @@ pub fn run() {
             commands::settings::rescan,
             commands::settings::backups,
             commands::settings::backup_now,
+            commands::settings::edit_backup,
             commands::settings::export_backup,
             commands::settings::backup_destination,
             commands::settings::set_backup_destination,
-            commands::settings::restore_backup,
+            commands::settings::export_portable,
+            commands::settings::save_backup_preferences,
+            backup::recovery::preview_backup,
+            backup::recovery::cancel_preview,
+            backup::recovery::restore_backup,
+            backup::recovery::recovery_info,
+            backup::recovery::latest_verified,
             commands::library::boot,
             commands::library::home,
             commands::library::nav,
@@ -1380,7 +1427,7 @@ pub fn run() {
         .run(|app, event| {
             // The last of your reading goes to YACReader on the way out.
             if let tauri::RunEvent::Exit = event {
-                let state = app.state::<Shared>();
+                let Some(state) = app.try_state::<Shared>() else { return };
                 state.archives.cleanup_temp();
                 send_to_yacreader(state.inner());
                 let _ = state.conn.lock().unwrap().execute_batch("PRAGMA optimize;");
