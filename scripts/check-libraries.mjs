@@ -20,6 +20,7 @@ const ACCEPTED = {
   "GHSA-6cf5-gc4q-fm3x": NO_SERVER,
   "GHSA-pfhg-q3qv-9q6r": NO_SERVER,
   "GHSA-pxg6-pf52-xh8x": "only SvelteKit's server reads cookies with it; AionComics has none (fixed only in SvelteKit 3)",
+  "RUSTSEC-2026-0620": "only builds made with nightly Rust are affected, and never x25519, the one part used (by age, for backup passwords)",
 };
 const libs = [];
 
