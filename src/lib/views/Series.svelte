@@ -15,6 +15,7 @@
   import { bareEnter, nearest } from "$lib/keynav";
   import { motionMs } from "$lib/look.svelte";
   import Cover from "$lib/components/Cover.svelte";
+  import { splitTitle } from "$lib/titles";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { hue } from "$lib/color";
@@ -175,7 +176,7 @@
     if (c) backdrop = { id: c.id, hue: ink(c), at: 20 + (shuffled(c.id) % 61) };
   });
   const letterCovers = $derived.by(() => {
-    const letters = [...headline.title].filter((ch) => ch !== " ").length;
+    const letters = [...splitTitle(headline.title).main].filter((ch) => ch !== " ").length;
     const others = inView.filter((c) => c.id !== backdrop?.id);
     return [...(others.length ? others : inView)]
       .sort((a, b) => shuffled(a.id) - shuffled(b.id))
@@ -1062,7 +1063,7 @@
       {#if look.backdrop && backdrop}
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />
       {/if}
-      <LetterHeadline text={headline.title} covers={letterCovers} maxLines={4} tallest={250} />
+      <LetterHeadline text={headline.title} covers={letterCovers} series />
       {#if headline.by}<div class="caption byline">{headline.by}</div>{/if}
     </div>
     <!-- Where it lives and who made it; fetching its details, and more. -->
@@ -1414,18 +1415,22 @@
     min-height: 100vh;
     padding-bottom: 80px;
   }
-  /* The headline's panel (see LetterHeadline and InkPrint), as on collection pages. A long name
-     sets small, so the panel keeps a height of its own and the name sits in the middle of it. */
+  /* The headline's panel (see LetterHeadline and InkPrint), as on collection pages. It grows with a
+     name on several lines, and keeps a height of its own for a short one. The room at the top keeps
+     the letters clear of the count box. */
   .top {
     position: relative;
     margin: 64px var(--pad) 0;
-    padding: 34px 24px 30px;
+    padding: 66px 24px 36px;
     min-height: 300px;
     display: flex;
     flex-direction: column;
     justify-content: center;
     border: 4px solid var(--panel-line);
     background: var(--raised);
+  }
+  .top:has(> .byline) {
+    padding-bottom: 58px;
   }
   .top > :global(.headline) {
     position: relative;
