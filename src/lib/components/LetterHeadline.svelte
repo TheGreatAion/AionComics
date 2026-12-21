@@ -25,6 +25,7 @@
   import { untrack, type Snippet } from "svelte";
   import { coverUrl } from "$lib/api";
   import { warmImage } from "$lib/preload";
+  import { LEAD, setName, setSub, splitTitle } from "$lib/titles";
 
   // A name set huge, each letter cut out of a cover. Covers take the letters in turn, so with fewer
   // books than letters they repeat, each time cut from a different part of the cover; with none the
@@ -32,6 +33,9 @@
   // name is printed again, a little down and right, as if slightly off register: white on a dark
   // theme, black on a light one. The name spans the width unless that would make it taller than `tallest` (short names), and then `aside`, when
   // given, sits beside it if there's room (`beside` says whether it did).
+  // A series' name can be any length and its covers any color, so it's set its own way (`series`):
+  // on as many lines as its letters need to show a cover, with a paper edge all the way round each
+  // letter, and what follows a dash or colon in plain letters underneath.
   let {
     text,
     covers,
@@ -39,7 +43,7 @@
     aside,
     asideWidth = 460,
     beside = $bindable(false),
-    maxLines = 1,
+    series = false,
   }: {
     text: string;
     covers: number[];
@@ -47,8 +51,8 @@
     aside?: Snippet;
     asideWidth?: number;
     beside?: boolean;
-    /** A long name may break onto this many lines, as evenly as it can, when that sets it bigger. */
-    maxLines?: number;
+    /** A series' name, set by the rules in titles.ts; `tallest` and `aside` don't apply. */
+    series?: boolean;
   } = $props();
 
   // A cover that doesn't load (one being made for the first time can take a moment) is asked for
@@ -69,9 +73,9 @@
 
   const GAP = 64;
   const uid = $props.id();
-  const slotKey = $derived(`${tallest}:${maxLines}`);
+  const slotKey = $derived(`${tallest}:${series}`);
   const initialW = untrack(() => {
-    const saved = widthsBySlot.get(`${tallest}:${maxLines}`);
+    const saved = widthsBySlot.get(`${tallest}:${series}`);
     if (saved && typeof window !== "undefined" && saved.winW === window.innerWidth && saved.side === sideNow()) {
       return saved.w;
     }
@@ -101,22 +105,8 @@
   });
 
   const ctx = measureCtx();
-  const word = $derived(text.toUpperCase());
-
-  // Words a line never ends on, since they belong with the word after them ("The / Boy Wonder"),
-  // initials included ("H.P. / Lovecraft").
-  const CLINGS = /^(THE|A|AN|OF|AND|&|OR|TO|IN|ON|FOR|AT|BY|FROM|WITH|VS\.?|([A-Z]\.)+)$/;
-  // Words that start a phrase, so a line can begin with them ("Mighty Avengers / by Brian…").
-  const OPENS = /^(THE|A|AN|OF|TO|IN|ON|FOR|AT|BY|FROM|WITH)$/;
-
-  // Every way to break the name into `n` lines at its spaces, each as a list of lines.
-  function breaks(words: string[], n: number): string[][] {
-    if (n === 1) return [[words.join(" ")]];
-    const out: string[][] = [];
-    for (let a = 1; a <= words.length - n + 1; a++)
-      for (const rest of breaks(words.slice(a), n - 1)) out.push([words.slice(0, a).join(" "), ...rest]);
-    return out;
-  }
+  const title = $derived(series ? splitTitle(text) : { main: text, sub: "" });
+  const word = $derived(title.main.toUpperCase().trim().replace(/\s+/g, " "));
 
   const DISPLAY_FONT = '"Bebas Neue", "Geist Variable", system-ui, sans-serif';
 
@@ -125,49 +115,24 @@
     ctx.font = `100px ${DISPLAY_FONT}`;
     const m100 = ctx.measureText(word);
     const capAt100 = m100.actualBoundingBoxAscent + Math.max(0, m100.actualBoundingBoxDescent);
-    // A lone dash stays with the word before it, so no line starts with one.
-    const words = word
-      .split(" ")
-      .filter(Boolean)
-      .reduce<string[]>((w, x) => (/^[-–—]$/.test(x) && w.length ? [...w.slice(0, -1), `${w[w.length - 1]} ${x}`] : [...w, x]), []);
-    // Lines sit this far apart, as a share of the letters' height.
-    const LEAD = 0.2;
-    // Of every way to set it, on one line or a few, the one with the biggest letters, weighed by
-    // where its lines break: after a dash, colon or comma is a natural pause and counts for a lot,
-    // before a word that starts a phrase ("of", "by") for some, and in the middle of a phrase
-    // ("Cosmic Ghost / Rider") against it. Each extra line costs a little, so fewer lines win a tie.
-    const widthCache = new Map<string, number>();
-    const rowWidth = (r: string) => {
-      let w = widthCache.get(r);
-      if (w === undefined) {
-        w = ctx.measureText(r).width;
-        widthCache.set(r, w);
-      }
+    const widths = new Map<string, number>();
+    const at100 = (t: string) => {
+      let w = widths.get(t);
+      if (w === undefined) widths.set(t, (w = ctx.measureText(t).width));
       return w;
     };
-    let best: { rows: string[]; fs: number; side: boolean; score: number } | null = null;
-    for (let n = 1; n <= Math.min(maxLines, words.length); n++) {
-      for (const rows of breaks(words, n)) {
-        if (rows.slice(0, -1).some((r) => CLINGS.test(r.split(" ").pop()!))) continue;
-        const pause = rows.map((r, i) => i < n - 1 && /[-–—:,]$/.test(r));
-        const widths = rows.map(rowWidth);
-        const widest = Math.max(...widths);
-        // No line much shorter than the longest, so no word is left on its own; a line ending in a
-        // pause may be shorter ("Batman – / The Killing Joke").
-        if (widths.some((w, i) => w < widest * (pause[i] ? 0.25 : 0.5))) continue;
-        const byHeight = (100 * tallest) / (capAt100 * (n + LEAD * (n - 1)));
-        const wide = (widest * byHeight) / 100;
-        const side = n === 1 && !!aside && wide + GAP + asideWidth <= width;
-        const room = side ? width - GAP - asideWidth : width;
-        const fs = Math.min((100 * room) / widest, byHeight);
-        const pauses = pause.filter(Boolean).length;
-        const opens = rows.slice(1).filter((r, i) => !pause[i] && OPENS.test(r.split(" ")[0])).length;
-        const mid = n - 1 - pauses - opens;
-        const score = fs * (1 + 0.25 * pauses + 0.12 * opens - 0.1 * mid - 0.08 * (n - 1));
-        if (!best || score > best.score * 1.001) best = { rows, fs, side, score };
-      }
+    let rows = [word];
+    let fs: number;
+    let side = false;
+    let sub: { rows: string[]; fs: number } | null = null;
+    if (series) {
+      ({ rows, fs } = setName(word, width, at100, capAt100 / 100));
+      if (title.sub) sub = setSub(title.sub.toUpperCase(), width, at100);
+    } else {
+      const byHeight = (100 * tallest) / capAt100;
+      side = !!aside && (at100(word) * byHeight) / 100 + GAP + asideWidth <= width;
+      fs = Math.min((100 * (side ? width - GAP - asideWidth : width)) / at100(word), byHeight);
     }
-    const { rows, fs, side } = best!;
     ctx.font = `${fs}px ${DISPLAY_FONT}`;
     const m = ctx.measureText(word);
     const asc = Math.ceil(m.actualBoundingBoxAscent);
@@ -175,13 +140,19 @@
     const cap = asc + desc;
     const lineH = cap + 4;
     const gap = Math.round(cap * LEAD);
-    const w = Math.ceil(Math.max(...rows.map((r) => ctx.measureText(r).width)));
+    const w = series ? width : Math.ceil(ctx.measureText(word).width);
     // Each letter starts where its line up to it ends, so kerning is kept; each line is centered.
     // When covers repeat, each letter shows its cover zoomed in and from its own spot on it (the
     // face, the logo, a corner), so the letters don't all look alike.
     const repeat = covers.length > 0 && covers.length < [...word].filter((ch) => ch !== " ").length;
     const spot = (k: number, step: number) => (k * step + 0.3) % 1;
     let k = 0;
+    // The cover drawn `h` tall behind a letter `cw` wide, `down` of the way down it.
+    const cut = (x: number, top: number, cw: number, h: number, down: number) => {
+      const w = Math.max(cw, h * 0.66);
+      // From the right, so a wraparound cover (back and front side by side) shows its front.
+      return { x: x - spot(k, 0.382) * (w - cw), y: top - down * (h - lineH), w, h, fit: "xMaxYMid slice" };
+    };
     const letters = rows.flatMap((row, r) => {
       const top = r * (lineH + gap);
       const indent = (w - ctx.measureText(row).width) / 2;
@@ -190,22 +161,36 @@
         const x = indent + ctx.measureText(row.slice(0, i)).width;
         const cw = ctx.measureText(row.slice(0, i + 1)).width - x + indent;
         let crop = { x, y: top, w: cw, h: lineH, fit: "xMidYMid slice" };
-        if (repeat) {
+        if (series) {
+          // A close piece in every letter, repeated or not, from the middle of the cover: a face or
+          // a figure, seldom the logo.
+          const h = lineH * (repeat ? 1.9 + 0.9 * spot(k, 0.618) : 1.55);
+          crop = cut(x, top, cw, h, 0.3 + 0.45 * spot(k, 0.754));
+        } else if (repeat) {
           // Two to four lines tall, so a letter shows a part of the cover, not all of it; kept
           // below the top quarter or so, where a cover's title and logo sit.
           const h = lineH * (2.4 + 1.4 * spot(k, 0.618));
-          const w = Math.max(cw, h * 0.66);
-          // From the right, so a wraparound cover (back and front side by side) shows its front.
-          crop = { x: x - spot(k, 0.382) * (w - cw), y: top - (0.3 + 0.7 * spot(k, 0.754)) * (h - lineH), w, h, fit: "xMaxYMid slice" };
+          crop = cut(x, top, cw, h, 0.3 + 0.7 * spot(k, 0.754));
         }
         return [{ ch, x, top, base: top + asc + 2, crop, cover: covers.length ? covers[k++ % covers.length] : null }];
       });
     });
     // How far the second print sits off the first, and how heavy the ink line round each letter
     // is, in step with the letters' size.
-    const off = { x: fs * 0.014, y: fs * 0.0125 };
-    const line = Math.max(2, fs * 0.006);
-    return { fs, H: rows.length * lineH + (rows.length - 1) * gap, lineH, w, side, letters, off, line };
+    const off = series ? { x: Math.max(3, fs * 0.02), y: Math.max(3, fs * 0.02) * 0.9 } : { x: fs * 0.014, y: fs * 0.0125 };
+    const line = Math.max(2, fs * (series ? 0.012 : 0.006));
+    let H = rows.length * lineH + (rows.length - 1) * gap;
+    // The rest of the name, centered under it.
+    const under: { text: string; y: number }[] = [];
+    if (sub) {
+      let y = H + off.y + 14;
+      for (const text of sub.rows) {
+        under.push({ text, y: y + sub.fs * 0.72 });
+        y += sub.fs * 0.88;
+      }
+      H = Math.ceil(y - sub.fs * 0.12);
+    }
+    return { fs, H, lineH, w, side, letters, off, line, under, underFs: sub?.fs ?? 0 };
   });
   $effect(() => {
     beside = layout?.side ?? false;
@@ -223,7 +208,25 @@
             </clipPath>
           {/each}
         </defs>
-        {#if covers.length}
+        {#if series}
+          <!-- Each letter's edges, bottom up: ink round the second print, the print, a paper edge,
+               an ink line. Every letter's before the next, so neighbors never cut into each other. -->
+          {#each layout.letters as l, i (i)}
+            <text class="ink" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width={4 * layout.line + 4}>{l.ch}</text>
+          {/each}
+          {#each layout.letters as l, i (i)}
+            <text class="edge" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width="0">{l.ch}</text>
+          {/each}
+          {#each layout.letters as l, i (i)}
+            <text class="edge" x={l.x} y={l.base} font-size={layout.fs} stroke-width={4 * layout.line}>{l.ch}</text>
+          {/each}
+          {#each layout.letters as l, i (i)}
+            <text class="ink" x={l.x} y={l.base} font-size={layout.fs} stroke-width={2 * layout.line}>{l.ch}</text>
+          {/each}
+          {#each layout.under as u, i (i)}
+            <text class="rest" x={layout.w / 2} y={u.y} font-size={layout.underFs}>{u.text}</text>
+          {/each}
+        {:else if covers.length}
           {#each layout.letters as l, i (i)}
             <text class="print" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs}>{l.ch}</text>
           {/each}
@@ -243,9 +246,11 @@
               preserveAspectRatio={l.crop.fit}
               clip-path="url(#{uid}-{i})"
             />
-            <!-- An ink line round the letter keeps its shape on a pale cover. -->
-            <text class="line" x={l.x} y={l.base} font-size={layout.fs} stroke-width={layout.line}>{l.ch}</text>
-          {:else}
+            {#if !series}
+              <!-- An ink line round the letter keeps its shape on a pale cover. -->
+              <text class="line" x={l.x} y={l.base} font-size={layout.fs} stroke-width={layout.line}>{l.ch}</text>
+            {/if}
+          {:else if !series}
             <text class="outline" x={l.x} y={l.base} font-size={layout.fs}>{l.ch}</text>
           {/if}
         {/each}
@@ -294,6 +299,29 @@
     fill: none;
     stroke: var(--ink);
     stroke-linejoin: round;
+  }
+  /* A series' name: the same paper and ink in either theme, as on the covers behind it. */
+  .ink {
+    fill: var(--ink);
+    stroke: var(--ink);
+    stroke-linejoin: round;
+  }
+  .edge {
+    fill: var(--paper);
+    stroke: var(--paper);
+    stroke-linejoin: round;
+  }
+  .rest {
+    fill: var(--print);
+    text-anchor: middle;
+  }
+  /* Over a printed cover it needs an outline to stand clear of the drawing. */
+  :global(.inked) .rest {
+    fill: var(--paper);
+    stroke: var(--ink);
+    stroke-width: 7;
+    stroke-linejoin: round;
+    paint-order: stroke;
   }
   .outline {
     fill: none;
