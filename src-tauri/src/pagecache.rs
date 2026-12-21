@@ -634,6 +634,11 @@ mod tests {
         let bg = std::thread::spawn(move || s1.enter(1, 50, Priority::Background).is_some());
         let s2 = sched.clone();
         let stale = std::thread::spawn(move || s2.enter(1, 4, Priority::Foreground).is_some());
+        // Both must be queued before the clock starts, or on a busy machine the stale one can
+        // arrive in the fresh one's burst and wait for slots this test is still holding.
+        while sched.state.lock().unwrap().waiting.len() < 2 {
+            std::thread::yield_now();
+        }
         std::thread::sleep(Duration::from_millis(40));
         let s3 = sched.clone();
         let fresh = std::thread::spawn(move || s3.enter(1, 20, Priority::Foreground).is_some());
