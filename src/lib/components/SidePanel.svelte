@@ -47,6 +47,7 @@
   import { api, progressOf, remote, type SeriesSummary } from "$lib/api";
   import { loadCollection, warmCollection } from "$lib/preload";
   import { lib, loadHome, nav, openReader, showMenu, undoable } from "$lib/state.svelte";
+  import { printed } from "$lib/titles";
   import Icon from "./Icon.svelte";
 
   const READING = 8;
@@ -127,7 +128,7 @@
     const out: Record<number, SeriesSummary[]> = {};
     for (const c of lib.collections) {
       const list = series[c.id] ?? [];
-      out[c.id] = words.length ? list.filter((s) => words.every((w) => s.name.toLowerCase().includes(w))) : list;
+      out[c.id] = words.length ? list.filter((s) => words.every((w) => `${s.name} ${printed(s.name)}`.toLowerCase().includes(w))) : list;
     }
     return out;
   });
@@ -186,8 +187,8 @@
                   { label: "Remove from Continue reading", icon: "close", action: () => undoable(`${c.seriesName.trim()} ${c.label} taken off`, () => api.hideFromReading(c.id)) },
                 ])}
             >
-              <button class="row" title="{c.seriesName.trim()} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })}>
-                <span class="name">{c.seriesName.trim()}</span>
+              <button class="row" title="{printed(c.seriesName)} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })}>
+                <span class="name">{printed(c.seriesName)}</span>
                 <span class="sub">{c.label}</span>
                 <i class="bar"><i style:width="{progressOf(c) * 100}%"></i></i>
               </button>
@@ -214,7 +215,7 @@
             onclick={() => nav.go({ name: "series", id: s.id })}
             oncontextmenu={(e) => seriesMenu(e, s, seriesHere(s.id))}
           >
-            <span class="name">{s.name}</span>
+            <span class="name">{printed(s.name)}</span>
           </button>
         {/each}
       {/if}
@@ -230,11 +231,10 @@
     </div>
     <!-- Your Want to read list, first among the libraries. -->
     {#if !words.length}
-      <div class="coll want" class:on={here({ name: "wanted" })}>
+      <div class="coll" class:on={here({ name: "wanted" })}>
         <button class="row" onclick={() => nav.root({ name: "wanted" })}>
-          <span class="icon"><Icon name="bookmark" size={14} /></span>
           <span class="name">Want to read</span>
-          <span class="count">{lib.wanted}</span>
+          {#if lib.wanted}<span class="count">{lib.wanted}</span>{/if}
         </button>
         <span class="fold"></span>
       </div>
@@ -286,7 +286,7 @@
                 onclick={() => nav.go({ name: "series", id: s.id })}
                 oncontextmenu={(e) => seriesMenu(e, s, seriesHere(s.id))}
               >
-                <span class="name">{s.name}</span>
+                <span class="name">{printed(s.name)}</span>
               </button>
             {/each}
           </div>
@@ -390,8 +390,11 @@
     background: rgb(var(--fg) / 0.14);
     box-shadow: inset 0 0 0 1px rgb(var(--fg) / 0.28);
   }
-  .home {
-    font-size: 15px;
+  /* Home and the libraries, a little stronger than the series inside them. */
+  .home,
+  .coll .name {
+    font-weight: 500;
+    color: var(--text);
   }
   .name {
     flex: 1;
@@ -406,16 +409,22 @@
     font-size: 12px;
     color: var(--text-3);
   }
-  /* Section titles as the rest of the app writes them ("Library", "Today"): plain, a size up. */
+  /* On the picked row's tint the faintest gray is too faint. */
+  .on .sub,
+  .on .count {
+    color: var(--text-2);
+  }
+  /* Section titles in the big titles' face; everything under them is plain. */
   .head {
     display: flex;
     align-items: center;
     gap: 6px;
     width: 100%;
-    margin: 26px 0 8px;
+    margin: 28px 0 9px;
     padding: 0 10px;
-    font-size: 14px;
-    font-weight: 600;
+    font: 400 var(--u-sub)/1 var(--display);
+    letter-spacing: 0.045em;
+    text-transform: uppercase;
     color: var(--text);
   }
   .head .chev {
@@ -480,31 +489,14 @@
     color: var(--bg);
     background: var(--text);
   }
-  /* Collections in the big titles' face, as on Home and their own pages. */
   .coll {
     display: flex;
     align-items: center;
   }
-  .coll .row {
-    align-items: center;
-  }
-  .coll .name {
-    font-family: var(--display);
-    font-size: var(--t-cap);
-    line-height: 1.15;
-    letter-spacing: 0.05em;
-  }
-  .want .icon {
-    flex: none;
-    display: flex;
-    align-self: center;
-    margin-right: -1px;
-    color: var(--text-2);
-  }
   .fold {
     flex: none;
     width: 26px;
-    height: 30px;
+    height: 28px;
     display: grid;
     place-items: center;
     color: var(--text-3);
