@@ -221,7 +221,7 @@
     margin: 0;
     list-style: none;
     padding: 12px 18px 10px 18px;
-    font-size: 13px;
+    font-size: var(--u-body);
     line-height: 1.85;
     color: var(--text-2);
     border-bottom: 1px solid var(--line);

@@ -184,7 +184,7 @@
                 showMenu(e, [
                   { label: "Read", icon: "play", action: () => openReader(c.id) },
                   "separator",
-                  { label: "Remove from Continue reading", icon: "close", action: () => undoable(`${c.seriesName.trim()} ${c.label} taken off`, () => api.hideFromReading(c.id)) },
+                  { label: "Remove from Continue reading", icon: "close", action: () => undoable(`${printed(c.seriesName)} ${c.label} taken off`, () => api.hideFromReading(c.id)) },
                 ])}
             >
               <button class="row" title="{printed(c.seriesName)} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })}>
@@ -192,7 +192,7 @@
                 <span class="sub">{c.label}</span>
                 <i class="bar"><i style:width="{progressOf(c) * 100}%"></i></i>
               </button>
-              <button class="play" title="Read" aria-label="Read {c.seriesName.trim()} {c.label}" onclick={() => openReader(c.id)}>
+              <button class="play" title="Read" aria-label="Read {printed(c.seriesName)} {c.label}" onclick={() => openReader(c.id)}>
                 <Icon name="play" size={11} />
               </button>
             </div>
@@ -336,7 +336,7 @@
   }
   .mark {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--u-body);
     letter-spacing: -0.01em;
   }
   /* The same quiet underline as the filter on a collection's page. */

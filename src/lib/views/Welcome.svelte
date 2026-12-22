@@ -165,7 +165,7 @@
     margin: -12px 0 32px;
     padding: 0;
     list-style: none;
-    font-size: 15px;
+    font-size: var(--u-body);
   }
   li {
     display: flex;

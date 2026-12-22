@@ -152,7 +152,7 @@
     margin-bottom: 8px;
     padding-right: 28px;
     color: var(--text);
-    font-size: var(--u-read);
+    font-size: var(--u-body);
     font-weight: 500;
   }
   p {

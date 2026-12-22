@@ -128,7 +128,7 @@
     padding: 7px 12px;
     background: #f2c230;
     color: #111;
-    font-size: 13px;
+    font-size: var(--u-fine);
     font-weight: 500;
     border-radius: 4px;
     white-space: nowrap;
@@ -166,6 +166,6 @@
   }
   .q {
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-body);
   }
 </style>

@@ -490,7 +490,7 @@
     padding: 6px 34px 22px;
   }
   .field.big {
-    font-size: 15px;
+    font-size: var(--u-body);
     padding: 11px 12px;
     width: 100%;
   }
@@ -509,7 +509,7 @@
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
     color: var(--text-2);
-    font-size: 13px;
+    font-size: var(--u-body);
     font-weight: 500;
     text-align: center;
     line-height: 1.25;
@@ -570,7 +570,7 @@
     width: 18px;
     text-align: right;
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-fine);
     font-variant-numeric: tabular-nums;
   }
   .step {
@@ -601,7 +601,7 @@
     padding: 10px 12px;
     background: rgb(var(--fg) / 0.05);
     border-radius: var(--r-md);
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text-2);
   }
   .picked b {
@@ -609,7 +609,7 @@
     font-weight: 600;
   }
   .picked .link {
-    font-size: 13px;
+    font-size: var(--u-body);
   }
 
   .tools {
@@ -673,7 +673,7 @@
     border-radius: 0;
     border: 0;
     resize: none;
-    font-size: 13px;
+    font-size: var(--u-fine);
     line-height: 1.6;
   }
   .att .meta {
@@ -689,7 +689,7 @@
   }
   .att .meta b {
     display: block;
-    font-size: 13px;
+    font-size: var(--u-body);
     font-weight: 600;
   }
   .att .meta span {
@@ -701,7 +701,7 @@
     text-overflow: ellipsis;
   }
   .att .meta .link {
-    font-size: 13px;
+    font-size: var(--u-fine);
   }
 
   .review {
@@ -808,7 +808,7 @@
     padding: 14px 16px;
     border-radius: var(--r-md);
     background: rgb(var(--fg) / 0.05);
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
     line-height: 1.45;
   }

@@ -6,6 +6,7 @@
   import { loadCollection } from "$lib/preload";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import { printed } from "$lib/titles";
 
   let {
     libraryId = $bindable(null),
@@ -40,7 +41,7 @@
   });
   const shown = $derived(
     series
-      .filter((s) => !query.trim() || s.name.toLowerCase().includes(query.trim().toLowerCase()))
+      .filter((s) => !query.trim() || `${s.name} ${printed(s.name)}`.toLowerCase().includes(query.trim().toLowerCase()))
       .sort((a, b) => Number(b.id === here) - Number(a.id === here) || a.name.localeCompare(b.name))
       .slice(0, 60),
   );
@@ -66,7 +67,7 @@
       {#each shown as s (s.id)}
         <button class="opt" class:on={picked?.id === s.id} onclick={() => ((picked = s), (newName = null))}>
           <span class="cov">{#if s.coverId}<img src={coverUrl(s.coverId)} alt="" loading="lazy" decoding="async" />{/if}</span>
-          <span class="nm">{s.name}{#if s.group}<small>{s.group.replaceAll("/", " › ")}</small>{/if}</span>
+          <span class="nm">{printed(s.name)}{#if s.group}<small>{s.group.replaceAll("/", " › ")}</small>{/if}</span>
           <span class="n">{s.count} {s.count === 1 ? "book" : "books"}{s.id === here ? " · where they are now" : ""}</span>
         </button>
       {/each}

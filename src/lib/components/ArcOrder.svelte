@@ -233,7 +233,7 @@
     min-width: 0;
   }
   .nextup .t {
-    font-size: var(--u-read);
+    font-size: var(--u-body);
     color: var(--text);
   }
   .nextup .d {

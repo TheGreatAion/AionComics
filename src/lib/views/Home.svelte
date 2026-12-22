@@ -13,6 +13,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look, motionMs } from "$lib/look.svelte";
+  import { printed } from "$lib/titles";
 
   let data = $state.raw<Home | null>(null);
   // From your shelves: series you haven't started, by the people behind books you rated highly.
@@ -112,7 +113,7 @@
   async function remove(c: ComicCard) {
     if (c.id === hero?.id && pile.length > 1) topId = pile[(at + 1) % pile.length].id;
     // Taken back, it's on top again.
-    await undoable(`${c.seriesName.trim()} ${c.label} taken off`, () => api.hideFromReading(c.id), () => (topId = c.id));
+    await undoable(`${printed(c.seriesName)} ${c.label} taken off`, () => api.hideFromReading(c.id), () => (topId = c.id));
   }
   const bookMenu = (e: MouseEvent, c: ComicCard) =>
     showMenu(e, [
@@ -315,7 +316,7 @@
         <div class="caption when">{ago(hero.lastReadAt)}</div>
         {#key hero.id}
           <div class="text" in:fly={{ y: 10, duration: motionMs(200, 420) }}>
-            <h1 title={hero.seriesName.trim()}>{hero.seriesName.trim()}</h1>
+            <h1 title={printed(hero.seriesName)}>{printed(hero.seriesName)}</h1>
             <div class="vol" title={sub ? `${hero.label} — ${sub}` : hero.label}>{hero.label}{#if sub}&ensp;&mdash;&ensp;{sub}{/if}</div>
             <div class="by">{shown?.by ?? ""}</div>
             <div class="where">
@@ -364,8 +365,8 @@
                   class:flying={flying.includes(c.id)}
                   class:top={d === 0}
                   use:regUnit={c.id}
-                  title={d === 0 ? "Resume" : `${c.seriesName.trim()} ${c.label}`}
-                  aria-label={d === 0 ? `Resume ${c.seriesName.trim()} ${c.label}` : `${c.seriesName.trim()} ${c.label}`}
+                  title={d === 0 ? "Resume" : `${printed(c.seriesName)} ${c.label}`}
+                  aria-label={d === 0 ? `Resume ${printed(c.seriesName)} ${c.label}` : `${printed(c.seriesName)} ${c.label}`}
                   tabindex={d <= BEHIND ? 0 : -1}
                   style:left="{unitLeft(c.id)}px"
                   style:transform={p.transform}
@@ -442,9 +443,9 @@
         <div class="cols">
           {#each shelves as s (s.seriesId)}
             <div class="slot" role="group">
-              <button class="col" data-nav title={s.name} onclick={() => nav.go({ name: "series", id: s.seriesId })}>
+              <button class="col" data-nav title={printed(s.name)} onclick={() => nav.go({ name: "series", id: s.seriesId })}>
                 <div class="caption">
-                  <span class="named">{s.name}</span><span class="fine">{s.books} {unitWord(s.isManga, s.books)}</span>
+                  <span class="named">{printed(s.name)}</span><span class="fine">{s.books} {unitWord(s.isManga, s.books)}</span>
                 </div>
                 <div class="fan" style:height="{fanH}px">
                   {#each s.covers as id (id)}<Cover {id} width={Math.round(fanH * 0.65)} pages={null} />{/each}
@@ -455,10 +456,10 @@
                 </div>
               </button>
               <div class="shelf-tools">
-                <button class="ico" title="Want to read" aria-label="Put {s.name} on Want to read" onclick={() => want({ series: s.seriesId }, true, s.name)}>
+                <button class="ico" title="Want to read" aria-label="Put {printed(s.name)} on Want to read" onclick={() => want({ series: s.seriesId }, true, printed(s.name))}>
                   <Icon name="plus" size={16} />
                 </button>
-                <button class="ico" title="Not interested" aria-label="Not interested in {s.name}" onclick={() => notInterested(s)}>
+                <button class="ico" title="Not interested" aria-label="Not interested in {printed(s.name)}" onclick={() => notInterested(s)}>
                   <Icon name="close" size={15} />
                 </button>
               </div>
@@ -628,7 +629,7 @@
     }
     .vol {
       margin-top: 6px;
-      font-size: var(--u-read);
+      font-size: var(--u-body);
     }
   }
 

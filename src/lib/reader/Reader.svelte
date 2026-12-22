@@ -22,6 +22,7 @@
   import ScrollView from "./ScrollView.svelte";
   import Hints from "./Hints.svelte";
   import Ticks from "./Ticks.svelte";
+  import { printed } from "$lib/titles";
 
   const loadFlow = () => import("./Flow.svelte");
   const loadBookmarks = () => import("./Bookmarks.svelte");
@@ -545,7 +546,7 @@
         <!-- In the next book's color: it's what's waiting. -->
         <Wash color={(c.info.next ?? c.info.comic).coverColor} height="100%" strength={0.3} />
         <div class="end-card">
-          <p class="done">You finished {[c.info.comic.seriesName.trim(), c.info.comic.label].filter(Boolean).join(" ")}.</p>
+          <p class="done">You finished {[printed(c.info.comic.seriesName), c.info.comic.label].filter(Boolean).join(" ")}.</p>
           {#if readLine.length}
             <p class="read fine">{#each readLine as part, i}{#if i}<span class="dot">·</span>{/if}<span>{part}</span>{/each}</p>
           {:else}
@@ -582,7 +583,7 @@
                 <span class="up fine">Next from your pile</span>
                 <button class="next" onclick={() => onopen(w.id)}>
                   <img src={coverUrl(w.id)} alt="" />
-                  <span class="nl">{w.seriesName.trim()}</span>
+                  <span class="nl">{printed(w.seriesName)}</span>
                   <span class="nt">{w.label}{#if w.numPages}&ensp;·&ensp;page {w.currentPage + 1} of {w.numPages}{/if}</span>
                 </button>
                 <div class="end-actions">
@@ -637,7 +638,7 @@
           <Icon name="back" />
         </button>
         <div class="title" data-tauri-drag-region>
-          <span>{c.info.comic.seriesName.trim()}</span>
+          <span>{printed(c.info.comic.seriesName)}</span>
           {#if c.info.comic.label}<span class="dim">{c.info.comic.label}</span>{/if}
           {#if c.rtl}<span class="dim rtl" title="Reads right to left"><Icon name="readRtl" size={14} /></span>{/if}
         </div>

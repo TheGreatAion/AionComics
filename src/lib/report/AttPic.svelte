@@ -75,7 +75,7 @@
     justify-self: stretch;
     margin: 0;
     padding: 12px 14px 0 32px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     line-height: 1.7;
     color: var(--text-2);
     background: var(--raised);

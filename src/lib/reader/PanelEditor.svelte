@@ -599,7 +599,7 @@
   .chips button {
     padding: 6px 11px;
     border-radius: var(--r-full);
-    font-size: 13px;
+    font-size: var(--u-fine);
     background: rgb(255 255 255 / 0.07);
     color: var(--text-2);
   }
@@ -614,7 +614,7 @@
   .side .note {
     display: flex;
     gap: 9px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
     line-height: 1.45;
   }
@@ -637,7 +637,7 @@
     gap: 11px;
     padding: 6px 8px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-2);
   }
   .plist li.yours {
