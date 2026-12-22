@@ -129,8 +129,8 @@ function set(b, on) {
   if (on && b === thick) six.filter((x) => !read(x)).forEach((x, i) => mark(x, true, 0.3 + i * 0.12));
   if (on && b !== thick && six.every(read)) mark(thick, true, 0.3);
   const n = six.filter(read).length;
-  finish.textContent = read(thick) ? "Start over" : "Finish the book";
-  $("#next").textContent = read(thick) && n === 6 ? "The book and all six issues are marked read." : n ? `${n} of 6 issues read.` : "Nothing read yet.";
+  finish.textContent = read(thick) ? "Reset demo" : "Mark as read";
+  $("#next").textContent = read(thick) && n === 6 ? "Collection and all 6 issues read" : `${n} of 6 issues read`;
 }
 books.forEach((b) => (b.onclick = () => set(b, !read(b))));
 finish.onclick = () => { if (read(thick)) { books.forEach((b) => mark(b, false)); set(thick, false); } else set(thick, true); };
