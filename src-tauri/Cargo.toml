@@ -64,7 +64,8 @@ base64 = "0.23"
 age = { version = "0.11.3", default-features = false }
 
 
-# Optimize for size by default, while keeping CPU-bound SIMD image and archive inner loops fast.
+# Optimize for size by default, while keeping the app's own page and panel work, and CPU-bound SIMD
+# image and archive inner loops, fast.
 [profile.release]
 codegen-units = 1
 lto = true
@@ -72,6 +73,12 @@ opt-level = "z"
 panic = "abort"
 strip = true
 
+[profile.release.package.aion]
+opt-level = 3
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.rar-reader]
+opt-level = 3
 [profile.release.package.zune-jpeg]
 opt-level = 3
 [profile.release.package.fast_image_resize]
