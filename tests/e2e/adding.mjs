@@ -351,9 +351,11 @@ ok("carried on by itself when it came back", fdone?.state === "done" && fdone.ou
 step = 'G';
 // ---- G: closed in the middle of copying a big book; the next start cleans up and asks.
 const big = await inv("plan_add", { paths: [win(`${DL}/big/Saga 010.cbz`)], seriesId: sid("Saga"), collectionId: null, name: null, plan: null, regroup: null });
+// Found beforehand: starting PowerShell can take longer than the copy.
+const pids = execSync(`powershell -NoProfile -Command "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${win(EXE)}' } | ForEach-Object { $_.Id }"`).toString().trim().split(/\s+/).map(Number).filter(Boolean);
 const gJob = await inv("queue_add", { plan: big.id, choices: { clashes: {}, fixes: [], moveOriginals: false }, title: "1 to Saga" });
-await until(() => existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`), 20000, 50);
-execSync(`powershell -NoProfile -Command "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${win(EXE)}' } | Stop-Process -Force"`);
+await until(() => existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`), 20000, 20);
+for (const pid of pids) process.kill(pid);
 await wait(1500);
 ok("killed with a half-copied file", existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`) && !existsSync(`${ROOT}/DC/Saga/Saga 010.cbz`));
 c.ws.close();
