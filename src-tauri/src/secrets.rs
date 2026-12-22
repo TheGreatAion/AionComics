@@ -93,6 +93,8 @@ mod tests {
     #[test]
     fn backups_cannot_restore_access() {
         let dir = std::env::temp_dir().join(format!("aion-private-{}", std::process::id()));
+        // An earlier run may have had the same process id.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let conn = crate::db::open(&dir.join("test.db")).unwrap();
         set_key(&dir, "").unwrap();
@@ -107,5 +109,7 @@ mod tests {
         for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code"] {
             assert!(crate::db::get_setting(&conn, k).unwrap().is_none());
         }
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
