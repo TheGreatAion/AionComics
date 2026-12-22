@@ -927,6 +927,21 @@ impl Archives {
 
     /// Let go of a book's file handles, RAM entries, solid temp dir, and saved listing.
     pub fn release(&self, id: i64) {
+        self.release_open(id);
+        let _ = fs::remove_file(self.listings_dir.join(format!("{id}.json")));
+    }
+
+    /// After a scan: forget the books whose files changed, moved or went, and close idle file
+    /// handles (a drive may have been away), keeping the pages held for every other book.
+    pub fn release_changed(&self, changed: &[i64]) {
+        self.zips.lock().unwrap().items.clear();
+        crate::pdf::release_all();
+        for &id in changed {
+            self.release_open(id);
+        }
+    }
+
+    fn release_open(&self, id: i64) {
         self.zips.lock().unwrap().remove(id);
         crate::pdf::release(id);
         self.listings.lock().unwrap().remove(id);
@@ -940,7 +955,6 @@ impl Archives {
             job.cleanup_spill();
         }
         self.cache.evict_book(id);
-        let _ = fs::remove_file(self.listings_dir.join(format!("{id}.json")));
     }
 
     /// Evict all open file handles and RAM page entries (e.g. after root/path invalidation).
@@ -1725,6 +1739,27 @@ mod new_kinds {
         assert!((1..6).all(|n| !held(n)));
         assert!((0..6).all(|n| archives.cache.get_thumb(1, stamp, n).is_some()));
         assert_eq!(archives.cache.get_dims(1, stamp, 5), Some((200, 300)));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_scan_forgets_only_changed_books() {
+        let d = dir("scanned");
+        let archives = Archives::new(&d.join("cache"));
+        let files: Vec<_> = (1..=2i64).map(|id| (id, d.join(format!("Book {id}.cbz")))).collect();
+        for (id, file) in &files {
+            cbz(file, 2);
+            archives.raw_page(*id, file, 1, Priority::Foreground).unwrap();
+        }
+        let held = |i: usize| archives.cache.get_raw(files[i].0, file_stamp(&files[i].1).unwrap(), 1).is_some();
+        archives.release_changed(&[]);
+        assert!(held(0) && held(1));
+        archives.release_changed(&[2]);
+        assert!(held(0) && !held(1));
+        // The page list of the changed book is read again.
+        cbz(&files[1].1, 5);
+        assert_eq!(archives.listing(2, &files[1].1).unwrap().pages.len(), 5);
+        archives.raw_page(1, &files[0].1, 0, Priority::Foreground).unwrap();
         let _ = fs::remove_dir_all(&d);
     }
 

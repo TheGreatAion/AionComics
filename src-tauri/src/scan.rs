@@ -38,6 +38,12 @@ pub struct ScanStats {
     pub refresh: Vec<i64>,
     #[serde(skip)]
     pub ignored: Vec<i64>,
+    /// Books whose file changed, moved, came back or went: what's held open for them is out of date.
+    #[serde(skip)]
+    pub changed: Vec<i64>,
+    /// The comics folder is another one, so everything held is out of date.
+    #[serde(skip)]
+    pub new_root: bool,
 }
 
 pub fn now() -> i64 {
@@ -448,7 +454,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
     if found.is_empty() && known > ignored.len() as i64 && !new_root {
         anyhow::bail!("No comics were found in {}. Nothing was changed.", root.display());
     }
-    let mut stats = ScanStats { suggestions, ..ScanStats::default() };
+    let mut stats = ScanStats { suggestions, new_root, ..ScanStats::default() };
     let highest: i64 = crate::db::get_setting(conn, HIGHEST_BOOK)?.and_then(|v| v.parse().ok()).unwrap_or(0);
     let max_book_id = existing_comics.values().map(|c| c.id).max().unwrap_or(0);
     let mut next_book = highest.max(max_book_id) + 1;
@@ -676,6 +682,9 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
                             sort_dirty = true;
                             structure_dirty = true;
                         }
+                        if ec.size != Some(f.size) || ec.mtime != Some(f.mtime) {
+                            stats.changed.push(ec.id);
+                        }
                         if f.mtime < 0 && ec.mtime != Some(f.mtime) {
                             tx.execute("UPDATE comics SET num_pages=NULL, cover_color=NULL, cover_ratio=NULL, tall=NULL WHERE id=?1", [ec.id])?;
                             stats.refresh.push(ec.id);
@@ -690,6 +699,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
                     seen_ids.insert(id);
                     touched_meta.push(id);
+                    stats.changed.push(id);
                     stats.back += 1;
                     sort_dirty = true;
                     structure_dirty = true;
@@ -707,6 +717,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
                     move_book.execute(params![id, f.rel])?;
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
                     touched_meta.push(id);
+                    stats.changed.push(id);
                 }
                 // A missing book back: its old row, number and everything kept about it.
                 None if let Some(id) = missing
@@ -720,6 +731,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
                     crate::missing::book_back(&tx, id, &f.rel, series_id)?;
                     update_file.execute(params![id, series_id, f.section, f.file_name, f.size, f.mtime])?;
                     touched_meta.push(id);
+                    stats.changed.push(id);
                     stats.back += 1;
                 }
                 None => {
@@ -770,6 +782,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
     // Losing more than a third of the library in one scan means a folder or drive dropped out, not
     // that you deleted that much. Keep those books until they're really gone.
     let unseen: Vec<i64> = existing_comics.values().map(|c| c.id).filter(|id| !seen_ids.contains(id) && !ignored.contains(id)).collect();
+    stats.changed.extend(&unseen);
     let missing = unseen.len() as i64;
     if missing > 0 && known > 30 && missing * 3 > known && !new_root {
         stats.kept_missing = missing;
@@ -1315,6 +1328,30 @@ mod found_by_hunting {
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM bookmarks"), 1, "kept while it's missing, in case it comes back");
         crate::missing::expire(&conn, now() + crate::missing::KEEP_SECS + 1).unwrap();
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM bookmarks"), 0, "nothing kept once it's forgotten");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_scan_names_the_books_whose_files_changed() {
+        let (base, root, mut conn) = fresh("changed");
+        for (n, size) in [(1, 10), (2, 20), (3, 30), (4, 40)] {
+            put(&root, &format!("DC/Saga/Saga 00{n}.cbz"), size);
+        }
+        scan(&mut conn, &root).unwrap();
+        let id = |c: &Connection, n: i64| count(c, &format!("SELECT id FROM comics WHERE file_name='Saga 00{n}.cbz'"));
+        let (replaced, moved, gone) = (id(&conn, 2), id(&conn, 3), id(&conn, 4));
+        assert!(scan(&mut conn, &root).unwrap().changed.is_empty());
+        // A book added leaves the others alone.
+        put(&root, "DC/Saga/Saga 005.cbz", 50);
+        let stats = scan(&mut conn, &root).unwrap();
+        assert_eq!((stats.added, stats.changed.len()), (1, 0));
+        put(&root, "DC/Saga/Saga 002.cbz", 25);
+        std::fs::create_dir_all(root.join("DC/Saga/Extras")).unwrap();
+        std::fs::rename(root.join("DC/Saga/Saga 003.cbz"), root.join("DC/Saga/Extras/Saga 003.cbz")).unwrap();
+        std::fs::remove_file(root.join("DC/Saga/Saga 004.cbz")).unwrap();
+        let mut changed = scan(&mut conn, &root).unwrap().changed;
+        changed.sort_unstable();
+        assert_eq!(changed, [replaced, moved, gone]);
         let _ = std::fs::remove_dir_all(&base);
     }
 
