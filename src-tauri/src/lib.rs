@@ -817,7 +817,7 @@ fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec
             let id: i64 = id.parse()?;
             let n: usize = n.parse()?;
             let (path, _) = state.comic_path(id)?;
-            let thumb = state.archives.thumb_page(id, &path, n, pagecache::Priority::Background)?;
+            let thumb = state.archives.thumb_page(id, &path, n)?;
             Ok((thumb, "image/jpeg", false))
         })(),
         // A page shown whole on a screen `h` pixels tall: rendered/resized on the fly with SIMD

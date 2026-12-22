@@ -621,6 +621,16 @@ impl Archives {
 
     /// Read a page with full-resolution bytes, backed by the unified RAM cache and `SingleFlight`.
     pub fn raw_page(&self, id: i64, path: &Path, index: usize, priority: Priority) -> Result<RawPage> {
+        self.load_raw(id, path, index, priority, true)
+    }
+
+    /// A page for work in the background, not kept in RAM unless it already is: a pass over a whole
+    /// book mustn't push out the pages around the reader.
+    fn raw_page_passing(&self, id: i64, path: &Path, index: usize) -> Result<RawPage> {
+        self.load_raw(id, path, index, Priority::Background, false)
+    }
+
+    fn load_raw(&self, id: i64, path: &Path, index: usize, priority: Priority, keep: bool) -> Result<RawPage> {
         let stamp = file_stamp(path).unwrap_or((0, 0));
         if let Some(hit) = self.cache.get_raw(id, stamp, index) {
             return Ok(hit);
@@ -634,7 +644,7 @@ impl Archives {
             .get(index)
             .ok_or_else(|| anyhow!("page {index} out of range"))?;
         let mime = mime_for(name);
-        self.cache.get_or_load_raw(id, stamp, index, || {
+        self.cache.get_or_load_raw(id, stamp, index, keep, || {
             let data = match listing.kind {
                 Kind::Zip => self.zip_read(id, path, name)?,
                 Kind::Rar => self.rar_read(id, path, stamp, &listing, index)?,
@@ -706,17 +716,18 @@ impl Archives {
         }
     }
 
-    /// Small 320x480 JPEG thumbnail backed by the RAM cache at Background priority.
-    pub fn thumb_page(&self, id: i64, path: &Path, index: usize, priority: Priority) -> Result<Vec<u8>> {
+    /// Small 320x480 JPEG thumbnail backed by the RAM cache at Background priority. Only the
+    /// thumbnail is kept, not the page it's made from.
+    pub fn thumb_page(&self, id: i64, path: &Path, index: usize) -> Result<Vec<u8>> {
         let stamp = file_stamp(path).unwrap_or((0, 0));
         if let Some(hit) = self.cache.get_thumb(id, stamp, index) {
             return Ok(hit.to_vec());
         }
         let listing = self.listing(id, path)?;
         let bytes = if listing.kind == Kind::Pdf {
-            self.screen_page(id, path, index, 480, priority)?.0
+            Arc::from(self.screen_page(id, path, index, 480, Priority::Background)?.0)
         } else {
-            self.raw_page(id, path, index, priority)?.bytes.to_vec()
+            self.raw_page_passing(id, path, index)?.bytes
         };
         let thumb = make_page_thumb(&bytes)?;
         self.cache.put_thumb(id, stamp, index, Arc::from(thumb.as_slice()));
@@ -746,7 +757,8 @@ impl Archives {
         Some(d)
     }
 
-    /// A page for background work (panels, Home resume thumbs) without starting a solid unpack.
+    /// A page for background work (panels, Home resume thumbs) without starting a solid unpack or
+    /// keeping the page in RAM.
     pub fn page_if_ready(&self, id: i64, path: &Path, index: usize) -> Result<Option<Vec<u8>>> {
         let stamp = file_stamp(path).unwrap_or((0, 0));
         if let Some(hit) = self.cache.get_raw(id, stamp, index) {
@@ -761,7 +773,7 @@ impl Archives {
                     return Ok(Some(data));
                 }
                 if listing.parts.get(index).is_some_and(|p| p.is_some()) {
-                    return Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec()));
+                    return Ok(Some(self.raw_page_passing(id, path, index)?.bytes.to_vec()));
                 }
                 Ok(None)
             }
@@ -774,9 +786,9 @@ impl Archives {
                     }
                     return Ok(None);
                 }
-                Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec()))
+                Ok(Some(self.raw_page_passing(id, path, index)?.bytes.to_vec()))
             }
-            _ => Ok(Some(self.raw_page(id, path, index, Priority::Background)?.bytes.to_vec())),
+            _ => Ok(Some(self.raw_page_passing(id, path, index)?.bytes.to_vec())),
         }
     }
 
@@ -1685,6 +1697,35 @@ mod new_kinds {
         let mut out = Cursor::new(Vec::new());
         image::RgbImage::new(w, h).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    fn cbz(file: &Path, pages: usize) {
+        let mut w = zip::ZipWriter::new(File::create(file).unwrap());
+        for n in 0..pages {
+            w.start_file(format!("{n:02}.png"), zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(&png(200, 300)).unwrap();
+        }
+        w.finish().unwrap();
+    }
+
+    #[test]
+    fn previews_leave_the_pages_out_of_memory() {
+        let d = dir("previews");
+        let file = d.join("Book 001.cbz");
+        cbz(&file, 6);
+        let archives = Archives::new(&d.join("cache"));
+        let stamp = file_stamp(&file).unwrap();
+        archives.raw_page(1, &file, 0, Priority::Foreground).unwrap();
+        for n in 0..6 {
+            archives.thumb_page(1, &file, n).unwrap();
+            assert!(archives.page_if_ready(1, &file, n).unwrap().is_some());
+        }
+        let held = |n| archives.cache.get_raw(1, stamp, n).is_some();
+        assert!(held(0), "the page being read stays");
+        assert!((1..6).all(|n| !held(n)));
+        assert!((0..6).all(|n| archives.cache.get_thumb(1, stamp, n).is_some()));
+        assert_eq!(archives.cache.get_dims(1, stamp, 5), Some((200, 300)));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

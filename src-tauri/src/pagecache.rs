@@ -277,7 +277,9 @@ impl PageCache {
     }
 
     /// Look up `raw` or coalesce concurrent misses for the same `(id, stamp, page)` into one read.
-    pub fn get_or_load_raw<F>(&self, id: i64, stamp: FileStamp, page: usize, load: F) -> anyhow::Result<RawPage>
+    /// Without `keep` a page read here isn't stored, only its size: background passes over a whole
+    /// book would otherwise push out the pages around the reader.
+    pub fn get_or_load_raw<F>(&self, id: i64, stamp: FileStamp, page: usize, keep: bool, load: F) -> anyhow::Result<RawPage>
     where
         F: FnOnce() -> anyhow::Result<RawPage>,
     {
@@ -300,10 +302,16 @@ impl PageCache {
             while st.is_none() {
                 st = flight.cv.wait(st).unwrap();
             }
-            return match st.as_ref().unwrap() {
-                Ok(raw) => Ok(raw.clone()),
+            let raw = match st.as_ref().unwrap() {
+                Ok(raw) => raw.clone(),
                 Err(msg) => anyhow::bail!("{msg}"),
             };
+            drop(st);
+            // The read joined may have been a background one that doesn't store its page.
+            if keep && self.get_raw(id, stamp, page).is_none() {
+                self.put_raw(id, stamp, page, raw.clone());
+            }
+            return Ok(raw);
         }
         // Leader executes `load`; guard ensures waiters are always woken even on panic.
         struct FlightGuard<'a> {
@@ -327,7 +335,11 @@ impl PageCache {
         let mut guard = FlightGuard { cache: self, key: fkey, flight: flight.clone(), finished: false };
         let res = load();
         if let Ok(ref raw) = res {
-            self.put_raw(id, stamp, page, raw.clone());
+            if keep {
+                self.put_raw(id, stamp, page, raw.clone());
+            } else if let Some(d) = raw.dims {
+                self.put_dims(id, stamp, page, d);
+            }
         }
         self.flights.lock().unwrap().remove(&fkey);
         {
@@ -598,7 +610,7 @@ mod tests {
         for _ in 0..4 {
             let (c, n) = (cache.clone(), calls.clone());
             handles.push(std::thread::spawn(move || {
-                c.get_or_load_raw(1, (100, 1), 0, || {
+                c.get_or_load_raw(1, (100, 1), 0, true, || {
                     n.fetch_add(1, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(30));
                     Ok(RawPage { bytes: Arc::from(vec![42u8; 16]), mime: "image/jpeg", dims: Some((800, 1200)) })
@@ -613,6 +625,31 @@ mod tests {
         }
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(cache.get_dims(1, (100, 1), 0), Some((800, 1200)));
+    }
+
+    #[test]
+    fn a_page_read_in_passing_is_not_stored() {
+        let page = || Ok(RawPage { bytes: Arc::from(vec![7u8; 16]), mime: "image/jpeg", dims: Some((800, 1200)) });
+        let cache = Arc::new(PageCache::new());
+        cache.get_or_load_raw(1, (100, 1), 0, false, page).unwrap();
+        assert!(cache.get_raw(1, (100, 1), 0).is_none());
+        assert_eq!(cache.get_dims(1, (100, 1), 0), Some((800, 1200)));
+        assert_eq!(cache.total_bytes(), 0);
+        // The reader asking for a page while it's being read in passing shares that read and keeps it.
+        let (started, go) = (Arc::new(std::sync::Barrier::new(2)), cache.clone());
+        let gate = started.clone();
+        let passing = std::thread::spawn(move || {
+            go.get_or_load_raw(1, (100, 1), 1, false, || {
+                gate.wait();
+                std::thread::sleep(Duration::from_millis(60));
+                page()
+            })
+            .unwrap()
+        });
+        started.wait();
+        cache.get_or_load_raw(1, (100, 1), 1, true, || panic!("read twice")).unwrap();
+        passing.join().unwrap();
+        assert!(cache.get_raw(1, (100, 1), 1).is_some());
     }
 
     #[test]

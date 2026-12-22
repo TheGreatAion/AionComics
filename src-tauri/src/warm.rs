@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-use crate::pagecache::Priority;
 use crate::{archive, db, now_ms, panels, Shared, PANELS_VERSION};
 
 /// The pass waits this long after the reader last asked for a page.
@@ -87,7 +86,7 @@ fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, stop: &Ato
                 later[n] = true;
                 continue;
             }
-            match state.archives.thumb_page(id, &path, n, Priority::Background) {
+            match state.archives.thumb_page(id, &path, n) {
                 Ok(_) => {
                     done[n] = true;
                     made += 1;
