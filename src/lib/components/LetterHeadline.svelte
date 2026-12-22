@@ -24,6 +24,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import { coverUrl } from "$lib/api";
+  import { motionMs } from "$lib/look.svelte";
   import { warmImage } from "$lib/preload";
   import { LEAD, setName, setSub, splitTitle } from "$lib/titles";
 
@@ -195,12 +196,35 @@
   $effect(() => {
     beside = layout?.side ?? false;
   });
+
+  // When the name first shows, its second print starts hidden behind the letters and slips out to
+  // its place, letter by letter, as a press goes off register. The letters themselves never wait.
+  const STEP = 28;
+  const ALL_STEPS = 320;
+  let svg = $state<SVGSVGElement>();
+  let slipped = false;
+  $effect(() => {
+    if (!svg || !layout || slipped) return;
+    slipped = true;
+    const { off, letters } = layout;
+    if (!motionMs(1, 1)) return;
+    const step = Math.min(STEP, ALL_STEPS / letters.length);
+    for (const el of svg.querySelectorAll<SVGTextElement>("[data-second]"))
+      el.animate(
+        [
+          { transform: `translate(${-off.x}px, ${-off.y}px)` },
+          { transform: `translate(${off.x * 1.3}px, ${off.y * 1.3}px)`, offset: 0.55 },
+          { transform: "none" },
+        ],
+        { duration: motionMs(360, 520), delay: motionMs(230, 340) + Number(el.dataset.second) * motionMs(step, step * 1.4), easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" },
+      );
+  });
 </script>
 
 <div class="headline" class:side={layout?.side} bind:this={host} bind:clientWidth={width}>
   <h1 aria-label={text}>
     {#if layout}
-      <svg width={layout.w} height={layout.H} aria-hidden="true">
+      <svg bind:this={svg} width={layout.w} height={layout.H} aria-hidden="true">
         <defs>
           {#each layout.letters as l, i (i)}
             <clipPath id="{uid}-{i}">
@@ -212,10 +236,10 @@
           <!-- Each letter's edges, bottom up: ink round the second print, the print, a paper edge,
                an ink line. Every letter's before the next, so neighbors never cut into each other. -->
           {#each layout.letters as l, i (i)}
-            <text class="ink" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width={4 * layout.line + 4}>{l.ch}</text>
+            <text class="ink" data-second={i} x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width={4 * layout.line + 4}>{l.ch}</text>
           {/each}
           {#each layout.letters as l, i (i)}
-            <text class="edge" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width="0">{l.ch}</text>
+            <text class="edge" data-second={i} x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs} stroke-width="0">{l.ch}</text>
           {/each}
           {#each layout.letters as l, i (i)}
             <text class="edge" x={l.x} y={l.base} font-size={layout.fs} stroke-width={4 * layout.line}>{l.ch}</text>
@@ -228,7 +252,7 @@
           {/each}
         {:else if covers.length}
           {#each layout.letters as l, i (i)}
-            <text class="print" x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs}>{l.ch}</text>
+            <text class="print" data-second={i} x={l.x + layout.off.x} y={l.base + layout.off.y} font-size={layout.fs}>{l.ch}</text>
           {/each}
         {/if}
         {#each layout.letters as l, i (i)}
