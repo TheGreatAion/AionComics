@@ -242,6 +242,16 @@ impl AppState {
         self.archives.release_all();
     }
 
+    /// After a scan: paths are looked up again, and only books whose files changed lose the pages
+    /// held for them, so a book being read stays ready.
+    pub(crate) fn invalidate_scanned(&self, stats: &scan::ScanStats) {
+        if stats.new_root {
+            return self.invalidate_paths();
+        }
+        self.path_cache.write().unwrap().clear();
+        self.archives.release_changed(&stats.changed);
+    }
+
     pub(crate) fn invalidate_book(&self, id: i64) {
         self.path_cache.write().unwrap().remove(&id);
         self.archives.release(id);
@@ -575,7 +585,7 @@ fn start_scan(app: &AppHandle, state: &Shared) {
 }
 
 fn finish_scan(app: &AppHandle, state: &Shared, stats: scan::ScanStats) {
-    state.invalidate_paths();
+    state.invalidate_scanned(&stats);
     for &id in &stats.ignored {
         state.invalidate_book(id);
     }
