@@ -35,14 +35,46 @@ header{position:fixed;z-index:5;inset:0 0 auto;height:var(--bar);display:flex;al
 #step-panel{position:absolute;padding:0;border:0;background:none;cursor:pointer}
 #step-panel:focus-visible{outline-offset:4px}
 #tier{position:absolute;box-shadow:0 0 0 6000px var(--bg)}
-#scene{position:absolute;inset:0;overflow:hidden;background:#12100e}
-#scene div{position:absolute;bottom:0;right:0;width:1808px;height:100%;background:#161411 url(img/scene-ink.webp) 0 100%/1808px 1250px no-repeat}
-#scene .color{background-color:#15131c;background-image:url(img/scene.webp);opacity:0.68;animation:storm 1.9s linear}
-#scene .ink{animation:dark 1.9s linear}
-/* Lightning lights the panel up out of the dark, and it stays in color. */
-@keyframes storm{0%,26%{opacity:0}30%{opacity:1}39%{opacity:.12}52%{opacity:.2}60%,68%{opacity:1}100%{opacity:0.68}}
-@keyframes dark{0%,26%{opacity:.25}38%,100%{opacity:1}}
-#hud{position:absolute;left:0;top:0;transform-origin:0 0;border:4px solid var(--paper)}
+/* The opening panel. Keep both lamps attached to the illustration as it crops. */
+#scene,#hud{position:absolute;inset:0;overflow:hidden}
+#scene{background:#0a090d}
+#scene .night,#scene .ink,#scene .color{position:absolute;inset:0}
+#scene .night{transform-origin:58% 74%}
+#scene .ink{background:#12100e url(img/scene-ink.webp) right bottom/1808px 1250px no-repeat}
+#scene .color{background:#15131c url(img/scene.webp) right bottom/1808px 1250px no-repeat;opacity:.68}
+.lamps{position:absolute;right:0;bottom:0;width:1808px;height:1250px;opacity:.26;mix-blend-mode:screen;
+  background:radial-gradient(ellipse 112px 100px at 892px 934px,#fffce0 5%,#ffdf8eb3 19%,#ffaf4c42 48%,transparent 100%),
+    radial-gradient(ellipse 93px 94px at 1208px 934px,#fffce0 5%,#ffdf8eb3 18%,#ffaf4c42 48%,transparent 100%)}
+#scene::after{content:"";position:absolute;inset:0;background:linear-gradient(#05040c75,transparent 58%),radial-gradient(ellipse at 54% 60%,transparent 45%,#06040c66 100%)}
+#hud{transform-origin:0 0;border:4px solid var(--paper)}
+#replay{position:absolute;bottom:var(--replay-bottom);right:calc(var(--pad) + 14px);width:40px;height:40px;border:1px solid #ffffff38;border-radius:50%;background:#0d0c0bcc;color:var(--paper);cursor:pointer;transition:opacity .25s,background .25s}
+#replay svg{display:block;margin:auto}
+#replay:hover{background:var(--cap)}
+@media(hover:hover){#stage:not(:hover) #replay:not(:focus-visible){opacity:0}}
+/* The ink comes up first. The press hits 960ms in, then the paper settles. */
+#tier.waiting :is(.night,#name){opacity:0}
+#tier.playing .night{animation:approach 2400ms both}
+#tier.playing .color{animation:develop 2150ms both}
+#tier.playing .lamps{animation:headlights 2300ms both}
+#tier.playing #name{animation:imprint 1600ms both;transform-origin:50% 54%}
+#tier.playing #name image{animation:print-color 780ms 420ms both}
+@keyframes approach{
+  0%{opacity:.08;transform:scale(1.14);animation-timing-function:cubic-bezier(.22,.64,.38,1)}
+  40%{opacity:1;transform:scale(1.038);animation-timing-function:ease-out}
+  43%{transform:scale(1.055) translateY(.55%);animation-timing-function:ease-in-out}
+  49%{transform:scale(1.034) translateY(-.18%);animation-timing-function:cubic-bezier(.2,.7,0,1)}
+  100%{opacity:1;transform:none}
+}
+@keyframes develop{0%,19%{opacity:0}39%{opacity:.24}45%{opacity:1}66%{opacity:.76}100%{opacity:.68}}
+@keyframes headlights{0%,13%{opacity:0}32%{opacity:.68}42%{opacity:1}63%{opacity:.46}100%{opacity:.26}}
+@keyframes imprint{
+  0%,18%{opacity:0;transform:translateY(-12%) scale(1.31);animation-timing-function:ease-out}
+  42%{opacity:1;transform:translateY(-6%) scale(1.16);animation-timing-function:cubic-bezier(.52,0,.86,.42)}
+  60%{transform:translateY(1.2%) scale(.982);animation-timing-function:cubic-bezier(.18,.72,.23,1)}
+  70%{transform:translateY(-.45%) scale(1.012);animation-timing-function:ease-in-out}
+  100%{opacity:1;transform:none}
+}
+@keyframes print-color{0%,20%{opacity:0}65%{opacity:.78}100%{opacity:1}}
 #hud .name{position:absolute}
 #shade{box-shadow:0 0 0 12000px rgb(0 0 0/.94)}
 #bar{position:absolute;inset:auto 0 0;background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:32px;padding:26px var(--pad) 28px}

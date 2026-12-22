@@ -2,6 +2,7 @@
 const $ = (s) => document.querySelector(s);
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const trip = $("#trip"), stage = $("#stage"), world = $("#world"), page = $("#page"), shade = $("#shade"), tier = $("#tier"), hud = $("#hud"), color = $("#scene .color"), bar = $("#bar"), found = document.querySelectorAll("#found i");
+const replay = $("#replay");
 const WHOLE = { x: 0, y: 0, w: 1920, h: 2821 };
 // The night scene lies over the page's big panel, with more sky painted above it.
 const SCENE = { x: 47, y: 380, w: 1808, h: 1250 };
@@ -70,6 +71,7 @@ function measure() {
   const s = fw / (wide ? SCENE.w : 1000), r = { w: fw / s, h: fh / s };
   r.x = SCENE.x + SCENE.w - r.w; r.y = SCENE.y + SCENE.h - r.h;
   const hero = { s, cx: r.x + r.w / 2, cy: r.y + r.h / 2, ax: vw / 2, ay: top + fh / 2 };
+  stage.style.setProperty("--replay-bottom", bar.offsetHeight + 14 + "px");
   Object.assign(tier.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
   Object.assign(hud.style, { width: fw + "px", height: fh + "px", transform: `scale(${1 / s})` });
   const gap = wide ? 44 : 18, n = setName($("#name"), fw - 8 - 2 * gap, wide ? ["AIONCOMICS"] : ["AION", "COMICS"], fh * 0.62);
@@ -112,6 +114,8 @@ function draw() {
   const guided = i >= 1 && i < editor;
   if (guided) t = glide(raw - i);
   if (still) t = t < 0.5 ? 0 : 1;
+  if (scrollY > 4 && tier.className) finishIntro();
+  replay.hidden = still || scrollY > 4 || tier.classList.contains("waiting");
   const at = i + t, A = stops[i], B = stops[i + 1];
   const s = guided ? mix(A.s, B.s, t) : Math.exp(mix(Math.log(A.s), Math.log(B.s), t));
   // Going from one zoom to another, the center follows the zoom, so the move stays smooth at both ends.
@@ -176,9 +180,55 @@ let due = false;
 const ask = () => { if (!due) { due = true; requestAnimationFrame(() => { due = false; draw(); }); } };
 addEventListener("scroll", ask, { passive: true });
 addEventListener("resize", () => { measure(); ask(); });
+// Decode the opening panel and its ten covers before starting the press.
+const title = $("#name");
+function finishIntro() {
+  if (tier.classList.contains("playing")) {
+    for (const animation of title.getAnimations({ subtree: true })) animation.cancel();
+  }
+  tier.classList.remove("waiting", "playing");
+}
+function playIntro() {
+  finishIntro();
+  if (still || scrollY > 4) return;
+  // Restart the CSS timeline even if Replay was pressed during the landing.
+  void tier.offsetWidth;
+  tier.classList.add("playing");
+  const size = +title.dataset.size;
+  const dx = size * .014, dy = size * .0125;
+  title.querySelectorAll(".print").forEach((letter, i) => {
+    letter.animate([
+      { transform: `translate(${-dx}px,${-dy}px)` },
+      { transform: `translate(${dx * 1.55}px,${dy * 1.55}px)`, offset: .42 },
+      { transform: "none" },
+    ], { duration: 520, delay: 940 + Math.abs(i - 4.5) * 31, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" });
+  });
+}
+replay.onclick = playIntro;
+tier.addEventListener("animationend", event => {
+  if (event.animationName === "approach") finishIntro();
+});
 measure();
 draw();
-document.fonts.load('100px "Bebas Neue"').then(() => { measure(); draw(); slip($("#name")); });
+const typeReady = document.fonts.load('100px "Bebas Neue"').then(() => { measure(); draw(); });
+if (still || scrollY > 4) {
+  finishIntro();
+} else {
+  const sources = ["img/scene-ink.webp", "img/scene.webp",
+    ...Array.from(title.querySelectorAll("image"), img => img.getAttribute("href"))];
+  const artReady = sources.map(src => {
+    const img = new Image();
+    img.src = src;
+    return img.decode();
+  });
+  // Leave the panel usable even on a slow connection or with a missing file.
+  const fallback = setTimeout(() => { finishIntro(); draw(); }, 1800);
+  Promise.allSettled([typeReady, ...artReady]).then(() => {
+    clearTimeout(fallback);
+    if (tier.classList.contains("waiting")) playIntro();
+    draw();
+  });
+}
 new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { slip($("#name2")); o.disconnect(); } }).observe($("#name2"));
 
 // The three singles in this sample volume share its reading progress.
