@@ -214,7 +214,7 @@
   }
   .mark {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--u-body);
     letter-spacing: -0.01em;
   }
   nav,

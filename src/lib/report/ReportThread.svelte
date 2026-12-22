@@ -206,7 +206,7 @@
     margin-bottom: 6px;
   }
   .who b {
-    font-size: 13px;
+    font-size: var(--u-body);
     color: var(--text);
     font-weight: 600;
   }

@@ -60,7 +60,7 @@
   }
   h2 {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--u-body);
   }
   .list {
     flex: 1;

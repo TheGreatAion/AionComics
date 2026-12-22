@@ -130,7 +130,7 @@
 </dialog>
 
 <style>
-  dialog { margin: auto; width: min(560px, 92vw); max-height: 90vh; padding: 26px 30px 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sheet); font-size: 13px; overflow: auto; }
+  dialog { margin: auto; width: min(560px, 92vw); max-height: 90vh; padding: 26px 30px 0; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-sheet); font-size: var(--u-body); overflow: auto; }
   dialog::backdrop { background: rgb(0 0 0 / .6); }
   h2 { margin: 8px 0; font-size: 24px; letter-spacing: -.04em; }
   p, details { color: var(--text-2); line-height: 1.5; margin: 10px 0; overflow-wrap: anywhere; }

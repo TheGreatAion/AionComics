@@ -249,7 +249,7 @@
     border: 0;
     background: none;
     color: var(--text);
-    font-size: var(--u-read);
+    font-size: var(--u-body);
   }
   .named input:focus-visible {
     outline: none;
@@ -273,7 +273,7 @@
     color: var(--text);
   }
   .dest {
-    font-size: var(--u-read);
+    font-size: var(--u-body);
     font-weight: 500;
     letter-spacing: -0.01em;
   }

@@ -9,7 +9,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--u-body);
   color: var(--text-3);
   flex: none;
 }
@@ -86,7 +86,7 @@
 }
 .rp-seg button {
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: var(--u-body);
   color: var(--text-2);
   border-left: 1px solid var(--field-edge);
 }
@@ -179,7 +179,7 @@
   padding: 6px 12px;
   border: 1px solid var(--field-edge);
   border-radius: var(--r-full);
-  font-size: 13px;
+  font-size: var(--u-fine);
   color: var(--text-2);
   white-space: nowrap;
 }

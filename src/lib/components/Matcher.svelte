@@ -883,7 +883,7 @@
     min-width: 0;
   }
   .vname {
-    font-size: 15px;
+    font-size: var(--u-body);
   }
   .meta {
     color: var(--text-2);

@@ -5,6 +5,7 @@
   import { beta, nav, search } from "$lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import { printed } from "$lib/titles";
 
   // A page of its own, in the app's theme: the closest series large with where you are in it,
   // then more series, who and what's in the books, the books, and story arcs. The hits are numbered
@@ -77,7 +78,7 @@
       key: `s${s.id}`,
       cover: book?.id ?? s.coverId,
       ratio: book ? book.coverRatio : s.coverRatio,
-      name: s.name,
+      name: printed(s.name),
       go: () => nav.go({ name: "series", id: s.id, book: book?.id }),
     });
     const named = (kind: "creator" | "character" | "arc", word: string, n: SearchHits["arcs"][number]): Hit => ({
@@ -115,7 +116,7 @@
     const who = folded("who", people, (n) => (creators.has(n) ? named("creator", "Creator", n) : named("character", "Character", n)));
     const bookHits = (r?.books ?? []).map((b): Hit => {
       const title = storyTitle(b);
-      const whole = `${b.seriesName.trim()} ${b.label}`;
+      const whole = `${printed(b.seriesName)} ${b.label}`;
       return {
         i: i++,
         key: `b${b.id}`,
@@ -226,7 +227,7 @@
     <header>
       <input bind:this={input} bind:value={q} onkeydown={onkey} aria-label="Search" placeholder="Series, book, creator, character, arc" spellcheck="false" />
       <span class="fine hint">
-        {#if found}{total.toLocaleString()} found<span class="keys"> ·</span>{/if}
+        {#if found}{total.toLocaleString()} found<span class="keys">&nbsp;·</span>{/if}
         <span class="keys">↑↓ ↵ Esc</span>
       </span>
       <button class="ico" title="Close (Esc)" aria-label="Close" onclick={() => (search.open = false)}><Icon name="close" /></button>

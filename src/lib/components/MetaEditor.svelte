@@ -5,6 +5,7 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
+  import { printed } from "$lib/titles";
 
   // Edit any book's details by hand. Your edits win over Comic Vine and the details in the file,
   // and the undo arrow next to an edited field brings back the value underneath it.
@@ -112,7 +113,7 @@
     <div class="who">
       <Cover id={meta.id} width={92} />
       <div class="name-of">
-        <span class="series">{meta.seriesName}</span>
+        <span class="series">{printed(meta.seriesName)}</span>
         <h2>{meta.label}</h2>
         <span class="file code">{meta.fileName}</span>
       </div>

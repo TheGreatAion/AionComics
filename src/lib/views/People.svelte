@@ -4,6 +4,7 @@
   import { beta, lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import ArcOrder from "$lib/components/ArcOrder.svelte";
+  import { printed } from "$lib/titles";
 
   // Everything in the library by one creator, with one character or team in it, or in one story arc,
   // one row of books per series, the series they're most in first.
@@ -150,7 +151,7 @@
     {#each data.series as s (s.id)}
       <section>
         <div class="head">
-          <button class="name" onclick={() => nav.go({ name: "series", id: s.id })}>{s.name}</button>
+          <button class="name" onclick={() => nav.go({ name: "series", id: s.id })}>{printed(s.name)}</button>
           <span class="fine dim">{s.collectionName} · {s.comics.length}</span>
         </div>
         <div class="row">
