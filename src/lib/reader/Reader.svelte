@@ -7,7 +7,7 @@
   import Wash from "$lib/components/Wash.svelte";
   import Stars from "$lib/components/Stars.svelte";
   import { motionMs } from "$lib/look.svelte";
-  import { CLOSE_EASE, closeMs, fadeMs, fly, flightMs, visible } from "$lib/flight";
+  import { CLOSE_EASE, closeMs, drop, fadeMs, fly, flightMs, hold, setDown, visible, type Held } from "$lib/flight";
   import { lib, menu, reader, showMenu } from "$lib/state.svelte";
   import { ACTIONS, chapterName, keysFor, menuItems } from "./actions";
   import { Ctl, FIT_LABEL, type Step } from "./ctl.svelte";
@@ -34,7 +34,7 @@
   let { id, onclose, onopen }: { id: number; onclose: () => void; onopen: (id: number) => void } = $props();
 
   const c = new Ctl({
-    open: (n) => onopen(n),
+    open: (n) => step(n),
     close: () => close(),
     // G (Go to page) puts you in the page box in the toolbar.
     focusPage: () => {
@@ -66,6 +66,38 @@
     if (!arriving) return;
     const t = setTimeout(() => (arriving = false), 1500);
     return () => clearTimeout(t);
+  });
+
+  // The next book, picked on the end card: its cover steps forward onto the page it opens on, while
+  // the book you finished slides away. The cover waits in place until that page is ready.
+  let stepping = $state.raw<Held | null>(null);
+  let endCard = $state<HTMLElement>();
+  function step(to: number) {
+    if (stepping) return;
+    stepping = c.endCard ? hold(endCard?.querySelector<HTMLImageElement>(".next img"), 1500) : null;
+    if (stepping) {
+      arriving = true;
+      slideAway(endCard?.querySelector<HTMLElement>(".finished"));
+    }
+    onopen(to);
+  }
+  // A copy of it, since the end card itself is gone as soon as the next book opens.
+  function slideAway(el: HTMLElement | null | undefined) {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.inert = true;
+    const stamp = copy.querySelector<HTMLElement>(".stamp");
+    if (stamp) stamp.style.animation = "none";
+    Object.assign(copy.style, { position: "fixed", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, zIndex: "299" });
+    el.closest(".reader")!.appendChild(copy);
+    copy.animate([{ opacity: 1 }, { opacity: 0, transform: "translateX(-140px)" }], { duration: motionMs(270, 460), easing: "cubic-bezier(.4,0,.6,1)", fill: "forwards" }).onfinish = () => copy.remove();
+  }
+  // The page never came (it scrolls, wouldn't open, or was slow): the cover fades.
+  $effect(() => {
+    if (arriving || !stepping) return;
+    drop(stepping);
+    stepping = null;
   });
 
   // A book that won't open: what's wrong with it, in words, and where to go from there.
@@ -292,6 +324,11 @@
 
   function arrive(img: HTMLImageElement) {
     pageImg = img;
+    if (stepping) {
+      const held = stepping;
+      stepping = null;
+      return setDown(held, img, { done: () => (arriving = false) });
+    }
     const from = reader.from;
     if (!arriving || !from) return (arriving = false);
     fly(from.currentSrc || from.src, from.getBoundingClientRect(), img.getBoundingClientRect(), {
@@ -542,7 +579,7 @@
     {#if c.endCard}
       {@const nextTitle = c.info.next ? storyTitle(c.info.next) : null}
       {@const shown = starPreview ?? c.rating}
-      <div class="end" role="dialog" aria-label="Finished">
+      <div class="end" class:stepping={!!stepping} bind:this={endCard} role="dialog" aria-label="Finished">
         <!-- In the next book's color: it's what's waiting. -->
         <Wash color={(c.info.next ?? c.info.comic).coverColor} height="100%" strength={0.3} />
         <div class="end-card">
@@ -569,25 +606,25 @@
             <div class="after">
               {#if c.info.next}
                 <span class="up fine">Up next</span>
-                <button class="next" onclick={() => onopen(c.info!.next!.id)}>
+                <button class="next" onclick={() => step(c.info!.next!.id)}>
                   <img src={coverUrl(c.info.next.id)} alt="" />
                   <span class="nl">{c.info.next.label}</span>
                   {#if nextTitle}<span class="nt">{nextTitle}</span>{/if}
                 </button>
                 <div class="end-actions">
-                  <button class="btn icon-btn" onclick={() => onopen(c.info!.next!.id)}><Icon name="play" size={14} />Read</button>
+                  <button class="btn icon-btn" onclick={() => step(c.info!.next!.id)}><Icon name="play" size={14} />Read</button>
                   <button class="ico" title="Back to library" aria-label="Back to library" onclick={close}><Icon name="back" size={18} /></button>
                 </div>
               {:else if waiting}
                 {@const w = waiting}
                 <span class="up fine">Next from your pile</span>
-                <button class="next" onclick={() => onopen(w.id)}>
+                <button class="next" onclick={() => step(w.id)}>
                   <img src={coverUrl(w.id)} alt="" />
                   <span class="nl">{printed(w.seriesName)}</span>
                   <span class="nt">{w.label}{#if w.numPages}&ensp;·&ensp;page {w.currentPage + 1} of {w.numPages}{/if}</span>
                 </button>
                 <div class="end-actions">
-                  <button class="btn icon-btn" onclick={() => onopen(w.id)}><Icon name="play" size={14} />Resume</button>
+                  <button class="btn icon-btn" onclick={() => step(w.id)}><Icon name="play" size={14} />Resume</button>
                   <button class="ico" title="Back to library" aria-label="Back to library" onclick={close}><Icon name="back" size={18} /></button>
                 </div>
               {:else}
@@ -1092,6 +1129,24 @@
     background: rgba(0, 0, 0, 0.86);
     backdrop-filter: blur(12px);
     animation: dim 0.4s ease-out;
+  }
+  /* The next book has been picked: its cover (a copy, see step) is all that stays. */
+  .end.stepping {
+    background: var(--reader-bg);
+    pointer-events: none;
+  }
+  .end.stepping .next img,
+  .end.stepping .finished {
+    visibility: hidden;
+  }
+  .end.stepping :is(.done, .read, .up, .nl, .nt, .end-actions) {
+    opacity: 0;
+  }
+  .end.stepping > :global(.wash) {
+    opacity: 0 !important;
+  }
+  .end :is(.done, .read, .up, .nl, .nt, .end-actions) {
+    transition: opacity var(--quick) ease-out;
   }
   .end-card {
     display: flex;
