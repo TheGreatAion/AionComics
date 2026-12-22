@@ -51,30 +51,52 @@ header{position:fixed;z-index:5;inset:0 0 auto;height:var(--bar);display:flex;al
 #replay svg{display:block;margin:auto}
 #replay:hover{background:var(--cap)}
 @media(hover:hover){#stage:not(:hover) #replay:not(:focus-visible){opacity:0}}
-/* The ink comes up first. The press hits 960ms in, then the paper settles. */
-#tier.waiting :is(.night,#name){opacity:0}
-#tier.playing .night{animation:approach 2400ms both}
-#tier.playing .color{animation:develop 2150ms both}
-#tier.playing .lamps{animation:headlights 2300ms both}
-#tier.playing #name{animation:imprint 1600ms both;transform-origin:50% 54%}
-#tier.playing #name image{animation:print-color 780ms 420ms both}
+/* One timeline for the scene and the two prints. Give the car 1.2s
+   alone, then land the title and kick the camera at 2s (62.5%). */
+#tier.waiting{--play:paused}
+#name .paper-shadow{position:absolute;inset:0}
+#name svg:last-child{position:relative}
+#tier:is(.waiting,.playing) .night{animation-name:approach}
+#tier:is(.waiting,.playing) .color{animation-name:develop}
+#tier:is(.waiting,.playing) .lamps{animation-name:headlights}
+#tier:is(.waiting,.playing) #name{animation-name:imprint;transform-origin:50% 54%}
+#tier:is(.waiting,.playing) .paper-shadow{animation-name:register}
+#tier:is(.waiting,.playing) :is(.night,.color,.lamps,#name,.paper-shadow){
+  animation-play-state:var(--play,running);
+  animation-duration:3.2s;animation-fill-mode:both;animation-timing-function:ease-in-out
+}
 @keyframes approach{
-  0%{opacity:.08;transform:scale(1.14);animation-timing-function:cubic-bezier(.22,.64,.38,1)}
-  40%{opacity:1;transform:scale(1.038);animation-timing-function:ease-out}
-  43%{transform:scale(1.055) translateY(.55%);animation-timing-function:ease-in-out}
-  49%{transform:scale(1.034) translateY(-.18%);animation-timing-function:cubic-bezier(.2,.7,0,1)}
-  100%{opacity:1;transform:none}
+  0%{opacity:.18;transform:translateY(0) scale(1.13);animation-timing-function:cubic-bezier(.38,0,.28,1)}
+  34%{opacity:1}
+  62.5%{transform:translateY(0) scale(1.018);animation-timing-function:cubic-bezier(.15,.75,.35,1)}
+  65.5%{transform:translateY(.8%) scale(1.055);animation-timing-function:cubic-bezier(.18,.65,.24,1)}
+  100%{transform:translateY(0) scale(1)}
 }
-@keyframes develop{0%,19%{opacity:0}39%{opacity:.24}45%{opacity:1}66%{opacity:.76}100%{opacity:.68}}
-@keyframes headlights{0%,13%{opacity:0}32%{opacity:.68}42%{opacity:1}63%{opacity:.46}100%{opacity:.26}}
+@keyframes develop{
+  0%,5%{opacity:0}
+  34%,53%{opacity:.68}
+  62.5%{opacity:.98}
+  100%{opacity:.68}
+}
+@keyframes headlights{
+  0%,8%{opacity:0}
+  32%{opacity:.85}
+  51%{opacity:.5}
+  62.5%{opacity:1}
+  100%{opacity:.26}
+}
 @keyframes imprint{
-  0%,18%{opacity:0;transform:translateY(-12%) scale(1.31);animation-timing-function:ease-out}
-  42%{opacity:1;transform:translateY(-6%) scale(1.16);animation-timing-function:cubic-bezier(.52,0,.86,.42)}
-  60%{transform:translateY(1.2%) scale(.982);animation-timing-function:cubic-bezier(.18,.72,.23,1)}
-  70%{transform:translateY(-.45%) scale(1.012);animation-timing-function:ease-in-out}
-  100%{opacity:1;transform:none}
+  0%,37.5%{opacity:0;transform:translateY(-12%) scale(1.22);animation-timing-function:cubic-bezier(.44,.14,.84,.41)}
+  54%{opacity:1}
+  62.5%{transform:translateY(2.6%) scale(.958);animation-timing-function:cubic-bezier(.15,.73,.25,1)}
+  69%{transform:translateY(-.75%) scale(1.016);animation-timing-function:cubic-bezier(.25,0,.2,1)}
+  88%,100%{opacity:1;transform:translateY(0) scale(1)}
 }
-@keyframes print-color{0%,20%{opacity:0}65%{opacity:.78}100%{opacity:1}}
+@keyframes register{
+  0%,62.5%{transform:translate(calc(-1 * var(--dx)),calc(-1 * var(--dy)));animation-timing-function:cubic-bezier(.15,.75,.35,1)}
+  68%{transform:translate(calc(.8 * var(--dx)),calc(.8 * var(--dy)))}
+  83%,100%{transform:translate(0,0)}
+}
 #hud .name{position:absolute}
 #shade{box-shadow:0 0 0 12000px rgb(0 0 0/.94)}
 #bar{position:absolute;inset:auto 0 0;background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:32px;padding:26px var(--pad) 28px}

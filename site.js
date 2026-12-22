@@ -45,8 +45,19 @@ function setName(host, width, rows, tallest) {
       k++;
     });
   });
-  host.replaceChildren(svg);
-  host.dataset.size = fs;
+  if (host === title) {
+    // Keep the cover artwork still inside the SVG. Move the two prints as
+    // whole layers so a landing doesn't repaint each clipped cover per frame.
+    const paper = svg.cloneNode(false);
+    paper.classList.add("paper-shadow");
+    paper.append(back);
+    host.style.setProperty("--dx", off + "px");
+    host.style.setProperty("--dy", fs * .0125 + "px");
+    host.replaceChildren(paper, svg);
+  } else {
+    host.replaceChildren(svg);
+    host.dataset.size = fs;
+  }
   return { w, h, off };
 }
 // The second print slips out from behind the letters, one after another.
@@ -183,9 +194,6 @@ addEventListener("resize", () => { measure(); ask(); });
 // Decode the opening panel and its ten covers before starting the press.
 const title = $("#name");
 function finishIntro() {
-  if (tier.classList.contains("playing")) {
-    for (const animation of title.getAnimations({ subtree: true })) animation.cancel();
-  }
   tier.classList.remove("waiting", "playing");
 }
 function playIntro() {
@@ -194,15 +202,6 @@ function playIntro() {
   // Restart the CSS timeline even if Replay was pressed during the landing.
   void tier.offsetWidth;
   tier.classList.add("playing");
-  const size = +title.dataset.size;
-  const dx = size * .014, dy = size * .0125;
-  title.querySelectorAll(".print").forEach((letter, i) => {
-    letter.animate([
-      { transform: `translate(${-dx}px,${-dy}px)` },
-      { transform: `translate(${dx * 1.55}px,${dy * 1.55}px)`, offset: .42 },
-      { transform: "none" },
-    ], { duration: 520, delay: 940 + Math.abs(i - 4.5) * 31, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" });
-  });
 }
 replay.onclick = playIntro;
 tier.addEventListener("animationend", event => {
@@ -225,8 +224,23 @@ if (still || scrollY > 4) {
   const fallback = setTimeout(() => { finishIntro(); draw(); }, 1800);
   Promise.allSettled([typeReady, ...artReady]).then(() => {
     clearTimeout(fallback);
-    if (tier.classList.contains("waiting")) playIntro();
-    draw();
+    // Start after the first paint and a few steady frames. On slower
+    // devices let the intro run after at most 600ms of preparation.
+    const canTrackPaint = window.PerformanceObserver?.supportedEntryTypes?.includes("paint");
+    const deadline = performance.now() + 600;
+    let previous = -Infinity, steadySince;
+    requestAnimationFrame(function start(now) {
+      if (!tier.classList.contains("waiting")) return;
+      const painted = !canTrackPaint || performance.getEntriesByType("paint").length > 0;
+      if (!painted || now - previous > 34) steadySince = now;
+      previous = now;
+      if (now < deadline && now - steadySince < 60) {
+        requestAnimationFrame(start);
+        return;
+      }
+      tier.classList.replace("waiting", "playing");
+      draw();
+    });
   });
 }
 new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { slip($("#name2")); o.disconnect(); } }).observe($("#name2"));
