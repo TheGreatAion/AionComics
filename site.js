@@ -279,7 +279,8 @@ document.addEventListener("keydown", e => {
   if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.repeat || !/^[1-5]$/.test(e.key)) return;
   if (document.querySelector("dialog[open]") || e.target.closest("input,textarea,select,[contenteditable]")) return;
   const r = stamp.getBoundingClientRect();
-  if (r.top < $("header").offsetHeight || r.bottom > innerHeight) return;
+  const center = r.top + r.height / 2;
+  if (center < $("header").offsetHeight || center > innerHeight) return;
   const n = Number(e.key);
   rate(rated === n ? 0 : n);
 });
