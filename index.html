@@ -54,23 +54,24 @@
       <h1>Your comic and manga collection, organized and read the way it should be.</h1>
       <div class="actions"><a class="outlined" href="#library">See the app ↓</a><a class="pill" href="#download"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>Download for Windows</a></div>
     </div>
+    <button id="step-panel" type="button" aria-label="Next panel" hidden></button>
     <div class="say" data-from="1" data-to="1">
       <h2>Guided View</h2>
       <p>Press V to turn on Guided View. AionComics detects the panels on each page of your comic and zooms in on them in reading order.</p>
     </div>
-    <div class="say" data-from="2" data-to="4">
+    <div class="say" data-from="2" data-to="7">
       <h2>Panel by panel</h2>
       <p>Click or press Space to move to the next panel. Guided View follows angled borders and can scroll down tall panels. For manga, it moves right to left.</p>
     </div>
-    <div class="say" data-from="5" data-to="6">
+    <div class="say" data-from="8" data-to="8">
       <h2>Editing panels</h2>
       <p>If two panels show up as one, press E to open the editor and split them. You can also resize or merge panels and change the reading order.</p>
     </div>
-    <div class="say" data-from="7" data-to="7">
+    <div class="say" data-from="9" data-to="9">
       <h2>Full pages</h2>
       <p>Read one page at a time, switch to two-page spreads, or scroll through a webtoon. If a book has chapter markers, you’ll see how many pages are left in the chapter.</p>
     </div>
-    <div class="say" data-from="8" data-to="8">
+    <div class="say" data-from="10" data-to="10">
       <h2>Continue reading</h2>
       <p>The home screen shows the last page you read in each book. You can pick up there or check how long it’ll take to finish at your usual pace.</p>
     </div>
@@ -95,15 +96,15 @@
   <div id="screen" role="tabpanel">
     <button id="expand" type="button" aria-label="Enlarge screenshot" aria-describedby="screen-note" aria-haspopup="dialog">
       <img width="1440" height="900" loading="lazy" src="img/home-dark.webp" alt="AionComics home screen">
-      <span aria-hidden="true">⛶</span>
+      <span aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5"/></svg></span>
     </button>
     <p id="screen-note" aria-live="polite"></p>
   </div>
   <dialog id="zoom" aria-labelledby="zoom-title">
     <div class="viewer">
-      <div class="viewer-bar"><b aria-live="polite" id="zoom-title"></b><button type="button" id="close" autofocus>Close ×</button></div>
+      <div class="viewer-bar"><b aria-live="polite" id="zoom-title"></b><button type="button" id="close" autofocus>Close <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="zoom-body"><button type="button" id="actual" aria-label="Toggle full-size image" aria-pressed="false"><img alt=""></button></div>
-      <div class="viewer-bar"><button type="button" id="prev">← Previous</button><span id="counter"></span><button type="button" id="next-screen">Next →</button></div>
+      <div class="viewer-bar"><button type="button" id="prev"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Previous</button><span id="counter"></span><button type="button" id="next-screen">Next<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button></div>
     </div>
   </dialog>
 </section>
@@ -160,15 +161,16 @@
       <p>When an issue has variant covers, you can open each one at full size in the app.</p>
     </div>
     <div class="show" aria-live="polite">
-      <img class="cov" src="img/unknown.webp" width="700" height="1005" loading="lazy" alt="Adventures into the Unknown #1">
+      <img class="cov" src="img/library/adventures-into-the-unknown.webp" width="960" height="1356" loading="lazy" alt="Adventures into the Unknown #1">
       <div class="about">
-        <p class="no">#1 &nbsp;·&nbsp; 1948</p>
         <p class="ttl" id="filename" hidden>Adventures into the Unknown (1948) 001.cbz</p>
         <div id="matched">
+          <p class="no">#1</p>
           <p class="ttl">The Werewolf Stalks</p>
+          <p class="facts">1948</p>
           <p class="syn">A ghost returns after centuries, and a man fears he may be turning into a wolf.</p>
           <ul class="who"><li>Frank Belknap Long <em>writer</em></li><li>Richard Hughes <em>writer</em></li><li>Allen Ulmer <em>pencils</em></li><li>Dan Gordon <em>pencils, letters</em></li><li>Edvard Moritz <em>pencils, cover</em></li><li>Fred Guardineer <em>pencils</em></li></ul>
-          <div class="firsts"><p>First appearances</p><ul><li><img src="img/ghost.webp" width="168" height="168" loading="lazy" alt="">The Living Ghost</li><li><img src="img/brand.webp" width="168" height="168" loading="lazy" alt="">Tony Brand</li><li><img src="img/leslie.webp" width="168" height="168" loading="lazy" alt="">Gail Leslie</li></ul></div>
+          <div class="firsts"><p>First appearance of</p><ul><li><img src="img/ghost.webp" width="168" height="168" loading="lazy" alt="">The Living Ghost</li><li><img src="img/brand.webp" width="168" height="168" loading="lazy" alt="">Tony Brand</li><li><img src="img/leslie.webp" width="168" height="168" loading="lazy" alt="">Gail Leslie</li></ul></div>
         </div>
       </div>
     </div>
@@ -183,7 +185,7 @@
         <div class="segments" aria-hidden="true"><i></i><i></i><i></i></div>
       </div>
       <div class="volume-actions">
-        <button type="button" class="pill" id="finish-volume">Finish Volume 1</button>
+        <button type="button" class="pill" id="finish-volume"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Finish Volume 1</span></button>
         <button type="button" id="reset-volume" disabled>Reset</button>
       </div>
     </div>
@@ -216,7 +218,7 @@
     </div>
     <div class="missing-demo">
       <div class="cvbar">
-        <span><b>Issues #6–9</b> · 2 missing</span>
+        <span><b>2 of 4</b> issues · 2 not in your library, from Comic Vine</span>
         <button type="button" role="switch" aria-checked="true" aria-controls="issue-run" id="show-missing">Show missing<i aria-hidden="true"></i></button>
       </div>
       <ol id="issue-run" aria-label="Adventures into Darkness, issues 6 through 9">
@@ -249,11 +251,12 @@
 <section id="rating">
   <div id="done">
     <p class="fin">You finished Eerie #9.</p>
-    <p class="how">38 pages · 2 sessions · 25 min</p>
+    <p class="how">38 pages <span>·</span> 2 sittings <span>·</span> 25 min</p>
     <div class="book">
       <p class="caption">The end</p>
-      <img src="img/eerie.webp" width="760" height="1119" loading="lazy" alt="A skeleton rises from a grave on the cover of Eerie #9.">
+      <img src="img/library/eerie.webp" width="960" height="1413" loading="lazy" alt="A skeleton rises from a grave on the cover of Eerie #9.">
       <div class="stamp"><div role="radiogroup" aria-label="Rate Eerie #9"><button type="button" role="radio" aria-checked="false" aria-label="1 star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="2 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="3 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="4 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="5 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button></div><span aria-live="polite">Rate it</span></div>
+      <p class="rate-hint">Rate with the stars or <kbd>1</kbd>–<kbd>5</kbd></p>
     </div>
   </div>
   <div class="text">
@@ -261,7 +264,7 @@
     <p class="intro">Give <i>Eerie</i> #9 four or five stars to see a recommendation from this sample library.</p>
     <div id="pick" class="off">
       <h3 class="caption"><span>Contact Comics</span><small>1 issue</small></h3>
-      <div class="fan"><img src="img/contact.webp" width="420" height="602" loading="lazy" alt="Fighter planes on the cover of Contact Comics #1."></div>
+      <div class="fan"><img src="img/library/contact-comics.webp" width="960" height="1376" loading="lazy" alt="Fighter planes on the cover of Contact Comics #1."></div>
       <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg><span id="why" aria-live="polite">Choose a star rating to try the demo.</span></p>
     </div>
     <dl>
@@ -276,21 +279,21 @@
     <h2>Reading stats</h2>
     <p>Choose a week on the chart to explore the reading history of a sample library.</p>
   </div>
-  <div class="tiles"><div class="tile"><h3 class="caption">This week</h3><p class="big" data-n="51">51</p><p>pages</p><p class="dim">38 min · 2 books finished</p></div><div class="tile"><h3 class="caption">This month</h3><p class="big" data-n="377">377</p><p>pages</p><p class="dim">5 h 6 min · 6 books finished</p></div><div class="tile"><h3 class="caption">This year</h3><p class="big" data-n="1590">1,590</p><p>pages</p><p class="dim">22 h 9 min · 21 books finished</p></div><div class="tile"><h3 class="caption">Streak</h3><p class="big" data-n="9">9</p><p>days in a row</p><p class="dim">Longest streak of 14 days</p></div></div>
+  <div class="tiles"><div class="tile"><h3 class="caption">This week</h3><p class="big" data-n="51">51</p><p>pages</p><p class="dim">38 min · 2 finished</p></div><div class="tile"><h3 class="caption">This month</h3><p class="big" data-n="377">377</p><p>pages</p><p class="dim">5 h 6 min · 6 finished</p></div><div class="tile"><h3 class="caption">This year</h3><p class="big" data-n="1590">1,590</p><p>pages</p><p class="dim">22 h 9 min · 21 finished</p></div><div class="tile"><h3 class="caption">Streak</h3><p class="big" data-n="9">9</p><p>days in a row</p><p class="dim">best 14</p></div></div>
   <div class="week-title"><h3>Pages per week</h3><output id="week-label" aria-live="polite">Week of Dec 21 · 51 pages</output></div>
   <ol class="weeks">
-    <li class="lab" style="--v:0.448;--i:0"><button type="button" aria-label="Week of Oct 5: 103 pages"><b>103</b><i></i><span>Oct 5</span></button></li>
-    <li style="--v:0.326;--i:1"><button type="button" aria-label="Week of Oct 12: 75 pages"><b>75</b><i></i><span>Oct 12</span></button></li>
-    <li style="--v:0.743;--i:2"><button type="button" aria-label="Week of Oct 19: 171 pages"><b>171</b><i></i><span>Oct 19</span></button></li>
-    <li class="lab" style="--v:0.209;--i:3"><button type="button" aria-label="Week of Oct 26: 48 pages"><b>48</b><i></i><span>Oct 26</span></button></li>
-    <li style="--v:0.474;--i:4"><button type="button" aria-label="Week of Nov 2: 109 pages"><b>109</b><i></i><span>Nov 2</span></button></li>
-    <li style="--v:0.983;--i:5"><button type="button" aria-label="Week of Nov 9: 226 pages"><b>226</b><i></i><span>Nov 9</span></button></li>
-    <li class="lab" style="--v:1.000;--i:6"><button type="button" aria-label="Week of Nov 16: 230 pages"><b>230</b><i></i><span>Nov 16</span></button></li>
-    <li style="--v:0.670;--i:7"><button type="button" aria-label="Week of Nov 23: 154 pages"><b>154</b><i></i><span>Nov 23</span></button></li>
-    <li style="--v:0.426;--i:8"><button type="button" aria-label="Week of Nov 30: 98 pages"><b>98</b><i></i><span>Nov 30</span></button></li>
-    <li class="lab" style="--v:0.235;--i:9"><button type="button" aria-label="Week of Dec 7: 54 pages"><b>54</b><i></i><span>Dec 7</span></button></li>
-    <li style="--v:0.913;--i:10"><button type="button" aria-label="Week of Dec 14: 210 pages"><b>210</b><i></i><span>Dec 14</span></button></li>
-    <li class="now lab" style="--v:0.222;--i:11"><button type="button" aria-label="Week of Dec 21: 51 pages"><b>51</b><i></i><span>Dec 21</span></button></li>
+    <li class="lab" style="--v:0.448"><button type="button" aria-label="Week of Oct 5: 103 pages"><b>103</b><i></i><span>Oct 5</span></button></li>
+    <li style="--v:0.326"><button type="button" aria-label="Week of Oct 12: 75 pages"><b>75</b><i></i><span>Oct 12</span></button></li>
+    <li style="--v:0.743"><button type="button" aria-label="Week of Oct 19: 171 pages"><b>171</b><i></i><span>Oct 19</span></button></li>
+    <li class="lab" style="--v:0.209"><button type="button" aria-label="Week of Oct 26: 48 pages"><b>48</b><i></i><span>Oct 26</span></button></li>
+    <li style="--v:0.474"><button type="button" aria-label="Week of Nov 2: 109 pages"><b>109</b><i></i><span>Nov 2</span></button></li>
+    <li style="--v:0.983"><button type="button" aria-label="Week of Nov 9: 226 pages"><b>226</b><i></i><span>Nov 9</span></button></li>
+    <li class="lab" style="--v:1.000"><button type="button" aria-label="Week of Nov 16: 230 pages"><b>230</b><i></i><span>Nov 16</span></button></li>
+    <li style="--v:0.670"><button type="button" aria-label="Week of Nov 23: 154 pages"><b>154</b><i></i><span>Nov 23</span></button></li>
+    <li style="--v:0.426"><button type="button" aria-label="Week of Nov 30: 98 pages"><b>98</b><i></i><span>Nov 30</span></button></li>
+    <li class="lab" style="--v:0.235"><button type="button" aria-label="Week of Dec 7: 54 pages"><b>54</b><i></i><span>Dec 7</span></button></li>
+    <li style="--v:0.913"><button type="button" aria-label="Week of Dec 14: 210 pages"><b>210</b><i></i><span>Dec 14</span></button></li>
+    <li class="now lab" style="--v:0.222"><button type="button" aria-label="Week of Dec 21: 51 pages"><b>51</b><i></i><span>Dec 21</span></button></li>
   </ol>
   <h3>Most read</h3>
   <ol class="most"><li><img src="img/m0.webp" width="260" height="370" loading="lazy" alt=""><b>Weird Tales</b><span>672 pages</span></li><li><img src="img/m1.webp" width="260" height="370" loading="lazy" alt=""><b>Little Nemo in Slumberland</b><span>234 pages</span></li><li><img src="img/m2.webp" width="260" height="370" loading="lazy" alt=""><b>Planet Stories</b><span>232 pages</span></li><li><img src="img/m3.webp" width="260" height="370" loading="lazy" alt=""><b>Adventures into Darkness</b><span>156 pages</span></li><li><img src="img/m4.webp" width="260" height="370" loading="lazy" alt=""><b>Adventures into the Unknown</b><span>52 pages</span></li><li><img src="img/m5.webp" width="260" height="370" loading="lazy" alt=""><b>Blue Bolt</b><span>52 pages</span></li><li><img src="img/m6.webp" width="260" height="370" loading="lazy" alt=""><b>Captain Flight Comics</b><span>52 pages</span></li></ol>

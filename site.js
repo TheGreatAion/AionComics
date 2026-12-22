@@ -5,9 +5,13 @@ const trip = $("#trip"), stage = $("#stage"), world = $("#world"), page = $("#pa
 const WHOLE = { x: 0, y: 0, w: 1920, h: 2821 };
 // The night scene lies over the page's big panel, with more sky painted above it.
 const SCENE = { x: 47, y: 380, w: 1808, h: 1250 };
-// The first five stops Guided View makes on this page in the app (it finds all six panels).
-const PANELS = [[0.0098, 0.0078, 0.469, 0.28], [0.4837, 0.0089, 0.4902, 0.28], [0.0163, 0.2889, 0.9575, 0.2989], [0.0147, 0.5878, 0.3889, 0.3978], [0.4036, 0.59, 0.2565, 0.3967]].map(([x, y, w, h]) => ({ x: x * 1920, y: y * 2821, w: w * 1920, h: h * 2821 }));
-const R = PANELS.length + 2, H = R + 1; // the stops for the reader and for Home
+// GuidedView and the editor use the same six boxes, in reading order.
+const PANELS = Array.from(found, ({ style }) => ({
+  x: parseFloat(style.left) * WHOLE.w / 100, y: parseFloat(style.top) * WHOLE.h / 100,
+  w: parseFloat(style.width) * WHOLE.w / 100, h: parseFloat(style.height) * WHOLE.h / 100,
+}));
+const editor = PANELS.length + 2, R = editor + 1, H = R + 1;
+const stepPanel = $("#step-panel");
 const SHOT = { w: 1400, h: 900, page: { x: 393.73, y: 0, w: 612.55, h: 900 }, cover: { x: 1030.13, y: 197.41, w: 219.16, h: 322 } };
 const k = WHOLE.w / SHOT.page.w, WIN = { x: -SHOT.page.x * k, y: -SHOT.page.y * k, w: SHOT.w * k, h: SHOT.h * k };
 for (const i of [$("#shotR"), $("#shotL")]) Object.assign(i.style, { left: WIN.x + "px", top: WIN.y + "px", width: WIN.w + "px", height: WIN.h + "px" });
@@ -23,7 +27,7 @@ function setName(host, width, rows, tallest) {
   const lead = 0.09, cap = 0.7, widest = Math.max(...rows.map(wideAt)) / 100;
   const fs = Math.min(width / widest, tallest / (rows.length * cap + (rows.length - 1) * lead));
   pen.font = `${fs}px "Bebas Neue"`;
-  const w = widest * fs, line = cap * fs, off = fs * 0.02, h = rows.length * line + (rows.length - 1) * lead * fs;
+  const w = widest * fs, line = cap * fs, off = fs * .014, h = rows.length * line + (rows.length - 1) * lead * fs;
   const svg = el("svg", { width: w, height: h + off, "aria-hidden": true }), defs = svg.appendChild(el("defs", {}));
   const back = svg.appendChild(el("g", {})), front = svg.appendChild(el("g", {}));
   let k = 0;
@@ -31,24 +35,29 @@ function setName(host, width, rows, tallest) {
     const top = r * (line + lead * fs), indent = (w - wideAt(row)) / 2;
     [...row].forEach((ch, i) => {
       const x = indent + wideAt(row.slice(0, i)), cw = wideAt(row.slice(0, i + 1)) - x + indent, at = { x, y: top + line, "font-size": fs }, id = `${host.id}-${k}`;
-      back.append(el("text", { ...at, class: "print", x: x + off, y: top + line + off * 0.9 }, ch));
+      back.append(el("text", { ...at, class: "print", x: x + off, y: top + line + fs * .0125 }, ch));
       defs.appendChild(el("clipPath", { id })).append(el("text", at, ch));
       front.append(el("text", { ...at, class: "under" }, ch),
         // A close piece from below the cover's own title, so the letters don't argue with it.
         el("image", { href: `img/l${k}.webp`, x: x + (cw - line * 0.92) / 2, y: top - line * 0.36, width: line * 0.92, height: line * 1.39, preserveAspectRatio: "xMidYMid slice", "clip-path": `url(#${id})` }),
-        el("text", { ...at, class: "line", "stroke-width": Math.max(2, fs * 0.008) }, ch));
+        el("text", { ...at, class: "line", "stroke-width": Math.max(2, fs * .006) }, ch));
       k++;
     });
   });
   host.replaceChildren(svg);
+  host.dataset.size = fs;
   return { w, h, off };
 }
 // The second print slips out from behind the letters, one after another.
-function slip(host, dx = parseFloat(host.querySelector("text").getAttribute("font-size")) * .02, dy = dx, duration = 520, delay = 340, step = 40) {
+function slip(host, dx, dy) {
   if (still) return;
-  host.querySelectorAll(".print").forEach((e, i) => e.animate([
+  dx ??= +host.dataset.size * .014;
+  dy ??= +host.dataset.size * .0125;
+  const letters = host.querySelectorAll(".print");
+  const step = Math.min(28, 320 / letters.length);
+  letters.forEach((e, i) => e.animate([
     { transform: `translate(${-dx}px,${-dy}px)` }, { transform: `translate(${dx * 1.3}px,${dy * 1.3}px)`, offset: 0.55 }, { transform: "none" },
-  ], { duration, delay: delay + i * step, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" }));
+  ], { duration: 360, delay: 230 + i * step, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" }));
 }
 
 let vw, vh, wide, stops;
@@ -69,21 +78,44 @@ function measure() {
   const a = wide ? [0.56, 0.84, 0.67, 0.53] : [0.88, 0.56, 0.5, 0.36];
   const g = wide ? [0.56, 0.82, 0.67, 0.535] : [0.9, 0.6, 0.5, 0.38];
   const w = wide ? [0.62, 0.84, 0.655, 0.52] : [0.94, 0.6, 0.5, 0.36];
-  stops = [hero, fit(WHOLE, ...a), ...PANELS.map((p) => fit(p, ...g)), fit(WIN, ...w), fit(WIN, ...w)];
+  const overview = fit(WHOLE, ...a);
+  const panelStops = PANELS.map(p => {
+    const pad = WHOLE.h * .008;
+    const x = Math.max(0, p.x - pad), y = Math.max(0, p.y - pad);
+    const box = { x, y, w: Math.min(WHOLE.w, p.x + p.w + pad) - x, h: Math.min(WHOLE.h, p.y + p.h + pad) - y };
+    const stop = fit(box, ...g);
+    stop.s = Math.min(stop.s, 3.2 * overview.s);
+    return stop;
+  });
+  stops = [hero, overview, ...panelStops, overview, fit(WIN, ...w), fit(WIN, ...w)];
+  $("#found").style.setProperty("--inverse", 1 / overview.s);
+  $("#found").style.setProperty("--pixel", 1 / overview.s + "px");
   // On a phone the whole window would be tiny: come closer, on the page and then on the book in progress.
   if (!wide) for (const [i, x] of [[R, 700], [H, 850]]) stops[i] = { s: (vh * 0.5) / WIN.h, cx: WIN.x + x * k, cy: WIN.y + WIN.h / 2, ax: vw / 2, ay: vh * 0.37 };
 }
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * t * (t * (6 * t - 15) + 10));
 const mix = (a, b, t) => a + (b - a) * t;
 const fade = (el, v) => { el.style.opacity = v; el.style.visibility = v < 0.01 ? "hidden" : "visible"; };
+// Guided View's cubic-bezier(.65,0,.35,1). Scrub the same curve on scroll.
+function glide(x) {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 14; i++) {
+    const t = (lo + hi) / 2;
+    if (3 * t * (1 - t) * (.65 - .3 * t) + t ** 3 < x) lo = t;
+    else hi = t;
+  }
+  return hi * hi * (3 - 2 * hi);
+}
 function draw() {
   const len = trip.offsetHeight - vh, raw = Math.min(1, Math.max(0, scrollY / len)) * (stops.length - 1);
   let i = Math.min(stops.length - 2, Math.floor(raw)), t = ease((raw - i - 0.12) / 0.7);
+  const guided = i >= 1 && i < editor;
+  if (guided) t = glide(raw - i);
   if (still) t = t < 0.5 ? 0 : 1;
   const at = i + t, A = stops[i], B = stops[i + 1];
-  const s = Math.exp(mix(Math.log(A.s), Math.log(B.s), t));
+  const s = guided ? mix(A.s, B.s, t) : Math.exp(mix(Math.log(A.s), Math.log(B.s), t));
   // Going from one zoom to another, the center follows the zoom, so the move stays smooth at both ends.
-  const q = Math.abs(A.s - B.s) < 1e-4 ? t : (1 / A.s - 1 / s) / (1 / A.s - 1 / B.s);
+  const q = guided ? t * B.s / s : Math.abs(A.s - B.s) < 1e-4 ? t : (1 / A.s - 1 / s) / (1 / A.s - 1 / B.s);
   const cx = mix(A.cx, B.cx, q), cy = mix(A.cy, B.cy, q);
   world.style.transform = `translate(${mix(A.ax, B.ax, t) - cx * s}px,${mix(A.ay, B.ay, t) - cy * s}px) scale(${s})`;
   // The panel brightens to the page's own colors, then gives way to the page it is on.
@@ -91,12 +123,22 @@ function draw() {
   fade(hud, 1 - ease((at - 0.35) / 0.5));
   tier.style.opacity = 1 - ease((at - 0.5) / 0.4);
   bar.style.transform = `translateY(${ease(at / 0.45) * 101}%)`; bar.inert = at > 0.4;
-  found.forEach((e, i) => { e.style.opacity = Math.min(ease((at - 0.72 - i * 0.045) / 0.07), 1 - ease((at - 1.12) / 0.3)); });
+  fade($("#found"), ease((at - editor + .3) / .3) * (1 - ease((at - editor) / .35)));
+  stepPanel.hidden = at < .9 || at > editor - .1;
+  if (!stepPanel.hidden) {
+    const target = at < 1.5 ? WHOLE : PANELS[Math.min(PANELS.length - 1, Math.round(at) - 2)];
+    Object.assign(stepPanel.style, {
+      left: mix(A.ax, B.ax, t) + (target.x - cx) * s + "px",
+      top: mix(A.ay, B.ay, t) + (target.y - cy) * s + "px",
+      width: target.w * s + "px", height: target.h * s + "px",
+    });
+  }
+  stepPanel.setAttribute("aria-label", at >= editor - 1.5 ? "Show panel order" : "Next panel");
   // Everything but the panel being read goes dark.
-  const on = Math.min(ease((at - 1.1) / 0.8), 1 - ease((at - R + 0.95) / 0.6));
+  const on = Math.min(ease((at - 1.1) / 0.8), 1 - ease((at - editor + 0.95) / 0.6));
   fade(shade, on);
   const pi = Math.min(PANELS.length - 1, Math.max(0, at - 2)), p = PANELS[Math.floor(pi)], n = PANELS[Math.min(PANELS.length - 1, Math.floor(pi) + 1)], f = pi % 1;
-  for (const [c, m] of [["left", "x"], ["top", "y"], ["width", "w"], ["height", "h"]]) shade.style[c] = mix(p[m], n[m], f) + "px";
+  for (const [c, m] of [["left", "x"], ["top", "y"], ["width", "w"], ["height", "h"]]) shade.style[c] = mix(p[m], n[m], f) + (m === "x" || m === "y" ? -1 : 2) * WHOLE.h * .0025 + "px";
   fade($("#shotR"), Math.min(ease((at - R + 0.7) / 0.5), 1 - ease((at - R - 0.08) / 0.3)));
   fade($("#shotL"), at > R + 0.05 ? 1 : 0); // already there, under the reader, before that fades
   const b = ease((at - R - 0.3) / 0.7);
@@ -105,6 +147,31 @@ function draw() {
   for (const e of document.querySelectorAll(".say")) { const a = +e.dataset.from, z = +e.dataset.to; fade(e, Math.min(ease((at - a + 0.35) / 0.3), a === H ? 1 : 1 - ease((at - z - 0.12) / 0.25))); }
   document.body.classList.toggle("away", at > 0.3);
 }
+// A click or Space advances one panel at the reader's normal speed.
+let flight = 0;
+function stopGlide() { cancelAnimationFrame(flight); flight = 0; }
+function stepReader(direction) {
+  const unit = (trip.offsetHeight - vh) / H, start = scrollY;
+  const target = Math.round(start / unit) + direction;
+  if (target < 1 || target > editor || stepPanel.hidden) return false;
+  stopGlide();
+  const time = performance.now();
+  const tick = now => {
+    const progress = still ? 1 : Math.min(1, Math.max(0, (now - time) / 650));
+    scrollTo(0, mix(start, target * unit, progress));
+    flight = progress < 1 ? requestAnimationFrame(tick) : 0;
+  };
+  tick(time);
+  return true;
+}
+stepPanel.onclick = () => stepReader(1);
+for (const event of ["wheel", "touchstart", "resize"]) addEventListener(event, stopGlide, { passive: true });
+addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || stepPanel.hidden) return;
+  if (e.target !== document.body && e.target !== stepPanel) return;
+  const direction = { " ": e.shiftKey ? -1 : 1, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (direction && stepReader(direction)) e.preventDefault();
+});
 let due = false;
 const ask = () => { if (!due) { due = true; requestAnimationFrame(() => { due = false; draw(); }); } };
 addEventListener("scroll", ask, { passive: true });
@@ -128,7 +195,7 @@ function updateVolume() {
   const complete = count === singles.length;
   $("#editions").classList.toggle("complete", complete);
   $("#volume-status").textContent = complete ? "Volume 1 complete · Issue #4 is next" : `Volume 1 · ${count} of ${singles.length} issues read`;
-  finishVolume.textContent = complete ? "✓ Volume 1 read" : "Finish Volume 1";
+  finishVolume.querySelector("span").textContent = complete ? "Volume 1 read" : "Finish Volume 1";
   finishVolume.disabled = complete;
   singles.forEach(button => { button.disabled = complete; });
   resetVolume.disabled = count === 0;
@@ -179,32 +246,58 @@ const WORDS = ["Not for me", "It was okay", "Good", "Really good", "Loved it"];
 const stamp = $(".stamp"), stars = [...stamp.querySelectorAll("button")], word = stamp.querySelector("span"), pick = $("#pick"), why = $("#why");
 let rated = 0;
 const show = (n) => { stars.forEach((s, i) => s.classList.toggle("on", i < n)); word.textContent = n ? WORDS[n - 1] : "Rate it"; };
+const thump = [
+  { transform: "scale(1.16) rotate(-2deg)" },
+  { transform: "scale(.97) rotate(.4deg)", offset: .55 },
+  { transform: "none" },
+];
+if (!still) once(stamp, () => stamp.animate(thump, { duration: 450, easing: "cubic-bezier(.2,.7,0,1)" }));
 function rate(n) {
+  const playRating = rated !== n;
   rated = n;
   show(n);
   stars.forEach((s, i) => { s.setAttribute("aria-checked", i + 1 === n); s.tabIndex = i === Math.max(0, n - 1) ? 0 : -1; });
+  stars.forEach((s, i) => { s.title = i + 1 === n ? "Take the rating away" : ""; });
   pick.classList.toggle("off", n < 4);
-  why.textContent = n > 3 ? "Alvin Hollingsworth worked on both Eerie and Contact Comics." : n ? "This rating won’t affect your recommendations. Try four or five stars." : "Choose a star rating to try the demo.";
-  if (n && !still) stamp.animate([{ transform: "scale(1.12) rotate(-5deg)", opacity: 0 }, { transform: "scale(.94) rotate(1deg)", opacity: 1, offset: 0.55 }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,0,1)" });
+  why.textContent = n > 3 ? "Alvin Hollingsworth · you loved Eerie" : n ? "This rating won’t affect your recommendations. Try four or five stars." : "Choose a star rating to try the demo.";
+  if (!still && playRating) {
+    const timing = { duration: 260, easing: "cubic-bezier(.2,.7,0,1)" };
+    stamp.animate(thump, timing);
+    stamp.querySelectorAll(".on svg").forEach(svg =>
+      svg.animate([{ transform: "scale(1.35)" }, { transform: "none" }], timing));
+  }
 }
 stars.forEach((s, i) => {
   s.onpointerenter = (e) => e.pointerType === "mouse" && show(i + 1);
+  s.onfocus = () => show(i + 1);
+  s.onblur = () => show(rated);
   s.onclick = () => rate(rated === i + 1 ? 0 : i + 1);
   s.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (d) { e.preventDefault(); const t = Math.min(4, Math.max(0, i + d)); rate(t + 1); stars[t].focus(); } };
 });
-stamp.onpointerleave = () => show(rated);
+stamp.querySelector('[role="radiogroup"]').onpointerleave = () => show(rated);
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.repeat || !/^[1-5]$/.test(e.key)) return;
+  if (document.querySelector("dialog[open]") || e.target.closest("input,textarea,select,[contenteditable]")) return;
+  const r = stamp.getBoundingClientRect();
+  if (r.top < $("header").offsetHeight || r.bottom > innerHeight) return;
+  const n = Number(e.key);
+  rate(rated === n ? 0 : n);
+});
 rate(0);
 
-// The big numbers count up and the weeks grow, as on the app's own page.
-const stats = $("#stats");
+// Stats.svelte animates the totals once. The weekly bars show their values immediately.
 if (!still) {
-  stats.classList.add("wait");
-  once($(".weeks"), () => stats.classList.remove("wait"), 0.3);
-  once($(".tiles"), () => document.querySelectorAll(".big").forEach((e) => {
-    const n = +e.dataset.n, t0 = performance.now();
-    const step = (t) => { const k = Math.min(1, Math.max(0, (t - t0) / 1100)); e.textContent = Math.round(n * (1 - (1 - k) ** 3)).toLocaleString("en-US"); if (k < 1) requestAnimationFrame(step); };
-    requestAnimationFrame(step);
-  }), 0.4);
+  const totals = document.querySelectorAll(".tiles .big");
+  totals.forEach(el => el.textContent = "0");
+  once($(".tiles"), () => {
+    const start = performance.now();
+    function tick(t) {
+      const k = Math.min(1, Math.max(0, (t - start) / 700));
+      for (const el of totals) el.textContent = Math.round(+el.dataset.n * (1 - (1 - k) ** 3)).toLocaleString("en-US");
+      if (k < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }, .15);
 }
 
 // Navigation and gallery
@@ -247,7 +340,14 @@ function showScreen(index, focus = false) {
   actual.setAttribute("aria-pressed", "false");
   for (const img of document.querySelectorAll("#expand img, #actual img")) {
     if (img.closest("dialog") && !zoom.open) continue;
-    img.src = "img/" + tab.dataset.screen + "-" + theme + ".webp";
+    const src = "img/" + tab.dataset.screen + "-" + theme + ".webp";
+    if (img.getAttribute("src") !== src) {
+      img.src = src;
+      if (!still) img.decode().then(() => {
+        if (img.getAttribute("src") === src) img.animate([{ opacity: 0 }, { opacity: 1 }],
+          { duration: 250, easing: "cubic-bezier(.2,.7,0,1)" });
+      }).catch(() => {});
+    }
     img.alt = "AionComics " + label + ". " + tab.dataset.caption;
   }
 }
@@ -410,7 +510,7 @@ function libraryArtwork() {
     svg.append(front);
     host.setAttribute("aria-label", name);
     host.replaceChildren(svg);
-    if (animate) slip(host, dx, dy, 360, 230, Math.min(28, 320 / index));
+    if (animate) slip(host, dx, dy);
   }
 
   function showSeries(name) {
