@@ -141,7 +141,13 @@ singles.forEach(button => {
   };
 });
 function setVolume(read) {
-  singles.forEach(button => button.setAttribute("aria-pressed", String(read)));
+  let delay = 0;
+  singles.forEach(button => {
+    if (button.getAttribute("aria-pressed") === String(read)) return;
+    button.style.setProperty("--stamp-delay", read ? delay + "ms" : "0ms");
+    button.setAttribute("aria-pressed", String(read));
+    delay += 90;
+  });
   updateVolume();
 }
 finishVolume.onclick = () => setVolume(true);

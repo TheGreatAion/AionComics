@@ -138,14 +138,20 @@ h1{max-width:62ch;font:400 clamp(18px,1.5vw,22px)/1.35 "Geist",sans-serif;letter
 .issues button:nth-child(2){z-index:1;transform:scale(1.08)}
 .issues button:last-child{transform:translate(-16%,4%) rotate(11deg)}
 .issues img{display:block;width:100%;height:100%;object-fit:cover;box-shadow:0 0 0 1px #211e19,0 18px 22px -9px #2617088c;transition:filter .32s}
-.issues button[aria-pressed=true] img{filter:brightness(.82)}
+.issues:has([aria-pressed=true]) button{transform:none}
+.issues button[aria-pressed=true] img{filter:brightness(.86)}
 .issues .issue-no{position:absolute;left:8px;top:-13px;background:var(--paper);border:2px solid var(--ink);font:400 22px/1 var(--big);padding:5px 9px 3px;color:var(--ink)}
-.issues .read-check{position:absolute;left:10px;bottom:10px;display:grid;place-items:center;background:#141312e6;color:white;border:2px solid white;border-radius:50%;width:32px;height:32px;transform:scale(0);transition:transform .3s cubic-bezier(.2,1.5,.4,1)}
-.issues button:last-child .read-check{left:auto;right:6px}
-.issues button[aria-pressed=true] .read-check{transform:scale(1)}
-.complete .issues button{transform:none;cursor:default}
-.complete .issues button:nth-child(2) .read-check{transition-delay:.12s}
-.complete .issues button:last-child .read-check{transition-delay:.24s}
+/* The read badge and stamp from Series.svelte and stamp.ts. */
+.issues .read-check{position:absolute;right:8px;bottom:8px;display:none;place-items:center;background:rgba(20,19,18,.85);color:#eaeaea;border-radius:50%;width:22px;height:22px}
+.issues button[aria-pressed=true] .read-check{display:grid;animation:read-stamp 260ms cubic-bezier(.333333,1,.666667,1) var(--stamp-delay,0ms) backwards}
+.issues button[aria-pressed=true]{animation:cover-press 260ms ease-out calc(var(--stamp-delay,0ms) + 91ms)}
+@keyframes read-stamp{
+  0%{opacity:0;transform:scale(2.1) rotate(-16deg)}
+  50%{opacity:1;transform:scale(.88) rotate(3deg)}
+  100%{opacity:1;transform:scale(1) rotate(0deg)}
+}
+@keyframes cover-press{0%,100%{scale:1}35%{scale:.975}}
+.complete .issues button{cursor:default}
 .issues button:focus-visible{outline:3px solid var(--ink);outline-offset:5px;z-index:2}
 @media(hover:hover){.issues button:enabled:hover{transform:translateY(-6%) rotate(0deg);z-index:2}}
 #issue-hint{margin:22px 12px 0;text-align:center;font-size:15px;font-weight:500}
@@ -185,7 +191,6 @@ h1{max-width:62ch;font:400 clamp(18px,1.5vw,22px)/1.35 "Geist",sans-serif;letter
   #finish-volume{min-width:0;padding:0 18px}
   .volume-progress{font-size:14px}
   .issues .issue-no{font-size:16px;left:4px;top:-10px;padding:4px 6px 2px}
-  .issues .read-check{left:4px;bottom:4px;width:24px;height:24px}
   #issue-hint{font-size:14px}
   .missing-demo{padding:0 18px 22px}
   #issue-run{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
