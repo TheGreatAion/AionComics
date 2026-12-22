@@ -120,20 +120,45 @@ const wall = document.querySelectorAll("#wall button");
 const open = (b) => wall.forEach((x) => x.classList.toggle("on", x === b));
 wall.forEach((b) => { b.onpointerenter = (e) => e.pointerType === "mouse" && open(b); b.onclick = b.onfocus = () => open(b); });
 
-// How the app marks books: a finished collection finishes its issues, every issue finishes the
-// collection, and marking one unread changes only that one.
-const books = [...document.querySelectorAll(".bk")], [thick, ...six] = books, finish = $("#finish");
-const read = (b) => b.getAttribute("aria-pressed") === "true", mark = (b, on, wait = 0) => { b.style.setProperty("--d", wait + "s"); b.setAttribute("aria-pressed", on); };
-function set(b, on) {
-  mark(b, on);
-  if (on && b === thick) six.filter((x) => !read(x)).forEach((x, i) => mark(x, true, 0.3 + i * 0.12));
-  if (on && b !== thick && six.every(read)) mark(thick, true, 0.3);
-  const n = six.filter(read).length;
-  finish.textContent = read(thick) ? "Reset demo" : "Mark as read";
-  $("#next").textContent = read(thick) && n === 6 ? "Collection and all 6 issues read" : `${n} of 6 issues read`;
+// The three singles in this sample volume share its reading progress.
+const singles = [...document.querySelectorAll("#editions .issues button")];
+const segments = document.querySelectorAll("#editions .segments i");
+const finishVolume = $("#finish-volume"), resetVolume = $("#reset-volume");
+function updateVolume() {
+  let count = 0;
+  singles.forEach((button, i) => {
+    const read = button.getAttribute("aria-pressed") === "true";
+    segments[i].classList.toggle("read", read);
+    if (read) count++;
+  });
+  const complete = count === singles.length;
+  $("#editions").classList.toggle("complete", complete);
+  $("#volume-status").textContent = complete ? "Volume 1 complete · Issue #4 is next" : `Volume 1 · ${count} of ${singles.length} issues read`;
+  finishVolume.textContent = complete ? "✓ Volume 1 read" : "Finish Volume 1";
+  finishVolume.disabled = complete;
+  singles.forEach(button => { button.disabled = complete; });
+  resetVolume.disabled = count === 0;
+  $("#issue-hint").textContent = complete ? "The volume and all three issues are marked as read." : "Select a cover to mark that issue as read.";
 }
-books.forEach((b) => (b.onclick = () => set(b, !read(b))));
-finish.onclick = () => { if (read(thick)) { books.forEach((b) => mark(b, false)); set(thick, false); } else set(thick, true); };
+singles.forEach(button => {
+  button.onclick = () => {
+    button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    updateVolume();
+  };
+});
+function setVolume(read) {
+  singles.forEach(button => button.setAttribute("aria-pressed", String(read)));
+  updateVolume();
+}
+finishVolume.onclick = () => setVolume(true);
+resetVolume.onclick = () => setVolume(false);
+
+const showMissing = $("#show-missing");
+showMissing.onclick = () => {
+  const show = showMissing.getAttribute("aria-checked") !== "true";
+  showMissing.setAttribute("aria-checked", String(show));
+  document.querySelectorAll("#issue-run .ghost").forEach(issue => issue.hidden = !show);
+};
 
 // The hitch-hiker in the eye watches the pointer.
 const eye = $("#eye"), her = $("#her");

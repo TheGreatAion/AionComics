@@ -71,32 +71,90 @@ h1{max-width:62ch;font:400 clamp(18px,1.5vw,22px)/1.35 "Geist",sans-serif;letter
 /* A comic panel with something of the app in it and a few words beside it. */
 .frame{position:relative;display:grid;grid-template-columns:2fr 1fr;border:4px solid var(--paper);margin-bottom:20px}
 .frame .caption{position:absolute;z-index:1;left:-4px;top:-4px}
-.frame.flip{grid-template-columns:1fr 2fr}.flip .show{order:2}
-.show{min-width:0;padding:72px 36px 36px}
-.flip .show{padding:28px 28px 28px 0}
+.show{min-width:0}
 .show img{width:100%;height:auto}
-.tell{align-self:center;padding:72px 36px 36px 8px;color:var(--text-2)}
-.flip .tell{padding:72px 36px 36px}
+.tell{align-self:center;color:var(--text-2)}
 .tell p+p{margin-top:14px}
-/* A collected book and the issues in it, checked off together. */
-#shelf{display:grid;grid-template-columns:1fr 1.42fr;gap:0 44px}
-#shelf p{margin-top:12px;color:var(--text-2);font-size:15px}
-.six{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;align-content:space-between}
-.six p{grid-column:1/-1;margin-top:0!important}
-.bk{position:relative;display:block;width:100%;aspect-ratio:.68;border:0;padding:0;background:none;cursor:pointer}
-.bk img{width:100%;height:100%;object-fit:cover;transition:filter .3s}
-/* The thick one shows the edges of its pages. */
-.thick .bk{width:calc(100% - 16px);box-shadow:3px 2px 0 #cfc6b4,4px 3px 0 #6d675c,7px 5px 0 #d9d0be,8px 6px 0 #6d675c,11px 8px 0 #cfc6b4,12px 9px 0 #6d675c,15px 11px 0 #d9d0be,16px 12px 0 #3a3732}
-.thick p{margin-top:24px!important}
-.tick{position:absolute;right:8px;bottom:8px;width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:var(--text);color:var(--ink);box-shadow:0 0 0 3px var(--ink);transform:scale(0);transition:transform .3s var(--ease) var(--d,0s)}
-.tick svg{width:20px;height:20px}
-.thick .tick{width:56px;height:56px;right:14px;bottom:14px}.thick .tick svg{width:32px;height:32px}
-.bk[aria-pressed=true] .tick{transform:none}
-.bk[aria-pressed=true] img{filter:brightness(.55);transition-delay:var(--d,0s)}
-.do{display:flex;align-items:center;gap:20px;margin-top:26px}
+/* Reading a collected volume or its individual issues. */
+#editions,#missing{grid-template-columns:2fr 3fr}
+#editions h4,#missing h4{margin:0 0 16px;font:400 clamp(36px,3.8vw,68px)/.98 var(--big);text-wrap:balance}
+.volume-copy,.missing-copy{align-self:center;padding:76px clamp(24px,3vw,56px) 42px}
+.volume-copy>p,.missing-copy>p{color:var(--text-2);max-width:40ch}
+.volume-progress{margin:30px 0 22px;font-size:15px}
+.segments{display:flex;gap:5px;margin-top:10px}
+.segments i{flex:1;height:5px;border-radius:2px;background:#46474c;transition:background .28s}
+.segments .read{background:var(--paper)}
+.volume-actions{display:flex;align-items:center;gap:18px}
+.volume-actions button{font-family:inherit;border:0;cursor:pointer}
+#finish-volume{min-width:172px}
+#finish-volume:disabled{background:var(--paper);cursor:default}
+#reset-volume{background:none;padding:10px 4px;font-size:15px;color:var(--text)}
+#reset-volume:disabled{color:var(--text-2);cursor:default}
+#reset-volume:enabled:hover{text-decoration:underline}
+.volume-art{position:relative;isolation:isolate;display:grid;align-content:center;justify-items:center;background:#ded6c5;color:var(--ink);padding:72px 0 28px;overflow:hidden}
+.volume-art::before{content:"";position:absolute;inset:0;z-index:-1;background:url(img/planet-3.webp) center 48%/cover;filter:grayscale(1);mix-blend-mode:multiply;opacity:.16}
+.issues{width:86%;display:flex;align-items:center;justify-content:center;isolation:isolate;gap:2%;padding:3% 0 6%}
+.issues button{position:relative;flex:0 0 32%;padding:0;border:0;background:none;cursor:pointer;aspect-ratio:.71;transform-origin:center 85%;transition:transform .6s var(--ease)}
+.issues button:first-child{transform:translate(16%,4%) rotate(-11deg)}
+.issues button:nth-child(2){z-index:1;transform:scale(1.08)}
+.issues button:last-child{transform:translate(-16%,4%) rotate(11deg)}
+.issues img{display:block;width:100%;height:100%;object-fit:cover;box-shadow:0 0 0 1px #211e19,0 18px 22px -9px #2617088c;transition:filter .32s}
+.issues button[aria-pressed=true] img{filter:brightness(.82)}
+.issues .issue-no{position:absolute;left:8px;top:-13px;background:var(--paper);border:2px solid var(--ink);font:400 22px/1 var(--big);padding:5px 9px 3px;color:var(--ink)}
+.issues .read-check{position:absolute;left:10px;bottom:10px;display:grid;place-items:center;background:#141312e6;color:white;border:2px solid white;border-radius:50%;width:32px;height:32px;transform:scale(0);transition:transform .3s cubic-bezier(.2,1.5,.4,1)}
+.issues button:last-child .read-check{left:auto;right:6px}
+.issues button[aria-pressed=true] .read-check{transform:scale(1)}
+.complete .issues button{transform:none;cursor:default}
+.complete .issues button:nth-child(2) .read-check{transition-delay:.12s}
+.complete .issues button:last-child .read-check{transition-delay:.24s}
+.issues button:focus-visible{outline:3px solid var(--ink);outline-offset:5px;z-index:2}
+@media(hover:hover){.issues button:enabled:hover{transform:translateY(-6%) rotate(0deg);z-index:2}}
+#issue-hint{margin:22px 12px 0;text-align:center;font-size:15px;font-weight:500}
+
+/* Match the missing covers and switch on the app's series page. */
+.missing-demo{align-self:center;padding:40px clamp(26px,3vw,54px) 40px 8px}
+.cvbar,.cvbar button{display:flex;align-items:center;font-size:14px}
+.cvbar{justify-content:space-between;gap:8px 14px;flex-wrap:wrap;margin-bottom:18px;color:var(--text-2)}
+.cvbar b{color:var(--text);font-weight:500}
+.cvbar button{gap:8px;border:0;padding:10px 0;background:none;font-family:inherit;color:var(--text);cursor:pointer}
+.cvbar i{position:relative;width:34px;height:19px;border-radius:20px;background:#ffffff29;transition:background .2s}
+.cvbar i::after{content:"";position:absolute;left:3px;top:3px;width:13px;height:13px;border-radius:50%;background:var(--text-2);transition:transform .2s var(--ease),background .2s}
+.cvbar button[aria-checked=true] i{background:var(--text)}
+.cvbar button[aria-checked=true] i::after{transform:translateX(15px);background:var(--bg)}
+#issue-run{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(14px,1.4vw,28px);list-style:none;padding:0;margin:0}
+.issue-art{display:block;position:relative;aspect-ratio:2/3}
+.issue-art img{display:block;width:100%;height:100%;object-fit:cover}
+.issue-label{display:flex;justify-content:space-between;align-items:baseline;gap:2px;margin-top:10px;font-size:14px}
+.issue-label span{font-size:12px;color:var(--text-2)}
+.ghost .issue-art{background:rgb(255 255 255/.05);outline:1px dashed rgb(255 255 255/.3);outline-offset:3px}
+.ghost img{filter:grayscale(1) brightness(.5);opacity:.75}
+.ghost .issue-label,.ghost .issue-label span{color:#91949a}
+.gtag{position:absolute;left:6px;bottom:6px;padding:2px 7px;border-radius:4px;background:rgb(0 0 0/.75);color:#ddd;font-size:12px}
+@media(max-width:960px){
+  #editions,#missing{grid-template-columns:minmax(0,1fr)}
+  .volume-copy,.missing-copy{padding:70px 28px 26px}
+  .volume-copy>p,.missing-copy>p{max-width:64ch}
+  .volume-progress{margin:22px 0 16px}
+  .volume-art{padding:44px 0 24px}
+  .issues{max-width:580px}
+  .missing-demo{padding:0 28px 32px}
+}
+@media(max-width:560px){
+  .volume-copy,.missing-copy{padding:62px 16px 20px}
+  #editions h4,#missing h4{font-size:clamp(30px,9vw,36px)}
+  .volume-actions{gap:12px}
+  #finish-volume{min-width:0;padding:0 18px}
+  .volume-progress{font-size:14px}
+  .issues .issue-no{font-size:16px;left:4px;top:-10px;padding:4px 6px 2px}
+  .issues .read-check{left:4px;bottom:4px;width:24px;height:24px}
+  #issue-hint{font-size:14px}
+  .missing-demo{padding:0 18px 22px}
+  #issue-run{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+  .cvbar,.cvbar button{font-size:13px}
+  .cvbar{gap:4px 8px}
+}
 .outlined{flex:none;height:44px;padding:0 22px;border:1px solid var(--text-2);border-radius:999px;background:none;color:var(--text);font:500 16px/1 "Geist",sans-serif;cursor:pointer;transition:background .2s,color .2s}
 .outlined:hover{background:var(--text);color:var(--bg)}
-#next{color:var(--text-2)}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:24px 4vw;margin-top:48px}
 .three dt,#files dt{font-weight:600}
 .three dd{margin-top:3px;color:var(--text-2);max-width:42ch}
@@ -189,7 +247,7 @@ h1{max-width:62ch;font:400 clamp(18px,1.5vw,22px)/1.35 "Geist",sans-serif;letter
 .foot h2{width:min(520px,44vw)}
 footer{margin:16px var(--pad) 0;border-top:1px solid var(--line);padding:26px 0 48px;color:var(--text-2);font-size:14px;display:flex;justify-content:space-between;gap:20px 60px;flex-wrap:wrap}
 footer p{max-width:72ch}
-@media(max-width:1100px){.frame,.frame.flip{grid-template-columns:1fr}.flip .show{order:0;padding:72px 28px 0}.tell,.flip .tell{padding:0 36px 32px}.flip .tell{padding-top:24px}:root{--pad:32px}#details dl{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:1100px){:root{--pad:32px}#details dl{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:1100px){#rating{gap:40px}.most{grid-template-columns:repeat(5,minmax(0,1fr))}.most li:nth-child(n+6){display:none}.lists{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:860px){
   :root{--pad:16px;--bar:56px}
@@ -200,9 +258,6 @@ footer p{max-width:72ch}
   .say h2{font-size:42px}.say p{margin-top:8px;font-size:15px;line-height:1.45}
   .lead,#reading,#files,.three{grid-template-columns:1fr}
   #files{gap:40px}
-  .show{padding:60px 14px 20px}.flip .show{padding:60px 0 0 14px;overflow:hidden}.flip .show img{width:150%}
-  .tell,.flip .tell{padding:4px 14px 22px}.flip .tell{padding-top:18px}
-  #shelf{gap:0 20px}.six{gap:6px}#shelf p{font-size:14px}.tick{width:24px;height:24px;right:4px;bottom:4px;box-shadow:0 0 0 2px var(--ink)}.tick svg{width:14px;height:14px}.thick .tick{width:40px;height:40px;right:8px;bottom:8px}.thick .tick svg{width:24px;height:24px}
   #rating{grid-template-columns:1fr}
   .book{width:min(250px,72%)}.book .caption{margin-left:-14px}
   .stamp{gap:10px;padding:9px 12px 6px}.stamp svg{width:26px;height:26px}.stamp span{font-size:20px;min-width:6.4em}

@@ -150,28 +150,72 @@
       </div>
     </div>
   </div>
-  <div class="frame">
-    <h3 class="caption">Issues and collections</h3>
-    <div class="show" id="fit" role="group" aria-label="Mark the collection or individual issues as read">
-      <div id="shelf">
-        <div class="thick"><button type="button" class="bk" aria-pressed="false" aria-label="Collection"><img src="img/book.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><p>Collection</p></div>
-        <div class="six"><button type="button" class="bk" aria-pressed="false" aria-label="Issue 1 of 6"><img src="img/i1.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><button type="button" class="bk" aria-pressed="false" aria-label="Issue 2 of 6"><img src="img/i2.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><button type="button" class="bk" aria-pressed="false" aria-label="Issue 3 of 6"><img src="img/i3.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><button type="button" class="bk" aria-pressed="false" aria-label="Issue 4 of 6"><img src="img/i4.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><button type="button" class="bk" aria-pressed="false" aria-label="Issue 5 of 6"><img src="img/i5.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><button type="button" class="bk" aria-pressed="false" aria-label="Issue 6 of 6"><img src="img/i6.webp" alt="" loading="lazy"><span class="tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span></button><p>Individual issues</p></div>
+  <section class="frame" id="editions" aria-labelledby="edition-title">
+    <h3 class="caption" id="edition-title">Collected editions</h3>
+    <div class="volume-copy">
+      <h4>Planet Comics, Vol. 1</h4>
+      <p>This sample volume collects issues #1–3. Finish it and all three count as read. If you read the issues one at a time, the last one completes the volume.</p>
+      <div class="volume-progress">
+        <span id="volume-status" role="status">Volume 1 · 0 of 3 issues read</span>
+        <div class="segments" aria-hidden="true"><i></i><i></i><i></i></div>
       </div>
-      <div class="do"><button type="button" class="outlined" id="finish">Mark as read</button><p id="next" aria-live="polite">0 of 6 issues read</p></div>
+      <div class="volume-actions">
+        <button type="button" class="pill" id="finish-volume">Finish Volume 1</button>
+        <button type="button" id="reset-volume" disabled>Reset</button>
+      </div>
     </div>
-    <div class="tell">
-      <p>Click the collection to mark all six issues as read. You can also click the issues one at a time. Once you’ve read all six, the collection gets a check mark too.</p>
-      <p>AionComics matches a collection to the issues listed in its description.</p>
+    <div class="volume-art">
+      <div class="issues" role="group" aria-label="Planet Comics" aria-describedby="issue-hint">
+        <button type="button" aria-pressed="false" aria-label="Issue #1 read">
+          <img src="img/planet-1.webp" loading="lazy" alt="">
+          <span class="issue-no">#1</span>
+          <span class="read-check" aria-hidden="true"><svg width="70%" height="70%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17 19 7.5"/></svg></span>
+        </button>
+        <button type="button" aria-pressed="false" aria-label="Issue #2 read">
+          <img src="img/planet-2.webp" loading="lazy" alt="">
+          <span class="issue-no">#2</span>
+          <span class="read-check" aria-hidden="true"><svg width="70%" height="70%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17 19 7.5"/></svg></span>
+        </button>
+        <button type="button" aria-pressed="false" aria-label="Issue #3 read">
+          <img src="img/planet-3.webp" loading="lazy" alt="">
+          <span class="issue-no">#3</span>
+          <span class="read-check" aria-hidden="true"><svg width="70%" height="70%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5 9.5 17 19 7.5"/></svg></span>
+        </button>
+      </div>
+      <p id="issue-hint">Select a cover to mark that issue as read.</p>
     </div>
-  </div>
-  <div class="frame flip">
-    <h3 class="caption">Missing issues</h3>
-    <div class="show"><img src="img/app-missing.webp" width="2124" height="914" loading="lazy" alt="Adventures into Darkness #5 and #6 appear next to empty slots for #7 and #8."></div>
-    <div class="tell">
-      <p>Match a series to Comic Vine and turn on “Show missing” to see gaps in your collection. Here you can see exactly where issues #7 and #8 of <i>Adventures into Darkness</i> belong.</p>
-      <p>The series page also lists newer issues you don’t own yet.</p>
+  </section>
+  <section class="frame" id="missing" aria-labelledby="missing-title">
+    <h3 class="caption" id="missing-title">Missing issues</h3>
+    <div class="missing-copy">
+      <h4>Adventures into Darkness</h4>
+      <p>This library has #6 and #9. After you match the series to Comic Vine, the covers for #7 and #8 appear in gray between them.</p>
     </div>
-  </div>
+    <div class="missing-demo">
+      <div class="cvbar">
+        <span><b>Issues #6–9</b> · 2 missing</span>
+        <button type="button" role="switch" aria-checked="true" aria-controls="issue-run" id="show-missing">Show missing<i aria-hidden="true"></i></button>
+      </div>
+      <ol id="issue-run" aria-label="Adventures into Darkness, issues 6 through 9">
+        <li>
+          <span class="issue-art"><img src="img/darkness-6.webp" loading="lazy" alt=""></span>
+          <span class="issue-label">#6 <span>1952</span></span>
+        </li>
+        <li class="ghost">
+          <span class="issue-art"><img src="img/darkness-7.webp" loading="lazy" alt=""><span class="gtag">Missing</span></span>
+          <span class="issue-label">#7 <span>1952</span></span>
+        </li>
+        <li class="ghost">
+          <span class="issue-art"><img src="img/darkness-8.webp" loading="lazy" alt=""><span class="gtag">Missing</span></span>
+          <span class="issue-label">#8 <span>1953</span></span>
+        </li>
+        <li>
+          <span class="issue-art"><img src="img/darkness-9.webp" loading="lazy" alt=""></span>
+          <span class="issue-label">#9 <span>1953</span></span>
+        </li>
+      </ol>
+    </div>
+  </section>
   <dl class="three">
     <div><dt>Creators and characters</dt><dd>Click a writer or artist to find other books they worked on. Click a character to see where else they appear in your library.</dd></div>
     <div><dt>Issue details</dt><dd>Open an issue to read the synopsis, check the credits, and see variant covers and first appearances.</dd></div>
@@ -304,7 +348,7 @@
 
 </main>
 <footer>
-  <p>The opening page and closing illustration come from “The Phantom Hitch-Hiker” in <i>Eerie</i> #9 (Avon). All comics shown are in the public domain and available on Wikimedia Commons. Issue details and character portraits for <i>Adventures into the Unknown</i> come from Comic Vine.</p>
+  <p>The opening page and closing illustration come from “The Phantom Hitch-Hiker” in <i>Eerie</i> #9 (Avon). All comics shown are in the public domain and available on Wikimedia Commons. <i>Adventures into Darkness</i> cover scans courtesy of the <a href="https://www.comics.org/">Grand Comics Database</a> via <a href="https://commons.wikimedia.org/wiki/Category:Adventures_into_Darkness_(comic_books)">Wikimedia Commons</a>. Issue details and character portraits for <i>Adventures into the Unknown</i> come from Comic Vine.</p>
   <p><a href="https://github.com/TheGreatAion/AionComics">AionComics on GitHub</a></p>
 </footer>
 <script src="site.js"></script>
