@@ -108,15 +108,38 @@
   </dialog>
 </section>
 
-<section id="wall" aria-label="Comic covers from the sample library">
-  <button type="button" aria-label="Weird Tales, 1950"><img src="img/c320.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Weird Tales, 1950</span></button>
-  <button type="button" class="on" aria-label="Startling Terror Tales, 1953"><img src="img/c208.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Startling Terror Tales, 1953</span></button>
-  <button type="button" aria-label="Weird Tales, 1949"><img src="img/c312.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Weird Tales, 1949</span></button>
-  <button type="button" aria-label="Fantastic"><img src="img/c162.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Fantastic</span></button>
-  <button type="button" aria-label="Adventures into the Unknown, 1948"><img src="img/c2.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Adventures into the Unknown, 1948</span></button>
-  <button type="button" aria-label="Captain Flight Comics, 1944"><img src="img/c62.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Captain Flight Comics, 1944</span></button>
-  <button type="button" aria-label="Weird Tales, 1944"><img src="img/c309.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Weird Tales, 1944</span></button>
-  <button type="button" aria-label="Weird Tales, 1935"><img src="img/c264.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Weird Tales, 1935</span></button>
+<section id="artwork" aria-labelledby="artwork-title">
+  <div class="artwork-head">
+    <div>
+      <h2 id="artwork-title">Library artwork</h2>
+      <p>AionComics draws each title from the covers in that library. Pick the same library again to shuffle the artwork.</p>
+    </div>
+    <div class="switch" role="group" aria-label="Sample library">
+      <button type="button" aria-pressed="true">Horror</button>
+      <button type="button" aria-pressed="false">Science Fiction</button>
+      <button type="button" aria-pressed="false">Adventure</button>
+    </div>
+  </div>
+  <div id="sample-library">
+    <div class="library-panel">
+      <div class="library-print" aria-hidden="true">
+        <svg width="0" height="0">
+          <filter id="library-ink" color-interpolation-filters="sRGB">
+            <feColorMatrix type="matrix" values=".3 .59 .11 0 0 .3 .59 .11 0 0 .3 .59 .11 0 0 0 0 0 1 0"/>
+            <feComponentTransfer>
+              <feFuncR type="table"/>
+              <feFuncG type="table"/>
+              <feFuncB type="table"/>
+            </feComponentTransfer>
+          </filter>
+        </svg>
+        <img alt="">
+      </div>
+      <div class="caption" role="status"></div>
+      <h3 class="name" id="library-name">Horror</h3>
+    </div>
+    <ul class="library-covers" aria-label="Series in this library"></ul>
+  </div>
 </section>
 
 <div id="features">

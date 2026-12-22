@@ -44,12 +44,11 @@ function setName(host, width, rows, tallest) {
   return { w, h, off };
 }
 // The second print slips out from behind the letters, one after another.
-function slip(host) {
+function slip(host, dx = parseFloat(host.querySelector("text").getAttribute("font-size")) * .02, dy = dx, duration = 520, delay = 340, step = 40) {
   if (still) return;
-  const off = parseFloat(host.querySelector("text").getAttribute("font-size")) * 0.02;
   host.querySelectorAll(".print").forEach((e, i) => e.animate([
-    { transform: `translate(${-off}px,${-off}px)` }, { transform: `translate(${off * 1.3}px,${off * 1.3}px)`, offset: 0.55 }, { transform: "none" },
-  ], { duration: 520, delay: 340 + i * 40, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" }));
+    { transform: `translate(${-dx}px,${-dy}px)` }, { transform: `translate(${dx * 1.3}px,${dy * 1.3}px)`, offset: 0.55 }, { transform: "none" },
+  ], { duration, delay: delay + i * step, easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" }));
 }
 
 let vw, vh, wide, stops;
@@ -114,11 +113,6 @@ measure();
 draw();
 document.fonts.load('100px "Bebas Neue"').then(() => { measure(); draw(); slip($("#name")); });
 new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { slip($("#name2")); o.disconnect(); } }).observe($("#name2"));
-
-// The covers: the one pointed at, clicked or reached with the keyboard opens up.
-const wall = document.querySelectorAll("#wall button");
-const open = (b) => wall.forEach((x) => x.classList.toggle("on", x === b));
-wall.forEach((b) => { b.onpointerenter = (e) => e.pointerType === "mouse" && open(b); b.onclick = b.onfocus = () => open(b); });
 
 // The three singles in this sample volume share its reading progress.
 const singles = [...document.querySelectorAll("#editions .issues button")];
@@ -307,3 +301,183 @@ async function latestRelease() {
   $("#download time").textContent = new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
 }
 latestRelease().catch(() => {});
+
+// Sample data and JPEGs from the same test library as the gallery. The series
+// IDs and cover hues come from the app. Each series has a print ready.
+function libraryArtwork() {
+  const libraries = {
+    Horror: [
+      [4, "Adventures into Darkness", 38, 1],
+      [5, "Adventures into the Unknown", 350, 1],
+      [6, "Eerie", 57, 1],
+      [7, "Startling Terror Tales", 38, 1],
+      [8, "Weird Tales", 52, 10],
+    ],
+    "Science Fiction": [
+      [10, "Fantastic", 249, 1],
+      [12, "Planet Comics", 352, 3],
+      [11, "Planet Stories", 220, 1],
+    ],
+    Adventure: [
+      [1, "Blue Bolt", 51, 1],
+      [2, "Captain Flight Comics", 26, 1],
+      [3, "Contact Comics", 4, 1],
+    ],
+  };
+  const sample = $("#sample-library"), host = $("#library-name"), grid = $(".library-covers");
+  const buttons = [...document.querySelectorAll("#artwork button")];
+  const font = '"Bebas Neue", "Geist", system-ui, sans-serif';
+  const fontReady = document.fonts.load("100px " + font);
+  const ease = "cubic-bezier(.2,.7,0,1)";
+  const url = (series, suffix = "") => "img/library/" + series[1].toLowerCase().replaceAll(" ", "-") + suffix + ".jpg";
+
+  // preload.ts shuffles the series once per visit. All three samples have
+  // fewer covers than letters, and all their hues qualify for the backdrop.
+  function pick(name) {
+    const seed = Math.floor(Math.random() * 2 ** 32);
+    const rank = ([id]) => Math.imul(id ^ seed, 2654435761) >>> 0;
+    const covers = [...libraries[name]].sort((a, b) => rank(a) - rank(b));
+    return { name, covers, at: 20 + rank(covers[0]) % 61 };
+  }
+
+  // InkPrint.svelte maps grayscale from near-black to the cover's hue.
+  function inkPrint({ covers: [cover], at }) {
+    const hue = cover[2];
+    const channels = [0, 8, 4].map(n => {
+      const k = (n + hue / 30) % 12;
+      return .33 - .46 * .33 * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    });
+    const transfer = $("#library-ink feComponentTransfer");
+    [18, 16, 14].forEach((from, i) => {
+      transfer.children[i].setAttribute("tableValues", (from / 255).toFixed(3) + " " + channels[i].toFixed(3));
+    });
+    const image = $(".library-print img");
+    image.style.objectPosition = "50% " + at + "%";
+    image.src = url(cover, "-print");
+  }
+
+  // LetterHeadline.svelte, single-line library layout with repeated covers.
+  // Measure each prefix to retain kerning. Spaces don't consume a cover.
+  function headline({ name, covers }, animate) {
+    const word = name.toUpperCase();
+    const width = text => pen.measureText(text).width;
+    pen.font = "100px " + font;
+    const m = pen.measureText(word);
+    const cap = m.actualBoundingBoxAscent + Math.max(0, m.actualBoundingBoxDescent);
+    const size = Math.min(100 * host.clientWidth / m.width, 100 * 400 / cap);
+    pen.font = size + "px " + font;
+    const metrics = pen.measureText(word);
+    const asc = Math.ceil(metrics.actualBoundingBoxAscent);
+    const height = asc + Math.max(0, Math.ceil(metrics.actualBoundingBoxDescent)) + 4;
+    const w = Math.ceil(metrics.width), indent = (w - metrics.width) / 2;
+    const dx = size * .014, dy = size * .0125;
+    const svg = el("svg", { width: w, height, "aria-hidden": true });
+    const defs = svg.appendChild(el("defs", {})), front = el("g", {});
+    let index = 0;
+    const spot = step => (index * step + .3) % 1;
+    [...word].forEach((ch, i) => {
+      if (ch === " ") return;
+      const x = indent + width(word.slice(0, i)), y = asc + 2;
+      const letterWidth = width(word.slice(0, i + 1)) - x + indent;
+      const h = height * (2.4 + 1.4 * spot(.618)), cropWidth = Math.max(letterWidth, h * .66);
+      const at = { x, y, "font-size": size }, id = "library-letter-" + index;
+      defs.appendChild(el("clipPath", { id })).append(el("text", at, ch));
+      svg.append(el("text", { ...at, class: "print", x: x + dx, y: y + dy }, ch));
+      front.append(
+        el("text", { ...at, class: "under" }, ch),
+        el("image", {
+          href: url(covers[index % covers.length]),
+          x: x - spot(.382) * (cropWidth - letterWidth),
+          y: -(.3 + .7 * spot(.754)) * (h - height),
+          width: cropWidth, height: h, preserveAspectRatio: "xMaxYMid slice", "clip-path": "url(#" + id + ")",
+        }),
+        el("text", { ...at, class: "line", "stroke-width": Math.max(2, size * .006) }, ch)
+      );
+      index++;
+    });
+    svg.append(front);
+    host.setAttribute("aria-label", name);
+    host.replaceChildren(svg);
+    if (animate) slip(host, dx, dy, 360, 230, Math.min(28, 320 / index));
+  }
+
+  function showSeries(name) {
+    const series = libraries[name];
+    const books = series.reduce((sum, s) => sum + s[3], 0);
+    $(".library-panel .caption").textContent = series.length + " series · " + books + " books";
+    grid.style.setProperty("--series", series.length);
+    grid.replaceChildren(...series.map((entry, i) => {
+      const [, title, , count] = entry;
+      const item = document.createElement("li"), image = new Image();
+      const label = document.createElement("span"), detail = document.createElement("small");
+      image.src = url(entry);
+      image.alt = "";
+      if (count > 1) {
+        const stack = item.appendChild(document.createElement("span"));
+        stack.className = "stack";
+        stack.append(image);
+      } else item.append(image);
+      label.className = "series-name";
+      label.textContent = title;
+      detail.textContent = count + (count === 1 ? " issue" : " issues");
+      label.append(detail);
+      item.append(label);
+      if (!still) item.animate([{ opacity: 0, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }],
+        { duration: 450, delay: i * 25, easing: ease, fill: "backwards" });
+      return item;
+    }));
+  }
+
+  // Decode the next pick before switching so no blank letters flash on screen.
+  const prepared = new Map();
+  function prepare(name) {
+    if (!prepared.has(name)) {
+      const choice = pick(name);
+      const sources = choice.covers.map(s => url(s));
+      sources.push(url(choice.covers[0], "-print"));
+      const ready = Promise.all(sources.map(src => {
+        const image = new Image();
+        image.src = src;
+        return image.decode().catch(() => {});
+      }));
+      prepared.set(name, { choice, ready });
+    }
+    return prepared.get(name);
+  }
+
+  let current, pending, width;
+  async function select(button) {
+    const name = button.textContent;
+    const next = pending = prepare(name);
+    await Promise.all([fontReady, next.ready]);
+    if (pending !== next) return;
+    pending = null;
+    prepared.delete(name);
+    current = next.choice;
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+    width = host.clientWidth;
+    inkPrint(current);
+    headline(current, !still);
+    showSeries(name);
+    if (!still) sample.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 250, easing: ease });
+  }
+  buttons.forEach(button => {
+    button.onpointerenter = button.onfocus = () => prepare(button.textContent);
+    button.onclick = () => select(button);
+  });
+  new ResizeObserver(() => {
+    if (current && width !== host.clientWidth && host.clientWidth) {
+      width = host.clientWidth;
+      headline(current, false);
+    }
+  }).observe(host);
+  new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    buttons.forEach(button => prepare(button.textContent));
+  }, { rootMargin: "500px" }).observe(sample);
+  once(sample.querySelector(".library-panel"), () => {
+    if (!current && !pending) select(buttons[0]);
+  }, .15);
+}
+libraryArtwork();
