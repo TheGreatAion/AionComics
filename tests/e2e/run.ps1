@@ -14,7 +14,7 @@ param(
   [string]$Work = $(if ($env:AION_E2E_DIR) { $env:AION_E2E_DIR } else { Join-Path $env:TEMP "aion-e2e" })
 )
 $ErrorActionPreference = "Stop"
-$all = @("folders", "adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "sheets", "a11y")
+$all = @("folders", "adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "sheets", "a11y", "motion")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -102,6 +102,7 @@ foreach ($t in $Test) {
     "sheets" { Fixture "library"; $o = Run $h "sheets.mjs" }
     "title-look" { Fixture "library"; $o = Run $h "title-look.mjs" }
     "a11y" { Fixture "library"; $o = Run $h "a11y.mjs" }
+    "motion" { Fixture "library"; $o = Run $h "motion.mjs" }
     "reader-look" { Fixture "library"; Fixture "look" @((Join-Path $Work "io-comics\DC\Look")); $o = Run $h "reader-look.mjs" }
     default { $results[$t] = "unknown test"; continue }
   }
