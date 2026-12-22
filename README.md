@@ -56,7 +56,7 @@ Everything the app does, one topic at a time. Click to open.
 
 On first launch, choose your comics folder, or start fresh with a new one. AionComics shows what it found there and how it read your folders, so you can correct that before you start.
 
-AionComics **only reads that folder**, with exceptions you start yourself: comics and libraries you add are put there (under their own names; nothing is ever renamed, overwritten or moved; see *Adding comics*), and what you choose to delete goes to the Recycle Bin (see *Removing comics*). Its database (`library.db`), backups and cover thumbnails live in the app data and cache folders (`%APPDATA%\com.aion.comics`, `%LOCALAPPDATA%\com.aion.comics`).
+AionComics **only reads that folder**, unless you ask for more: it copies in the comics you add, moves the books you tell it to move, and puts what you delete in the Recycle Bin. A file is never overwritten. (Sending your reading to YACReader is the one other thing it can write there, and that's off until you turn it on.) Its database (`library.db`), backups and cover thumbnails live in the app data and cache folders (`%APPDATA%\com.aion.comics`, `%LOCALAPPDATA%\com.aion.comics`).
 
 </details>
 
@@ -90,7 +90,7 @@ A scan never empties the library: if the comics folder is missing (a disconnecte
 <details>
 <summary><b>How each series reads</b></summary>
 
-A series is a Comic (left to right), a Manga (right to left) or a Webtoon (scrolling top to bottom), set from its page's ⋯ menu under *Read as*. Left to *Work it out*: YACReader's mark for a book counts first, then long, narrow pages make it a webtoon, then a library folder called Manga makes it manga. A library's ⋯ menu sets all of its series at once, and any added later; one series can still be told otherwise.
+A series is a Comic (left to right), a Manga (right to left) or a Webtoon (scrolling top to bottom), set from its page's ⋯ menu under *Read as*. Left to *Work it out*: long, narrow pages make it a webtoon, and otherwise a library folder called Manga makes it manga. A library's ⋯ menu sets all of its series at once, and any added later; one series can still be told otherwise.
 
 </details>
 
@@ -99,14 +99,15 @@ A series is a Comic (left to right), a Manga (right to left) or a Webtoon (scrol
 
 - **The side panel** (Ctrl+B shows and hides it) is the way around the app: Home, the books you're partway through, the series added lately, Want to read, and every library opening into its series, with a filter over all of them. While it's hidden, the top bar has a Want to read button too. The top bar keeps back, search, your reading and Settings.
 - **Home** fits the window, and only scrolls if you have more libraries than one row holds. It opens on the page you stopped on, over that book's cover printed in its own color, with the writer, the page you're on, how far through you are and how long the rest should take at your pace. The other books you're reading are piled behind it: flip through them with the arrows under the book, ← and →, or the mouse wheel, and Enter resumes the one on top. Below are your libraries, each a fan of covers with its counts. If nothing was read in the last month, the books you most recently put down take the top spot.
-- **Library pages** are one grid of series covers, each with a bar showing how much you've read. Filter by name, sort by A to Z, recently read or recently added, and show only series with books still unread, or only ones you've started and not finished. The headline is spelled out in letters cut from the library's own covers.
-- **Series pages** are a gallery of every volume or issue as a big cover (finished ones ticked). Click one and its details (story, credits, characters, Read or Resume) open under its row; click it again or press Esc to close them. Double-click a cover to read it. Ctrl + the mouse wheel makes the covers bigger or smaller. A series split into formats (issues, collections, omnibus…) has a tab for each; drag the tabs to reorder them, and the series opens on the one in front. A round button shows only what's still unread.
-- **Creators, characters, teams and story arcs** each have a page: click a name in a book's details to see everything in your library by that creator or with that character, one row per series.
-- **Search** (Ctrl+K) covers series, books (by title or file name), creators, characters and teams, and story arcs, closest matches first, with the closest series shown large and where you are in it. Every result can be reached by scrolling; the arrow keys move around them and Enter opens one.
+- **Library pages** are one grid of series covers, each with a bar showing how much you've read. Filter by name, sort by A to Z, last read, added or your rating, and show only series with books still unread, only ones you've started and not finished, or only your top rated. The headline is spelled out in letters cut from the library's own covers.
+- **Series pages** are a gallery of every volume or issue as a big cover (finished ones ticked). Click one and its details (story, credits, characters, Read or Resume) open under its row; click it again or press Esc to close them. Double-click a cover to read it. Ctrl + the mouse wheel makes the covers bigger or smaller. A series split into formats (issues, collections, omnibus…) has a tab for each; drag the tabs to reorder them, and the series opens on the one in front. With details from Comic Vine, *Show missing* puts the issues you don't have in their place among your covers.
+- **Creators, characters and teams** each have a page: click a name in a book's details to see everything in your library by that creator or with that character, one row per series.
+- **Search** (Ctrl+K) covers series, books (by title or file name), creators, characters and teams, closest matches first, with the closest series shown large and where you are in it. Every result can be reached by scrolling; the arrow keys move around them and Enter opens one.
 - **The keyboard** works everywhere: the arrow keys move between covers and Enter opens the one picked; on a series page ↑ ↓ go a row up or down. Alt+← or the mouse back button goes back.
+- **Story arcs** are a beta feature, off until you turn them on in *Settings › Beta*. Each arc then gets a page with its books in reading order, across every series it runs through.
 - Opening a book grows its cover (or the page on Home) into the reader, and closing shrinks it back. The window comes back the size and place you left it, or maximized, unless that screen has gone.
 
-Right-click a book for read or unread, *Mark earlier ones as read*, Want to read, its format, *Edit details…*, *Find on Comic Vine…*, Show in Explorer and *Remove…*. On a series page, Ctrl+click or Shift+click picks several books, and right-clicking one of them changes them all. Marking things read, or taking a book off Continue reading or Want to read, can be undone for a few seconds (the Undo bar, or Ctrl+Z). Books taken off Continue reading are listed under *Settings › Reading*, to put back.
+Right-click a book for read or unread, *Mark earlier ones as read*, Want to read, its format, *Edit details…*, *Find on Comic Vine…*, Show in Explorer, *Move to…* and *Remove…*. On a series page, *Pick* (or Ctrl+click or Shift+click) picks several books, to mark, match, move or remove together. Marking things read, or taking a book off Continue reading or Want to read, can be undone for a few seconds (the Undo bar, or Ctrl+Z). Books taken off Continue reading are listed under *Settings › Reading*, to put back.
 
 </details>
 
@@ -122,7 +123,16 @@ Something stays on the list until you start it (a page read or a book marked rea
 <details>
 <summary><b>Your reading</b></summary>
 
-The rising-line button in the top bar shows what your reading adds up to: pages read, your streak, pages per week, the series you've read most and the books you've finished. It's recorded from the first sitting on; nothing is guessed for the time before.
+The rising-line button in the top bar shows what your reading adds up to: pages read, your streak, pages per week, the series you've read most, your favorite creators and the books you've finished. It's recorded from the first sitting on; nothing is guessed for the time before.
+
+</details>
+
+<details>
+<summary><b>Ratings</b></summary>
+
+Give a book one to five stars on the card at the end of it, or press 1 to 5 while reading. The same number again takes the rating away. A series page shows the average of its books, and you can rate the series itself too.
+
+Home's *From your shelves* suggests series you own and haven't started, by the people behind books you rated highly, and says why. Put one on Want to read with +, or press × to stop suggesting it.
 
 </details>
 
@@ -138,34 +148,46 @@ When the story runs across formats, a series gets an *In order* tab: its collect
 <details>
 <summary><b>Adding comics</b></summary>
 
-- **New library.** The + beside "Library" in the side panel makes a folder at the top of the comics folder.
-- **Drop comic files on the window.** On a series page they're copied into that series' folder. On a library page each goes into the series of the same name ("Absolute Batman 018.cbz" → `DC/Absolute Batman`), or a new folder named after it. Elsewhere, files go to a series of the same name, if there is one. While you drag, the window shows where each file will go; nothing is copied until you let go. Files keep their own names: AionComics never renames, overwrites, moves or deletes anything in the folder (what a book is called in the app comes from its details). A file that's already there is skipped, and so is one whose name is taken by a different file.
-- **Or drop them on the side panel.** Let go over a series there to add to it, or over a library to sort them into its series as on the library's page. Holding over a folded library opens it.
-- **Folders and bundles work too.** A dropped folder brings every comic inside it (at any depth); books named only by number ("v01.cbz") go to the series the folder is named after. A folder of loose pages becomes one .cbz named after the folder. A .zip or .rar holding several comic files is unpacked, and those books are placed as if dropped one by one; a .zip that's a book itself is copied as it is. The originals are left where they were. A note at the bottom shows how far a big copy has got.
-- **Or use a + button.** There's one on each series page (add books to it), on each library's page, beside each library on Home and beside an opened library in the side panel (add a series). Choose comic files or a folder; a box then shows where they'll go, and nothing is copied until you press Add. Adding a series asks for its name, and everything chosen goes into that one series. Comics chosen from several places, or that look like several series, can be kept apart.
-- **Or copy them in yourself.** AionComics watches the comics folder and adds new books (and drops removed ones) a few seconds after files stop changing. *Settings › Library › Watch for new comics* turns this off.
+- **Drop comics on the window**, or on a series or library in the side panel. A box shows where each book will go, next to the ones that series already has, and nothing is copied until you press Add. New books dropped right on their series skip the box and go straight in.
+- **Or use a + button.** There's one on series pages, library pages, beside each library on Home and beside an opened library in the side panel. The + beside "Library" in the side panel makes a new library.
+- **Change where a book goes.** *Change* sends one book, or a whole group, to another series, a new series or another library.
+- **Two files with the same name.** Skip the new one, keep both, or replace yours. Keeping both gives the new one another name. Replacing puts your old file in the Recycle Bin, and your place, rating and details move to the new one.
+- **Folders and bundles work too.** A folder brings every comic inside it, at any depth, and a folder of loose pages becomes one .cbz. A .zip, .rar or .7z holding several comics is unpacked, and each book is placed on its own.
+- **Your originals stay where they were**, unless you tick *Move the originals to the Recycle Bin after*.
+- **Or copy them in yourself.** AionComics watches the comics folder and adds new books a few seconds after files stop changing. *Settings › Library › Watch for new comics* turns this off.
 - **Open a comic from Explorer**: AionComics opens a comic it's started with (Open with → AionComics), in the window that's already open if it's running. The installer registers .cbz, .cbr and .cb7.
 
 </details>
 
 <details>
-<summary><b>Removing comics</b></summary>
+<summary><b>Moving and removing comics</b></summary>
 
-*Remove…* is on a book's right-click menu, a series' ⋯ menu, and a library's ⋯ or right-click menu. **Hide it** leaves the files alone and keeps them out of the app, until you put them back from *Settings › Library*, reading position included. **Delete it**, after asking again, moves the file or folder to the Recycle Bin and forgets the book's details and bookmarks. Nothing outside the comics folder, nor the folder itself, can be deleted.
+*Move to…* on a book, or *Move to another library…* on a series, moves its files to another place in your comics folder. Your place and details go along, and it can be undone.
 
-*Settings › Library › Duplicates* lists books that may be in your library twice. AionComics deletes nothing there: each copy can be shown in Explorer to deal with yourself, and a group that isn't really duplicates can be hidden.
+*Remove…* is on the same menus, and on a library's. **Hide it** leaves the files alone and keeps them out of the app until you put them back from *Settings › Library*. **Delete it** puts the book files in the Recycle Bin, with Undo. AionComics checks the bin first: if they don't fit without pushing out what's already there, or the drive has no Recycle Bin, it won't delete them. Other files in the folder stay.
+
+*Settings › Library › Duplicates* lists books that may be in your library twice. Nothing there is deleted for you: each copy can be shown in Explorer, and a group that isn't really duplicates can be hidden.
+
+</details>
+
+<details>
+<summary><b>The Files page</b></summary>
+
+Files, at the bottom of the list in Settings, shows the drive your comics are on, its free space and its Recycle Bin, and what's being copied, moved or deleted right now. Work can be paused, canceled and undone, and if the app closes or the drive is unplugged partway, you can pick up where it stopped.
+
+- **Missing books.** When a book's file disappears, its place, bookmarks and details are kept for 30 days. If the file turns up again, even in another folder, the book comes back with them.
+- **File changes.** A list of every file AionComics added, moved or put in the Recycle Bin, with Undo for moves and deletes.
 
 </details>
 
 <details>
 <summary><b>Details</b></summary>
 
-A book's details come in layers, each on top of the one before:
+A book's name and number come from its file and folders to start with. More details come from three places, and the later ones win:
 
-1. **The file's own `ComicInfo.xml`** (written by ComicRack, ComicTagger, Mylar and most digital releases), read once per file in the background after each scan, and again only if the file changes. It fills whatever the YACReader import leaves empty. *Settings › Details* can turn this off.
-2. **YACReader's database**, imported read-only on every scan: titles, numbers, dates, writer, artists, letterer, cover artist, publisher, synopsis, characters, teams, locations, story arc, genre.
-3. **Comic Vine**, fetched by AionComics. On a series page, *Find on Comic Vine…* in the ⋯ menu searches for the series (best guess first, ranked by name, start year, issue count and publisher), proposes an issue for each book by number and year, and lets you correct any pair before saving. A single book can be matched on its own from its right-click menu. Credits, characters, teams, locations and story arcs then fill in by themselves in the background. Comic Vine asks apps to stay under about 200 requests an hour per kind of request, so this is throttled (one request a second at most), cached on disk, and picks up again after a restart. Add your own free API key in *Settings › Details*.
-4. **Your own edits**: right-click any book → *Edit details…*. Edits always win; ↺ next to an edited field brings back the value underneath.
+1. **The file's own `ComicInfo.xml`** (written by ComicRack, ComicTagger, Mylar and most digital releases), read once per file in the background after each scan, and again only if the file changes. It fills in what the file and folder names don't say. *Settings › Comic Vine* can turn this off.
+2. **Comic Vine**, fetched by AionComics. On a series page, *Find on Comic Vine…* in the ⋯ menu searches for the series (best guess first, ranked by name, start year, issue count and publisher), proposes an issue for each book by number and year, and lets you correct any pair before saving. A single book can be matched on its own from its right-click menu. Credits, characters, teams and locations then fill in by themselves in the background. Comic Vine asks apps to stay under about 200 requests an hour per kind of request, so this is throttled (one request a second at most), cached on disk, and picks up again after a restart. Add your own free API key in *Settings › Comic Vine*.
+3. **Your own edits**: right-click any book → *Edit details…*. Edits always win; ↺ next to an edited field brings back the value underneath.
 
 All of this lives in AionComics' database, never in your files, and is reapplied after every scan.
 
@@ -174,16 +196,16 @@ All of this lives in AionComics' database, never in your files, and is reapplied
 <details>
 <summary><b>YACReader</b></summary>
 
-If `<comics folder>/.yacreaderlibrary/library.ydb` exists, AionComics reads it on every scan. It imports Comic Vine details, page counts, YACReader's cover cache, reading progress whenever YACReader's copy is newer, and how each book reads: a book YACReader marks as left-to-right manga or a webtoon reads left to right, and a webtoon opens scrolling.
+AionComics doesn't need YACReader and takes nothing from it. If you use both, it can keep YACReader up to date with your reading.
 
-**Send my reading to YACReader** (*Settings › Library*, off until you turn it on) works the other way: the page you're on and the books you finish or mark read or unread are saved into YACReader's library too, so the two apps agree. It's the one thing AionComics writes in the comics folder besides comics you add, and it changes only those reading fields, never YACReader's book details or folders. Changes wait while YACReader is open and go once it's closed (and when AionComics closes). A book you opened in YACReader after changing it in AionComics keeps YACReader's reading. Before the first change, a copy of YACReader's database is saved to `yacreader-backup` in the AionComics data folder.
+**Send my reading to YACReader** is in *Settings › Library* when your comics folder has a YACReader library in it, and is off until you turn it on. The page you're on and the books you finish or mark read or unread are then saved into YACReader's library too. Only those reading fields change, never YACReader's book details or folders. Changes wait while YACReader is open and go once it's closed. A book you opened in YACReader after changing it in AionComics is left alone. Before the first change, a copy of YACReader's database is saved to `yacreader-backup` in the AionComics data folder.
 
 </details>
 
 <details>
 <summary><b>Reader</b></summary>
 
-The toolbar fades away while you read. It has the page strip, fit, double page, Guided View, bookmark and options, plus **⋯** for every tool (or right-click the page), each with its shortcut. Type a page number in the box at the bottom and press Enter to go there. **?** or **F1** shows every shortcut, and **Edit** there changes any of them (so does *Settings › Keyboard*).
+The toolbar fades away while you read. It has the page strip, fit, two pages, Guided View, bookmark and options, plus **More** for every tool (or right-click the page), each with its shortcut. Type a page number in the box at the bottom and press Enter to go there. **?** or **F1** shows every shortcut, and **Edit** there changes any of them (so does *Settings › Keyboard*).
 
 | Key | Action |
 |---|---|
@@ -191,21 +213,25 @@ The toolbar fades away while you read. It has the page strip, fit, double page, 
 | Space, PgDn / PgUp, Backspace | Next / previous (Space scrolls a tall page first) |
 | Home / End, G | First / last page, go to a page |
 | Ctrl+← / Ctrl+→ | Previous / next book in the series |
+| [ / ] | Previous / next chapter, in books that mark them |
 | S | Page strip (thumbnails) |
 | H / F / P / W | Fit height / width / page / full size |
 | Shift+C | Continuous scroll (webtoons) |
 | D / J | Double page / double page right to left (cover and wide pages stay single) |
+| Shift+D | Shift the pairs by one page |
 | L / R | Rotate left / right |
 | Z | Magnifying glass (mouse wheel changes its strength) |
 | + / − / Ctrl+0 | Zoom in / out / reset (Ctrl+wheel too; drag to pan) |
 | Ctrl+M / M | Bookmark this page / show bookmarks |
 | V | Guided View (the mouse wheel steps through the panels) |
 | E | Edit the panels on this page |
+| 1 to 5 | Rate the book |
 | I | Keep the page number and clock showing |
 | F11, Alt+Enter | Full screen |
 | C | Options (brightness and contrast, background, page fit, Guided View speed and what shows around the panel) |
 | O / Ctrl+O | Open a file / a folder of images from anywhere |
 | Ctrl+S / Ctrl+E | Save this page / extract a range of pages (never into the comics folder) |
+| Ctrl+Shift+F | Report a bug |
 | Esc | Back to library |
 
 The reader remembers your fit, scrolling and double page: change them in a book and every book opens that way until you change them again (*Settings › Reading* shows and sets the same choices). Guided View is remembered separately for manga and comics. Webtoons always open scrolling, and scrolling one doesn't set other books scrolling. At the end of a book the next one in the series is offered; at the end of a series, the top book of your Continue reading pile.
@@ -226,7 +252,7 @@ Guided View steps through a page one panel at a time.
 - **Drag** to pan and **scroll** to zoom when a panel is framed badly; the next step glides back to the panels.
 - Covers, title pages and full-page art are shown whole. On a page where no panels were found, the bottom bar says so.
 
-When a page comes out wrong, press **E** to fix it: drag boxes to move or resize them, drag on the art to add one, right-click or Delete to remove one, and use *Reading order* to renumber. Your fixes are saved per page and always win over what was found; *Reset to detected* drops them.
+When a page comes out wrong, press **E** to fix it: drag boxes to move or resize them, drag on the art to add one, cut a panel in two (S), merge the picked ones (M), right-click or Delete to remove one, and use *Set reading order* to renumber. Your fixes are saved per page and always win over what was found; *Start over* goes back to the panels AionComics found.
 
 How panels are found (`src-tauri/src/panels.rs`, `frames.rs`), in three passes:
 
@@ -245,10 +271,12 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 - **Reading**: page brightness and contrast, fit, two pages side by side, manga pairs right to left, scrolling, what's behind the page, the page number and clock, and books taken off Continue reading.
 - **Guided View**: start books in it, how it moves from panel to panel, what shows around the panel, tall panels.
 - **Keyboard**: every reader shortcut, changeable.
-- **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, and duplicates.
-- **Details**: your Comic Vine key, and reading the details stored in the files.
-- **Storage**: the page previews kept so books open instantly, and whether to keep them for books you haven't opened.
-- **Backups** saves a copy of your library database every 24 hours while AionComics runs. It includes reading progress, bookmarks, panel fixes, Comic Vine matches and your edits. Back up your comic files separately.
+- **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, duplicates, and *Library check*, which finds books that won't open.
+- **Comic Vine**: your key, and reading the details stored in the files.
+- **Updates**: your version, and whether new ones download by themselves. They install when you restart from there or the top bar. The portable copy tells you when one is out, and you download it.
+- **Beta**: story arcs.
+- **Help & feedback**: report a bug or something that bugs you, and read the replies.
+- **Backups**: a copy of your library database, saved every 24 hours while AionComics runs. It includes reading progress, bookmarks, panel fixes, Comic Vine matches and your edits. Back up your comic files separately.
 
 ### Backing up and restoring
 
@@ -306,24 +334,33 @@ The ignored tests run against a real library. They scan it into a temporary data
 src-tauri/src/
   lib.rs        commands, aion:// image protocol, app setup
   db.rs         schema and queries
-  scan.rs       folder walk, YACReader import, issue and volume labels
+  scan.rs       folder walk, issue and volume labels
+  commands/     what the interface can ask for: library, reading, Comic Vine, file work, settings
   intake.rs     watching the comics folder, and copying in added comics
+  files.rs      the one place that changes files in the comics folder
+  jobs.rs       adding, moving and deleting, one job at a time
+  missing.rs    books whose files have gone
   removal.rs    hiding and deleting books
+  health.rs     the library check
   archive.rs    CBZ/CBR/CB7/EPUB page access, RAR extraction cache, thumbnails
   rarindex.rs   reading any page of a RAR directly
   pdf.rs        PDF pages, from Windows' own reader
   comicinfo.rs  details stored inside comic files
   cv.rs         Comic Vine search, matching and background fill-in
+  cvextra.rs    Comic Vine extras, fetched when you look
+  ratings.rs    stars, and suggestions from them
+  chapters.rs   where each chapter of a book starts
   editions.rs   a book's format, what it holds, and the story order
   panels.rs     Guided View panel detection (gutters and lines)
   frames.rs     Guided View panel detection (drawn frames)
   warm.rs       preparing pages and panels ahead of the reader
   stats.rs      reading sessions and what they add up to
   backup.rs     daily database backups and restoring them
+  reports.rs    bug reports
   yacsync.rs    sending your reading back to YACReader (when turned on)
   window.rs     the window's size and place, for next time
 src/lib/
-  views/        Home, library, series, Want to read, people, stats, duplicates, settings, welcome
+  views/        Home, library, series, Want to read, people, stats, files, duplicates, library check, settings, welcome
   components/   side panel, top bar, search, covers, menus, Comic Vine matcher, details editor
   reader/       the reader: actions.ts (every tool and key), ctl.svelte.ts (state), page/scroll/guided views, overlays, panel editor
   flight.ts     cover-to-page transitions
