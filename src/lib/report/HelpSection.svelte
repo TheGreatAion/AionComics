@@ -27,7 +27,7 @@
   }
 </script>
 
-<div class="caption">Help &amp; feedback</div>
+<h2 class="section-title">Help &amp; feedback</h2>
 <div class="starts">
   <button class="start" onclick={() => startReport("bug")}>
     <Icon name="bug" size={26} />
@@ -40,7 +40,7 @@
 </div>
 <p class="keys">Or press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> anywhere. In a book, it remembers the page you're on.</p>
 
-<div class="caption gap">Your reports</div>
+<h2 class="section-title gap">Your reports</h2>
 {#if rep.list.length}
   <div class="reps">
     {#each rep.list as r (r.id)}
@@ -67,7 +67,7 @@
   <p class="empty">Nothing yet. Drafts you save and reports you send show up here, with any replies.</p>
 {/if}
 
-<div class="caption gap">After a crash</div>
+<h2 class="section-title gap">After a crash</h2>
 <div class="row">
   <div class="lbl">Offer to report it<small>A note the next time AionComics opens. Nothing is sent unless you send it.</small></div>
   <button class="tog" class:on={crashOffer.on} role="switch" aria-checked={crashOffer.on} aria-label="Offer to report a crash" onclick={() => setCrashOffer(!crashOffer.on)}><i></i></button>
@@ -82,10 +82,10 @@
 </div>
 
 <style>
-  .caption {
-    margin-bottom: 10px;
+  .section-title {
+    margin: 6px 0 14px;
   }
-  .gap {
+  .section-title.gap {
     margin-top: 34px;
   }
   .starts {
@@ -104,7 +104,7 @@
     border-radius: var(--r-lg);
     background: rgb(var(--fg) / 0.03);
     color: var(--text-3);
-    font-size: 13px;
+    font-size: var(--u-body);
     line-height: 1.4;
     transition: background var(--quick);
   }
@@ -124,7 +124,7 @@
     color: var(--text);
   }
   .keys {
-    font-size: 13px;
+    font-size: var(--u-fine);
     color: var(--text-3);
     margin: 4px 0 6px;
   }

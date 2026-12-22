@@ -1,8 +1,10 @@
 <script lang="ts">
   import { api, type DupGroup } from "$lib/api";
   import { lib, nav } from "$lib/state.svelte";
+  import PageStrip from "$lib/components/PageStrip.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { printed } from "$lib/titles";
 
   // Books that may be in the library twice. AionComics never deletes a file: each copy can be
   // shown in Explorer to deal with there, and a group that isn't really duplicates can be hidden.
@@ -26,54 +28,47 @@
 </script>
 
 <div class="page">
-  <div class="eyebrow">Library</div>
-  <h1>Duplicates</h1>
+  <PageStrip title="Duplicates" note={!groups ? "" : groups.length ? `${groups.length.toLocaleString()} ${groups.length === 1 ? "group" : "groups"} · ${books.toLocaleString()} books` : "None found"} />
   {#if groups}
-    <p class="sum fine">
-      {groups.length ? `${groups.length.toLocaleString()} groups · ${books.toLocaleString()} books` : "None found"}&ensp;·&ensp;nothing here is ever deleted for you
-    </p>
-    {#each groups as g (g.key)}
-      <section>
-        <div class="why">
-          {#each g.reasons as r (r)}<span class="chip">{r}</span>{/each}
-          <button class="link not" onclick={() => notDuplicates(g.key)} title="Hide this group for good">Not duplicates</button>
-        </div>
-        {#each g.books as b (b.comic.id)}
-          <div class="book">
-            <button class="art" data-nav onclick={() => nav.go({ name: "series", id: b.comic.seriesId, book: b.comic.id })} title="Open its series">
-              <Cover id={b.comic.id} ratio={b.comic.coverRatio} width={44} />
-            </button>
-            <div class="what">
-              <div>{b.comic.seriesName.trim()} <span class="dim">{b.comic.label}</span></div>
-              <div class="path code" title={b.relPath}>{b.relPath}</div>
-            </div>
-            <span class="fine dim">{b.comic.numPages ? `${b.comic.numPages} pp` : ""}</span>
-            <span class="fine dim size">{size(b.size)}</span>
-            <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => api.reveal(b.comic.id)}>
-              <Icon name="folder" size={16} />
-            </button>
+    <div class="body">
+      <p class="sum">Nothing here is ever deleted for you.</p>
+      {#each groups as g (g.key)}
+        <section>
+          <div class="why">
+            {#each g.reasons as r (r)}<span class="chip">{r}</span>{/each}
+            <button class="link not" onclick={() => notDuplicates(g.key)} title="Hide this group for good">Not duplicates</button>
           </div>
-        {/each}
-      </section>
-    {/each}
+          {#each g.books as b (b.comic.id)}
+            <div class="book">
+              <button class="art" data-nav onclick={() => nav.go({ name: "series", id: b.comic.seriesId, book: b.comic.id })} title="Open its series">
+                <Cover id={b.comic.id} ratio={b.comic.coverRatio} width={44} />
+              </button>
+              <div class="what">
+                <div>{printed(b.comic.seriesName)} <span class="dim">{b.comic.label}</span></div>
+                <div class="path code" title={b.relPath}>{b.relPath}</div>
+              </div>
+              <span class="fine dim">{b.comic.numPages ? `${b.comic.numPages} pp` : ""}</span>
+              <span class="fine dim size">{size(b.size)}</span>
+              <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => api.reveal(b.comic.id)}>
+                <Icon name="folder" size={16} />
+              </button>
+            </div>
+          {/each}
+        </section>
+      {/each}
+    </div>
   {/if}
 </div>
 
 <style>
   .page {
-    padding: 120px var(--pad) 140px;
-    max-width: 1180px;
+    padding: 0 0 140px;
   }
-  h1 {
-    margin-top: 8px;
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: var(--t-big);
-    line-height: 0.94;
-    letter-spacing: 0.015em;
+  .body {
+    padding: 0 var(--pad);
   }
   .sum {
-    margin-top: 14px;
+    margin-top: 22px;
     color: var(--text-2);
   }
   section {
