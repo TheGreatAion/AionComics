@@ -15,7 +15,7 @@
   import { bareEnter, nearest } from "$lib/keynav";
   import { motionMs } from "$lib/look.svelte";
   import Cover from "$lib/components/Cover.svelte";
-  import { splitTitle } from "$lib/titles";
+  import { printed, splitTitle } from "$lib/titles";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { hue } from "$lib/color";
@@ -490,7 +490,7 @@
     data.editions = editions;
     data.formatOrder = order;
     undoableWith(
-      moved ? `${data.name.trim()} now opens on ${editions[0].name}` : "Formats reordered",
+      moved ? `${printed(data.name)} now opens on ${editions[0].name}` : "Formats reordered",
       () => api.setFormatOrder(sid, order),
       async (before) => void (await api.setFormatOrder(sid, before)),
       () => {
@@ -562,8 +562,10 @@
   });
   const lanes = $derived(brackets.reduce((n, b) => Math.max(n, b.lane + 1), 0));
   function mapClick(e: MouseEvent) {
-    const i = Number((e.target as HTMLElement).dataset?.i);
-    const c = inView[i];
+    // The strip is slim, so a click just over or under a block counts as on it.
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const near = Math.floor(((e.clientX - box.left) / box.width) * inView.length);
+    const c = inView[Number((e.target as HTMLElement).dataset?.i ?? near)];
     if (!c) return;
     endPicks();
     shut = false;
@@ -669,7 +671,7 @@
     // the picks go and it's for that one.
     if (many.includes(c.id) && many.length > 1) return manyMenu(e);
     endPicks();
-    const name = `${c.seriesName.trim()} ${c.label}`;
+    const name = `${printed(c.seriesName)} ${c.label}`;
     showMenu(e, [
       { label: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", icon: "play", quick: true, short: c.read ? "Read again" : c.currentPage > 0 ? "Resume" : "Read", action: () => openReader(c.id) },
       "separator",
@@ -1383,7 +1385,7 @@
 
 {#if naming && beta.storyArcs}
   {@const n = naming.books.length}
-  <Sheet label="Story arc" caption="Story arc" title={n === 1 ? naming.books[0].label : `${n} books`} sub={n === 1 ? naming.who : `${naming.books[0].seriesName.trim()} ${span(naming.books)}`} onclose={() => (naming = null)}>
+  <Sheet label="Story arc" caption="Story arc" title={n === 1 ? naming.books[0].label : `${n} books`} sub={n === 1 ? naming.who : `${printed(naming.books[0].seriesName)} ${span(naming.books)}`} onclose={() => (naming = null)}>
     <form class="as-body" onsubmit={(e) => (e.preventDefault(), arcText.trim() && saveArc(arcText))}>
       <!-- svelte-ignore a11y_autofocus -->
       <input class="as-input field" bind:value={arcText} placeholder="The arc's name, like Agent of the Shinigami" aria-label="The arc's name" autofocus />
@@ -1405,7 +1407,7 @@
 {/if}
 
 {#if viewing !== null && extras?.covers.length && book && data}
-  <CoverViewer covers={extras.covers} at={viewing} title="{data.name.trim()} {book.label}" onclose={() => (viewing = null)} />
+  <CoverViewer covers={extras.covers} at={viewing} title="{printed(data.name)} {book.label}" onclose={() => (viewing = null)} />
 {/if}
 
 <style>
@@ -1806,7 +1808,7 @@
   }
   .as-input {
     padding: 12px 14px;
-    font-size: 15px;
+    font-size: var(--u-body);
   }
   .as-known {
     display: flex;
@@ -1885,7 +1887,9 @@
   }
   .blocks {
     display: flex;
-    height: 24px;
+    height: 26px;
+    margin: -8px 0;
+    padding: 8px 0;
     cursor: pointer;
   }
   .blocks i {
@@ -1929,7 +1933,7 @@
     display: flex;
     justify-content: space-between;
     margin-top: 7px;
-    font: 12px var(--mono);
+    font-size: var(--u-fine);
     color: var(--text-3);
   }
   .brackets {
