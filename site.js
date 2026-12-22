@@ -308,26 +308,26 @@ async function latestRelease() {
 }
 latestRelease().catch(() => {});
 
-// Sample data and JPEGs from the same test library as the gallery. The series
-// IDs and cover hues come from the app. Each series has a print ready.
+// Series ID, title, ink hue, issue count and focal point on the scan.
+// The letters, tinted backdrop and cover all share the same image.
 function libraryArtwork() {
   const libraries = {
     Horror: [
-      [4, "Adventures into Darkness", 38, 1],
-      [5, "Adventures into the Unknown", 350, 1],
-      [6, "Eerie", 57, 1],
-      [7, "Startling Terror Tales", 38, 1],
-      [8, "Weird Tales", 52, 10],
+      [4, "Adventures into Darkness", 38, 1, 0.29, 0.3],
+      [5, "Adventures into the Unknown", 350, 1, 0.57, 0.59],
+      [6, "Eerie", 57, 1, 0.25, 0.37],
+      [7, "Startling Terror Tales", 38, 1, 0.51, 0.41],
+      [8, "Weird Tales", 52, 10, 0.6, 0.34],
     ],
     "Science Fiction": [
-      [10, "Fantastic", 249, 1],
-      [12, "Planet Comics", 352, 3],
-      [11, "Planet Stories", 220, 1],
+      [10, "Fantastic", 249, 1, 0.52, 0.57],
+      [12, "Planet Comics", 352, 3, 0.5, 0.55],
+      [11, "Planet Stories", 28, 1, 0.35, 0.43],
     ],
     Adventure: [
-      [1, "Blue Bolt", 51, 1],
-      [2, "Captain Flight Comics", 26, 1],
-      [3, "Contact Comics", 4, 1],
+      [1, "Blue Bolt", 51, 1, 0.6, 0.36],
+      [2, "Captain Flight Comics", 26, 1, 0.48, 0.42],
+      [3, "Contact Comics", 4, 1, 0.73, 0.62],
     ],
   };
   const sample = $("#sample-library"), host = $("#library-name"), grid = $(".library-covers");
@@ -335,7 +335,7 @@ function libraryArtwork() {
   const font = '"Bebas Neue", "Geist", system-ui, sans-serif';
   const fontReady = document.fonts.load("100px " + font);
   const ease = "cubic-bezier(.2,.7,0,1)";
-  const url = (series, suffix = "") => "img/library/" + series[1].toLowerCase().replaceAll(" ", "-") + suffix + ".jpg";
+  const url = series => "img/library/" + series[1].toLowerCase().replaceAll(" ", "-") + ".webp";
 
   // preload.ts shuffles the series once per visit. All three samples have
   // fewer covers than letters, and all their hues qualify for the backdrop.
@@ -359,7 +359,7 @@ function libraryArtwork() {
     });
     const image = $(".library-print img");
     image.style.objectPosition = "50% " + at + "%";
-    image.src = url(cover, "-print");
+    image.src = url(cover);
   }
 
   // LetterHeadline.svelte, single-line library layout with repeated covers.
@@ -385,17 +385,23 @@ function libraryArtwork() {
       if (ch === " ") return;
       const x = indent + width(word.slice(0, i)), y = asc + 2;
       const letterWidth = width(word.slice(0, i + 1)) - x + indent;
-      const h = height * (2.4 + 1.4 * spot(.618)), cropWidth = Math.max(letterWidth, h * .66);
+      // Preserve enough detail for 2x screens. Place the subject on a letter
+      // stroke and vary the crop when the same cover appears again.
+      const cover = covers[index % covers.length];
+      const h = height * (1.35 + .15 * spot(.618)), cropWidth = Math.max(letterWidth, h * .66);
+      const first = index < covers.length;
+      const cropX = first ? cover[4] * cropWidth - letterWidth * .18 : spot(.382) * (cropWidth - letterWidth);
+      const cropY = first ? cover[5] * h - height * .32 : spot(.754) * (h - height);
       const at = { x, y, "font-size": size }, id = "library-letter-" + index;
       defs.appendChild(el("clipPath", { id })).append(el("text", at, ch));
       svg.append(el("text", { ...at, class: "print", x: x + dx, y: y + dy }, ch));
       front.append(
         el("text", { ...at, class: "under" }, ch),
         el("image", {
-          href: url(covers[index % covers.length]),
-          x: x - spot(.382) * (cropWidth - letterWidth),
-          y: -(.3 + .7 * spot(.754)) * (h - height),
-          width: cropWidth, height: h, preserveAspectRatio: "xMaxYMid slice", "clip-path": "url(#" + id + ")",
+          href: url(cover),
+          x: x - Math.max(0, Math.min(cropX, cropWidth - letterWidth)),
+          y: -Math.max(0, Math.min(cropY, h - height)),
+          width: cropWidth, height: h, preserveAspectRatio: "xMidYMid slice", "clip-path": "url(#" + id + ")",
         }),
         el("text", { ...at, class: "line", "stroke-width": Math.max(2, size * .006) }, ch)
       );
@@ -439,11 +445,9 @@ function libraryArtwork() {
   function prepare(name) {
     if (!prepared.has(name)) {
       const choice = pick(name);
-      const sources = choice.covers.map(s => url(s));
-      sources.push(url(choice.covers[0], "-print"));
-      const ready = Promise.all(sources.map(src => {
+      const ready = Promise.all(choice.covers.map(cover => {
         const image = new Image();
-        image.src = src;
+        image.src = url(cover);
         return image.decode().catch(() => {});
       }));
       prepared.set(name, { choice, ready });
@@ -480,7 +484,7 @@ function libraryArtwork() {
   new IntersectionObserver(([entry], observer) => {
     if (!entry.isIntersecting) return;
     observer.disconnect();
-    buttons.forEach(button => prepare(button.textContent));
+    prepare(buttons[0].textContent);
   }, { rootMargin: "500px" }).observe(sample);
   once(sample.querySelector(".library-panel"), () => {
     if (!current && !pending) select(buttons[0]);
