@@ -13,6 +13,8 @@
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
+  import { CLOSE_EASE, carryIn, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
+  import { Reflow } from "$lib/reflow";
   import { printed } from "$lib/titles";
 
   type Sort = "added" | "name";
@@ -45,6 +47,8 @@
     api.wantList().then((d) => {
       data = d;
       nav.restore();
+      const back = takeCarried();
+      if (back) laidOut().then(() => setDown(back.held, grid?.querySelector<HTMLImageElement>(`[data-tile="${back.tile}"] img`), { ms: closeMs(), easing: CLOSE_EASE }));
     });
   });
 
@@ -58,6 +62,23 @@
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const list = items.filter((it) => words.every((w) => `${it.name} ${printed(it.name)}`.toLowerCase().includes(w)));
     return sort === "name" ? [...list].sort((a, b) => COLLATOR.compare(a.name, b.name)) : list;
+  });
+  // Something taken off, put on, filtered or sorted: the covers move to their new places (see Collection).
+  let grid = $state<HTMLElement>();
+  const shelf = new Reflow(() => grid, () => [...(grid?.children ?? [])] as HTMLElement[]);
+  $effect(() => () => shelf.stop());
+  let known: Set<string> | null = null;
+  $effect.pre(() => {
+    void shown;
+    untrack(() => shelf.before());
+  });
+  $effect(() => {
+    void shown;
+    untrack(() => {
+      const had = known;
+      known = data && new Set(items.map((it) => it.key));
+      shelf.after((el) => !!had && !had.has(el.dataset.tile ?? ""));
+    });
   });
   const bookCount = $derived(data?.books.length ?? 0);
 
@@ -111,7 +132,8 @@
   const section = $derived(filter.trim() ? `Matching “${filter.trim()}”` : sort === "name" ? "A to Z" : "Last put on first");
 
   const detail = (it: Item) => it.book?.label ?? howFar(it.series!);
-  function open(it: Item) {
+  function open(e: MouseEvent, it: Item) {
+    carryIn({ tile: it.key, series: it.book?.seriesId ?? it.series!.id, cover: it.coverId }, (e.currentTarget as HTMLElement | null)?.querySelector("img"));
     if (it.book) nav.go({ name: "series", id: it.book.seriesId, book: it.book.id });
     else nav.go({ name: "series", id: it.series!.id });
   }
@@ -224,9 +246,10 @@
         to Continue reading.
       </p>
     {:else if shown.length}
-      <div class="grid">
+      <div class="grid" bind:this={grid}>
         {#each shown as it (it.key)}
           <SeriesTile
+            tile={it.key}
             coverId={it.coverId}
             ratio={it.book ? it.book.coverRatio : it.series!.coverRatio}
             books={it.series?.count ?? 1}
@@ -234,7 +257,7 @@
             name={printed(it.name)}
             detail={detail(it)}
             tag={it.book ? "Book" : undefined}
-            onclick={() => open(it)}
+            onclick={(e) => open(e, it)}
             oncontextmenu={(e) => menuFor(e, it)}
           />
         {/each}

@@ -18,6 +18,8 @@
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look } from "$lib/look.svelte";
+  import { CLOSE_EASE, carryIn, carrying, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
+  import { Reflow } from "$lib/reflow";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { printed } from "$lib/titles";
 
@@ -73,6 +75,14 @@
   // have settled: dumping hundreds of covers on frame 2 competed with header decoding and paint.
   const FIRST = 40;
   let whole = $state(!!nav.stack[nav.stack.length - 1]?.scroll);
+  // The first covers rise into place as the page opens (see .grid.arriving), but not when one is
+  // flying back here from its series' page: that's a page you've just seen.
+  const ARRIVE_MS = 1200;
+  let arriving = $state(!carrying());
+  let arriveTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => clearTimeout(arriveTimer));
+  let page = $state<HTMLElement>();
+  let grid = $state<HTMLElement>();
   $effect(() => {
     const ver = lib.version;
     const cid = id;
@@ -80,9 +90,12 @@
     let nextTimer: ReturnType<typeof setTimeout> | undefined;
 
     const settle = (d: CollectionView) => {
+      arriveTimer ??= setTimeout(() => (arriving = false), ARRIVE_MS);
       noteLibrary(cid, d.series.map((s) => s.id));
       if (nav.stack[nav.stack.length - 1].scroll) whole = true;
       nav.restore();
+      const back = takeCarried();
+      if (back) laidOut().then(() => setDown(back.held, page?.querySelector<HTMLImageElement>(`[data-tile="${back.tile}"] img`), { ms: closeMs(), easing: CLOSE_EASE }));
       if (!whole) {
         wholeTimer = setTimeout(() => {
           whole = true;
@@ -149,7 +162,27 @@
   const drawn = $derived(whole ? shown : shown.slice(0, FIRST));
   const total = $derived(data?.series.reduce((n, s) => n + s.count, 0) ?? 0);
 
+  // A filter, a sort, a series taken away or added: the covers move to their new places, and new
+  // ones drop into theirs.
+  const shelf = new Reflow(() => grid, () => [...(grid?.children ?? [])] as HTMLElement[]);
+  $effect(() => () => shelf.stop());
+  let known: Set<string> | null = null;
+  $effect.pre(() => {
+    void shown;
+    untrack(() => shelf.before());
+  });
+  $effect(() => {
+    void shown;
+    untrack(() => {
+      const had = known;
+      known = data && new Set(data.series.map((s) => `s${s.id}`));
+      shelf.after((el) => !!had && !had.has(el.dataset.tile ?? ""));
+    });
+  });
+
   function open(e: MouseEvent, s: SeriesSummary) {
+    const from = (e.currentTarget as HTMLElement | null)?.closest("[data-tile]");
+    carryIn({ tile: `s${s.id}`, series: s.id, cover: s.coverId }, from?.querySelector("img"));
     nav.go({ name: "series", id: s.id });
   }
 
@@ -189,7 +222,7 @@
 
 {#snippet feature(v: SeriesView, s: SeriesSummary, width: number)}
   {@const next = nextBook(v)}
-  <div class="feature" role="group" oncontextmenu={(e) => seriesMenu(e, s, false)}>
+  <div class="feature" data-tile="s{s.id}" role="group" oncontextmenu={(e) => seriesMenu(e, s, false)}>
     <button class="fcover" data-nav onclick={(e) => open(e, s)} aria-label={s.name}>
       <Cover id={s.coverId} ratio={s.coverRatio} {width} />
     </button>
@@ -208,7 +241,7 @@
 {/snippet}
 
 {#if data}
-  <div class="page collection">
+  <div class="page collection" bind:this={page}>
   <!-- The headline as a comic panel: inked frame, the collection's counts in a caption box on its
        corner, and a cover printed behind the letters. -->
   <div class="top" class:inked={look.backdrop && backdrop}>
@@ -287,9 +320,10 @@
   {:else if few}
     <!-- The one series is beside the headline already. -->
   {:else if shown.length}
-    <div class="grid">
+    <div class="grid" class:arriving bind:this={grid}>
       {#each drawn as s (s.id)}
         <SeriesTile
+          tile="s{s.id}"
           coverId={s.coverId}
           ratio={s.coverRatio}
           books={s.count}
@@ -404,43 +438,43 @@
   }
   /* Covers arrive in reading order when the page opens, the first dozen a little apart. Only the
      first screenful moves: animating every cover of a big library at once made opening it stutter. */
-  .grid > :global(:nth-child(-n + 16)) {
+  .grid.arriving > :global(:nth-child(-n + 16)) {
     animation: cover-in var(--slow) var(--ease) 0.06s both;
   }
-  .grid > :global(:nth-child(1)) {
+  .grid.arriving > :global(:nth-child(1)) {
     animation-delay: 0ms;
   }
-  .grid > :global(:nth-child(2)) {
+  .grid.arriving > :global(:nth-child(2)) {
     animation-delay: 25ms;
   }
-  .grid > :global(:nth-child(3)) {
+  .grid.arriving > :global(:nth-child(3)) {
     animation-delay: 50ms;
   }
-  .grid > :global(:nth-child(4)) {
+  .grid.arriving > :global(:nth-child(4)) {
     animation-delay: 75ms;
   }
-  .grid > :global(:nth-child(5)) {
+  .grid.arriving > :global(:nth-child(5)) {
     animation-delay: 100ms;
   }
-  .grid > :global(:nth-child(6)) {
+  .grid.arriving > :global(:nth-child(6)) {
     animation-delay: 125ms;
   }
-  .grid > :global(:nth-child(7)) {
+  .grid.arriving > :global(:nth-child(7)) {
     animation-delay: 150ms;
   }
-  .grid > :global(:nth-child(8)) {
+  .grid.arriving > :global(:nth-child(8)) {
     animation-delay: 175ms;
   }
-  .grid > :global(:nth-child(9)) {
+  .grid.arriving > :global(:nth-child(9)) {
     animation-delay: 200ms;
   }
-  .grid > :global(:nth-child(10)) {
+  .grid.arriving > :global(:nth-child(10)) {
     animation-delay: 225ms;
   }
-  .grid > :global(:nth-child(11)) {
+  .grid.arriving > :global(:nth-child(11)) {
     animation-delay: 250ms;
   }
-  .grid > :global(:nth-child(12)) {
+  .grid.arriving > :global(:nth-child(12)) {
     animation-delay: 275ms;
   }
   .page {

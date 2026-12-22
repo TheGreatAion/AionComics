@@ -20,6 +20,9 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
+  import { carryBack, laidOut, mostlyVisible, setDown, takeCarried } from "$lib/flight";
+  import { Reflow } from "$lib/reflow";
+  import { stamp } from "$lib/stamp";
   import Icon from "$lib/components/Icon.svelte";
   import Sheet from "$lib/components/Sheet.svelte";
   import { files } from "$lib/files.svelte";
@@ -1017,6 +1020,46 @@
     });
   });
 
+  // The cover clicked in the library flies to its place here, or to the book you're on when its own
+  // is out of view; Back takes it home again.
+  const coverOf = (book: number) => gallery?.querySelector<HTMLImageElement>(`[data-book="${book}"] img`);
+  $effect(() => {
+    if (!data || !book || !gallery) return;
+    const trip = takeCarried(id);
+    if (!trip) return;
+    laidOut().then(() => {
+      const own = trip.cover != null ? coverOf(trip.cover) : null;
+      setDown(trip.held, own && mostlyVisible(own.getBoundingClientRect()) ? own : book && coverOf(book.id));
+    });
+  });
+  $effect(() => {
+    const leaving = () => {
+      const to = nav.previous?.name;
+      if (to === "collection" || to === "wanted") carryBack(id, coverOf, [book?.id]);
+    };
+    nav.leaving = leaving;
+    return () => {
+      if (nav.leaving === leaving) nav.leaving = null;
+    };
+  });
+
+  // Books hidden, deleted or moved away: the rest close up. Ones just added drop into place.
+  const shelf = new Reflow(() => gallery, () => [...(gallery?.querySelectorAll<HTMLElement>(".card, .arc-head") ?? [])]);
+  $effect(() => () => shelf.stop());
+  let known: Set<string> | null = null;
+  $effect.pre(() => {
+    void data;
+    untrack(() => shelf.before());
+  });
+  $effect(() => {
+    void data;
+    untrack(() => {
+      const had = known;
+      known = data && new Set(all.map((c) => String(c.id)));
+      shelf.after((el) => !!had && !!el.dataset.book && !had.has(el.dataset.book));
+    });
+  });
+
   // ← → step through the books, ↑ ↓ a row, Enter opens the one picked, Esc closes its details.
   function onkey(e: KeyboardEvent) {
     if (reader.id !== null || search.open || boxOpen() || e.defaultPrevented) return;
@@ -1354,7 +1397,7 @@
             >
               <span class="art">
                 <Cover id={c.id} ratio={c.coverRatio} />
-                {#if c.read}<span class="tick"><Icon name="check" size={12} stroke={2.5} /></span>{/if}
+                {#if c.read}<span class="tick" in:stamp><Icon name="check" size={12} stroke={2.5} /></span>{/if}
                 {#if picked}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>
                 {:else}
                   <!-- Hovered, or while picking: a circle to pick it with a click. -->

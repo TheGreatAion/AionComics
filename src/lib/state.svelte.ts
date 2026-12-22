@@ -28,6 +28,10 @@ class Nav {
   get current(): Route {
     return this.stack[this.stack.length - 1].route;
   }
+  /** Where Back goes. */
+  get previous(): Route | undefined {
+    return this.stack[this.stack.length - 2]?.route;
+  }
   get canGoBack() {
     return this.stack.length > 1;
   }
@@ -40,8 +44,12 @@ class Nav {
   root(r: Route) {
     this.stack = [{ route: r, scroll: 0 }];
   }
+  /** Set by a page that has something to do just before Back takes it away. */
+  leaving: (() => void) | null = null;
   back() {
-    if (this.stack.length > 1) this.stack.pop();
+    if (this.stack.length < 2) return;
+    this.leaving?.();
+    this.stack.pop();
   }
   /** Views call this once their content is on screen, so Back lands where you left off. */
   restore() {

@@ -14,6 +14,7 @@
     tag,
     stars = null,
     ribbon = false,
+    tile,
     onclick,
     oncontextmenu,
   }: {
@@ -30,12 +31,14 @@
     /** Your stars for it, shown after the detail. */
     stars?: number | null;
     ribbon?: boolean;
+    /** Marks its place in the grid, for a cover flying back to it. */
+    tile?: string;
     onclick: (e: MouseEvent) => void;
     oncontextmenu?: (e: MouseEvent) => void;
   } = $props();
 </script>
 
-<button class="tile" data-nav {onclick} {oncontextmenu}>
+<button class="tile" data-nav data-tile={tile} {onclick} {oncontextmenu}>
   <span class="art">
     {#if books > 2}<span class="sheet far"></span>{/if}
     {#if books > 1}<span class="sheet"></span>{/if}
