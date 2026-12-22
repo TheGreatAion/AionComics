@@ -4,7 +4,7 @@
   // reading then); one book leaves once you start that book.
   import { untrack } from "svelte";
   import { seriesMenu, want } from "$lib/manage.svelte";
-  import { api, unitWord, type ComicCard, type SearchHits, type SeriesSummary, type WantList } from "$lib/api";
+  import { api, howFar, unitWord, type ComicCard, type SearchHits, type SeriesSummary, type WantList } from "$lib/api";
   import { lib, nav, openReader, showMenu } from "$lib/state.svelte";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
@@ -13,11 +13,12 @@
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
+  import { printed } from "$lib/titles";
 
   type Sort = "added" | "name";
-  const SORTS: { key: Sort; title: string; icon: IconName | null }[] = [
-    { key: "added", title: "Last put on first", icon: "arrived" },
-    { key: "name", title: "A to Z", icon: null },
+  const SORTS: { key: Sort; name: string; title: string; icon: IconName | null }[] = [
+    { key: "added", name: "Added", title: "Last put on first", icon: "arrived" },
+    { key: "name", name: "A to Z", title: "In order of name", icon: null },
   ];
 
   /** One thing on the list: a whole series, or one book of one. */
@@ -55,7 +56,7 @@
   });
   const shown = $derived.by(() => {
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const list = items.filter((it) => words.every((w) => it.name.toLowerCase().includes(w)));
+    const list = items.filter((it) => words.every((w) => `${it.name} ${printed(it.name)}`.toLowerCase().includes(w)));
     return sort === "name" ? [...list].sort((a, b) => COLLATOR.compare(a.name, b.name)) : list;
   });
   const bookCount = $derived(data?.books.length ?? 0);
@@ -109,11 +110,7 @@
 
   const section = $derived(filter.trim() ? `Matching “${filter.trim()}”` : sort === "name" ? "A to Z" : "Last put on first");
 
-  function detail(it: Item) {
-    if (it.book) return it.book.label;
-    const s = it.series!;
-    return s.readCount > 0 ? `${s.readCount} of ${s.count} read` : `${s.count} ${unitWord(s.isManga, s.count)}`;
-  }
+  const detail = (it: Item) => it.book?.label ?? howFar(it.series!);
   function open(it: Item) {
     if (it.book) nav.go({ name: "series", id: it.book.seriesId, book: it.book.id });
     else nav.go({ name: "series", id: it.series!.id });
@@ -121,12 +118,12 @@
   function menuFor(e: MouseEvent, it: Item) {
     if (it.series) return seriesMenu(e, it.series, false);
     const b = it.book!;
-    const name = `${b.seriesName.trim()} ${b.label}`;
+    const name = `${printed(b.seriesName)} ${b.label}`;
     showMenu(e, [
       { label: "Read", icon: "play", action: () => openReader(b.id) },
       { label: "Take off Want to read", icon: "bookmark", action: () => want({ book: b.id }, false, name) },
       "separator",
-      { label: `Go to ${b.seriesName.trim()}`, icon: "arrowRight", action: () => nav.go({ name: "series", id: b.seriesId }) },
+      { label: `Go to ${printed(b.seriesName)}`, icon: "arrowRight", action: () => nav.go({ name: "series", id: b.seriesId }) },
     ]);
   }
 </script>
@@ -161,59 +158,62 @@
       {/if}
       <LetterHeadline text="Want to read" covers={letterCovers} />
     </div>
-    <div class="head">
-      <div class="tools" class:gone={!items.length}>
-        <label class="filter findbar" title="Filter">
-          <Icon name="search" size={15} />
-          <input bind:value={filter} spellcheck="false" aria-label="Filter" />
-        </label>
-        <div class="sorts">
-          {#each SORTS as s (s.key)}
-            <button class="ico" class:on={sort === s.key} title={s.title} aria-label={s.title} onclick={() => (sort = s.key)}>
-              {#if s.icon}<Icon name={s.icon} size={16} />{:else}<span class="az fine">A–Z</span>{/if}
-            </button>
-          {/each}
-        </div>
-      </div>
-      <div class="adder">
-        <button class="ico" class:on={adding} title="Add to Want to read" aria-label="Add to Want to read" aria-expanded={adding} onclick={() => (adding = !adding)}>
-          <Icon name="plus" size={18} />
-        </button>
-        {#if adding}
-          <div class="finder" role="dialog" aria-label="Add to Want to read">
-            <label class="find findbar">
-              <Icon name="search" size={14} />
-              <input
-                bind:this={finder}
-                bind:value={q}
-                placeholder="Find a series or a book"
-                spellcheck="false"
-                onkeydown={(e) => {
-                  if (e.key === "Escape") {
-                    e.stopPropagation();
-                    adding = false;
-                  }
-                }}
-              />
-            </label>
-            <div class="hits">
-              {#if !q.trim()}
-                <p class="hint">Type part of a name. Press a series to put the whole series on, or a book for just that book.</p>
-              {:else if hits && !hits.series.length && !hits.books.length}
-                <p class="hint">Nothing called that.</p>
-              {:else if hits}
-                {#if hits.series.length}<div class="group">Series</div>{/if}
-                {#each hits.series.slice(0, 8) as s (s.id)}
-                  {@render hit(`s${s.id}`, s.coverId, s.coverRatio, s.name.trim(), s.readCount >= s.count ? "Read" : `${s.count} ${unitWord(s.isManga, s.count)}`, s.readCount >= s.count, (on) => want({ series: s.id }, on, s.name.trim()))}
-                {/each}
-                {#if hits.books.length}<div class="group">Books</div>{/if}
-                {#each hits.books.slice(0, 8) as b (b.id)}
-                  {@render hit(`b${b.id}`, b.id, b.coverRatio, b.seriesName.trim(), [b.label, b.title && !b.title.includes(b.label) ? b.title : null, b.read ? "Read" : null].filter(Boolean).join(" · "), b.read, (on) => want({ book: b.id }, on, `${b.seriesName.trim()} ${b.label}`))}
-                {/each}
-              {/if}
-            </div>
+    <div class="toolbar">
+      {#if items.length}<h2 class="section-title">{section}</h2>{/if}
+      <div class="tools">
+        {#if items.length}
+          <label class="findbar" title="Filter">
+            <Icon name="search" size={15} />
+            <input placeholder="Filter" bind:value={filter} spellcheck="false" aria-label="Filter" />
+          </label>
+          <div class="group" role="group" aria-label="Sort by">
+            {#each SORTS as s (s.key)}
+              <button class="ico named" class:on={sort === s.key} title={s.title} aria-pressed={sort === s.key} onclick={() => (sort = s.key)}>
+                {#if s.icon}<Icon name={s.icon} size={16} />{:else}<span class="az" aria-hidden="true">AZ</span>{/if}<span class="name">{s.name}</span>
+              </button>
+            {/each}
           </div>
         {/if}
+        <div class="group adder">
+          <button class="ico named" class:on={adding} title="Add to Want to read" aria-expanded={adding} onclick={() => (adding = !adding)}>
+            <Icon name="plus" size={16} /><span class="name">Add</span>
+          </button>
+          {#if adding}
+            <div class="finder" role="dialog" aria-label="Add to Want to read">
+              <label class="find findbar">
+                <Icon name="search" size={14} />
+                <input
+                  bind:this={finder}
+                  bind:value={q}
+                  placeholder="Find a series or a book"
+                  spellcheck="false"
+                  onkeydown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      adding = false;
+                    }
+                  }}
+                />
+              </label>
+              <div class="hits">
+                {#if !q.trim()}
+                  <p class="hint">Type part of a name. Press a series to put the whole series on, or a book for just that book.</p>
+                {:else if hits && !hits.series.length && !hits.books.length}
+                  <p class="hint">Nothing called that.</p>
+                {:else if hits}
+                  {#if hits.series.length}<div class="kind">Series</div>{/if}
+                  {#each hits.series.slice(0, 8) as s (s.id)}
+                    {@render hit(`s${s.id}`, s.coverId, s.coverRatio, printed(s.name), s.readCount >= s.count ? "Read" : `${s.count} ${unitWord(s.isManga, s.count)}`, s.readCount >= s.count, (on) => want({ series: s.id }, on, printed(s.name)))}
+                  {/each}
+                  {#if hits.books.length}<div class="kind">Books</div>{/if}
+                  {#each hits.books.slice(0, 8) as b (b.id)}
+                    {@render hit(`b${b.id}`, b.id, b.coverRatio, printed(b.seriesName), [b.label, b.title && !b.title.includes(b.label) ? b.title : null, b.read ? "Read" : null].filter(Boolean).join(" · "), b.read, (on) => want({ book: b.id }, on, `${printed(b.seriesName)} ${b.label}`))}
+                  {/each}
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </div>
       </div>
     </div>
 
@@ -224,7 +224,6 @@
         to Continue reading.
       </p>
     {:else if shown.length}
-      <div class="caption section">{section}</div>
       <div class="grid">
         {#each shown as it (it.key)}
           <SeriesTile
@@ -232,7 +231,7 @@
             ratio={it.book ? it.book.coverRatio : it.series!.coverRatio}
             books={it.series?.count ?? 1}
             read={it.series?.readCount ?? 0}
-            name={it.name}
+            name={printed(it.name)}
             detail={detail(it)}
             tag={it.book ? "Book" : undefined}
             onclick={() => open(it)}
@@ -270,32 +269,9 @@
     top: -4px;
     z-index: 2;
   }
-  .caption.section {
-    margin: 40px var(--pad) 0;
-  }
-  .head {
-    padding: 18px var(--pad) 10px;
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 28px;
-  }
-  .tools {
-    display: flex;
-    align-items: center;
-    gap: 28px;
-  }
-  .tools.gone {
-    visibility: hidden;
-  }
   /* The finder drops down under +, over the page. */
   .adder {
     position: relative;
-    margin-left: -12px;
-  }
-  .adder > .ico.on {
-    color: var(--text);
-    background: rgb(var(--fg) / 0.08);
   }
   .finder {
     position: absolute;
@@ -322,7 +298,7 @@
     font-size: var(--u-fine);
     line-height: 1.5;
   }
-  .group {
+  .kind {
     margin: 10px 8px 4px;
     font-size: 12px;
     color: var(--text-3);
@@ -376,29 +352,11 @@
   .hit:hover:not(:disabled) .flag {
     color: var(--text);
   }
-  .sorts {
-    display: flex;
-    gap: 2px;
-  }
-  .sorts .ico {
-    color: var(--text-3);
-  }
-  .sorts .ico.on {
-    color: var(--text);
-    background: rgb(var(--fg) / 0.08);
-  }
-  .az {
-    font-size: 12px;
-  }
-  .filter input {
-    width: 150px;
-    padding: 6px 0;
-  }
   .grid {
-    padding: 36px var(--pad) 0;
+    padding: 40px var(--pad) 0;
   }
   .empty {
-    padding: 64px var(--pad);
+    padding: 28px var(--pad) 64px;
     max-width: 640px;
     line-height: 1.6;
   }

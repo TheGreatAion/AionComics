@@ -986,6 +986,13 @@ export const screenUrl = (id: number, n: number) => `${base}/screen/${id}/${n}/$
 export const unitWord = (isManga: boolean, n: number) =>
   isManga ? (n === 1 ? "volume" : "volumes") : n === 1 ? "issue" : "issues";
 
+/** How far along a series you are, in words, for under its cover. */
+export function howFar(s: { count: number; readCount: number; inProgress: boolean; isManga: boolean }): string {
+  if (s.readCount >= s.count) return s.count === 1 ? "Read" : `All ${s.count} read`;
+  if (s.readCount > 0) return `${s.readCount} of ${s.count} read`;
+  return `${s.count} ${unitWord(s.isManga, s.count)}${s.inProgress ? " · started" : ""}`;
+}
+
 export const progressOf = (c: ComicCard) =>
   c.read ? 1 : c.numPages && c.currentPage > 0 ? (c.currentPage + 1) / c.numPages : 0;
 
