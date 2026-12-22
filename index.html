@@ -22,16 +22,20 @@
 <body>
 <header>
   <a class="mark" href="#top">AionComics</a>
-  <nav>
-    <a class="ico" href="#library"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h4v12H3z" fill="currentColor" stroke-width="1.35"/><path d="M10 6h4v12h-4z" fill="currentColor" stroke-width="1.35"/><path d="M17 6h4v12h-4z" fill="currentColor" stroke-width="1.35"/></svg><span>Library</span></a>
-    <a class="ico" href="#series"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 17.5V3.5h9"/><path d="M8.5 6.5h7l4 4v10h-11z" fill="currentColor" stroke-width="1.35"/></svg><span>Series</span></a>
-    <a class="ico" href="#files"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="currentColor" stroke-width="1.35"/></svg><span>Files</span></a>
-    <a class="ico" href="https://github.com/TheGreatAion/AionComics"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span>GitHub</span></a>
+  <button type="button" id="menu" aria-expanded="false" aria-controls="nav">Menu</button>
+  <nav id="nav" aria-label="Main">
+    <a href="#reader">Reader</a>
+    <a href="#library">Library</a>
+    <a href="#features">Features</a>
+    <a href="#faq">FAQ</a>
+    <a href="https://github.com/TheGreatAion/AionComics">GitHub ↗</a>
   </nav>
+  <a class="pill" href="#download">Download</a>
 </header>
 
 <main id="top">
 <section id="trip" aria-label="Reader overview">
+  <span id="reader" aria-hidden="true"></span>
   <div id="stage">
     <div id="world" aria-hidden="true">
       <img id="shotL" src="img/app-library.webp" alt="">
@@ -48,7 +52,7 @@
     </div>
     <div id="bar">
       <h1>Your comic and manga collection, organized and read the way it should be.</h1>
-      <a class="pill" href="https://github.com/TheGreatAion/AionComics/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>Download for Windows</a>
+      <div class="actions"><a class="outlined" href="#library">See the app ↓</a><a class="pill" href="#download"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>Download for Windows</a></div>
     </div>
     <div class="say" data-from="1" data-to="1">
       <h2>Guided View</h2>
@@ -72,12 +76,36 @@
     </div>
   </div>
 </section>
-<section id="library">
-  <div class="lead">
-    <h2>Browse by cover</h2>
-    <p>Each library has its own title art. The letters in “Horror” are cut from the covers of the comics in that library.</p>
+<section id="library" aria-label="App gallery">
+  <div class="gallery-head">
+    <h2>Inside AionComics</h2>
+    <div class="switch" role="group" aria-label="Screenshot theme">
+      <button type="button" aria-pressed="true" data-theme="dark">Dark</button>
+      <button type="button" aria-pressed="false" data-theme="light">Light</button>
+    </div>
   </div>
-  <img class="shot" src="img/app-horror.webp" width="2400" height="1543" loading="lazy" alt="The Horror library displays eight series, including Airboy and Eerie, under a title made from cover art.">
+  <div id="tabs" role="tablist" aria-label="App screens">
+    <button type="button" role="tab" data-screen="home" data-caption="Pick up where you left off in Eerie #9 or open another book from Continue reading.">Home</button>
+    <button type="button" role="tab" data-screen="collection" data-caption="Browse the Horror library. Each letter in the title comes from one of the covers below.">Library</button>
+    <button type="button" role="tab" data-screen="series" data-caption="Browse issues of Weird Tales, check your progress, or save the series for later.">Series</button>
+    <button type="button" role="tab" data-screen="reader" data-caption="Read a page of Eerie #9. The toolbar fades away as you read.">Reader</button>
+    <button type="button" role="tab" data-screen="stats" data-caption="Compare weekly page counts, see your reading streak, and check which series you read most.">Statistics</button>
+    <button type="button" role="tab" data-screen="settings" data-caption="Adjust page fit, brightness, and scrolling in the reader settings.">Settings</button>
+  </div>
+  <div id="screen" role="tabpanel">
+    <button id="expand" type="button" aria-label="Enlarge screenshot" aria-describedby="screen-note" aria-haspopup="dialog">
+      <img width="1440" height="900" loading="lazy" src="img/home-dark.webp" alt="AionComics home screen">
+      <span aria-hidden="true">⛶</span>
+    </button>
+    <p id="screen-note" aria-live="polite"></p>
+  </div>
+  <dialog id="zoom" aria-labelledby="zoom-title">
+    <div class="viewer">
+      <div class="viewer-bar"><b aria-live="polite" id="zoom-title"></b><button type="button" id="close" autofocus>Close ×</button></div>
+      <div class="zoom-body"><button type="button" id="actual" aria-label="Toggle full-size image" aria-pressed="false"><img alt=""></button></div>
+      <div class="viewer-bar"><button type="button" id="prev">← Previous</button><span id="counter"></span><button type="button" id="next-screen">Next →</button></div>
+    </div>
+  </dialog>
 </section>
 
 <section id="wall" aria-label="Comic covers from the sample library">
@@ -91,10 +119,36 @@
   <button type="button" aria-label="Weird Tales, 1935"><img src="img/c264.webp" alt="" loading="lazy"><span class="caption" aria-hidden="true">Weird Tales, 1935</span></button>
 </section>
 
+<div id="features">
 <section id="series">
   <div class="lead">
     <h2>Inside a series</h2>
     <p>You can keep single issues and collected editions in the same series. AionComics tracks what you’ve read across both formats.</p>
+  </div>
+  <div id="cv" class="frame">
+    <h3 class="caption">Comic Vine</h3>
+    <div class="tell">
+      <h3>Adventures into the Unknown #1</h3>
+      <p>Match a file to an issue on Comic Vine to add a synopsis, credits, and character details. You can review the match first. Your own edits take priority.</p>
+      <div class="switch" role="group" aria-label="Compare issue details">
+        <button type="button" aria-pressed="false" data-match="before">File only</button>
+        <button type="button" aria-pressed="true" data-match="after">With Comic Vine</button>
+      </div>
+      <p>When an issue has variant covers, you can open each one at full size in the app.</p>
+    </div>
+    <div class="show" aria-live="polite">
+      <img class="cov" src="img/unknown.webp" width="700" height="1005" loading="lazy" alt="Adventures into the Unknown #1">
+      <div class="about">
+        <p class="no">#1 &nbsp;·&nbsp; 1948</p>
+        <p class="ttl" id="filename" hidden>Adventures into the Unknown (1948) 001.cbz</p>
+        <div id="matched">
+          <p class="ttl">The Werewolf Stalks</p>
+          <p class="syn">A ghost returns after centuries, and a man fears he may be turning into a wolf.</p>
+          <ul class="who"><li>Frank Belknap Long <em>writer</em></li><li>Richard Hughes <em>writer</em></li><li>Allen Ulmer <em>pencils</em></li><li>Dan Gordon <em>pencils, letters</em></li><li>Edvard Moritz <em>pencils, cover</em></li><li>Fred Guardineer <em>pencils</em></li></ul>
+          <div class="firsts"><p>First appearances</p><ul><li><img src="img/ghost.webp" width="168" height="168" loading="lazy" alt="">The Living Ghost</li><li><img src="img/brand.webp" width="168" height="168" loading="lazy" alt="">Tony Brand</li><li><img src="img/leslie.webp" width="168" height="168" loading="lazy" alt="">Gail Leslie</li></ul></div>
+        </div>
+      </div>
+    </div>
   </div>
   <div class="frame">
     <h3 class="caption">Issues and collections</h3>
@@ -125,14 +179,68 @@
   </dl>
 </section>
 
+<section id="rating">
+  <div id="done">
+    <p class="fin">You finished Eerie #9.</p>
+    <p class="how">38 pages · 2 sessions · 25 min</p>
+    <div class="book">
+      <p class="caption">The end</p>
+      <img src="img/eerie.webp" width="760" height="1119" loading="lazy" alt="A skeleton rises from a grave on the cover of Eerie #9.">
+      <div class="stamp"><div role="radiogroup" aria-label="Rate Eerie #9"><button type="button" role="radio" aria-checked="false" aria-label="1 star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="2 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="3 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="4 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button><button type="button" role="radio" aria-checked="false" aria-label="5 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></button></div><span aria-live="polite">Rate it</span></div>
+    </div>
+  </div>
+  <div class="text">
+    <h2>What to read next</h2>
+    <p class="intro">Give <i>Eerie</i> #9 four or five stars to see a recommendation from this sample library.</p>
+    <div id="pick" class="off">
+      <h3 class="caption"><span>Contact Comics</span><small>1 issue</small></h3>
+      <div class="fan"><img src="img/contact.webp" width="420" height="602" loading="lazy" alt="Fighter planes on the cover of Contact Comics #1."></div>
+      <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg><span id="why" aria-live="polite">Choose a star rating to try the demo.</span></p>
+    </div>
+    <dl>
+      <dt>How recommendations work</dt><dd>Once you’ve given three books at least four stars, Home looks for other work by those writers and artists. It only suggests series in your library that you haven’t started.</dd>
+      <dt>Series ratings</dt><dd>Rate a whole series or use the average of your individual book ratings. Sort your library by rating to see your favorites first.</dd>
+    </dl>
+  </div>
+</section>
+
+<section id="stats">
+  <div class="lead">
+    <h2>Reading stats</h2>
+    <p>Choose a week on the chart to explore the reading history of a sample library.</p>
+  </div>
+  <div class="tiles"><div class="tile"><h3 class="caption">This week</h3><p class="big" data-n="51">51</p><p>pages</p><p class="dim">38 min · 2 books finished</p></div><div class="tile"><h3 class="caption">This month</h3><p class="big" data-n="377">377</p><p>pages</p><p class="dim">5 h 6 min · 6 books finished</p></div><div class="tile"><h3 class="caption">This year</h3><p class="big" data-n="1590">1,590</p><p>pages</p><p class="dim">22 h 9 min · 21 books finished</p></div><div class="tile"><h3 class="caption">Streak</h3><p class="big" data-n="9">9</p><p>days in a row</p><p class="dim">Longest streak of 14 days</p></div></div>
+  <div class="week-title"><h3>Pages per week</h3><output id="week-label" aria-live="polite">Week of Dec 21 · 51 pages</output></div>
+  <ol class="weeks">
+    <li class="lab" style="--v:0.448;--i:0"><button type="button" aria-label="Week of Oct 5: 103 pages"><b>103</b><i></i><span>Oct 5</span></button></li>
+    <li style="--v:0.326;--i:1"><button type="button" aria-label="Week of Oct 12: 75 pages"><b>75</b><i></i><span>Oct 12</span></button></li>
+    <li style="--v:0.743;--i:2"><button type="button" aria-label="Week of Oct 19: 171 pages"><b>171</b><i></i><span>Oct 19</span></button></li>
+    <li class="lab" style="--v:0.209;--i:3"><button type="button" aria-label="Week of Oct 26: 48 pages"><b>48</b><i></i><span>Oct 26</span></button></li>
+    <li style="--v:0.474;--i:4"><button type="button" aria-label="Week of Nov 2: 109 pages"><b>109</b><i></i><span>Nov 2</span></button></li>
+    <li style="--v:0.983;--i:5"><button type="button" aria-label="Week of Nov 9: 226 pages"><b>226</b><i></i><span>Nov 9</span></button></li>
+    <li class="lab" style="--v:1.000;--i:6"><button type="button" aria-label="Week of Nov 16: 230 pages"><b>230</b><i></i><span>Nov 16</span></button></li>
+    <li style="--v:0.670;--i:7"><button type="button" aria-label="Week of Nov 23: 154 pages"><b>154</b><i></i><span>Nov 23</span></button></li>
+    <li style="--v:0.426;--i:8"><button type="button" aria-label="Week of Nov 30: 98 pages"><b>98</b><i></i><span>Nov 30</span></button></li>
+    <li class="lab" style="--v:0.235;--i:9"><button type="button" aria-label="Week of Dec 7: 54 pages"><b>54</b><i></i><span>Dec 7</span></button></li>
+    <li style="--v:0.913;--i:10"><button type="button" aria-label="Week of Dec 14: 210 pages"><b>210</b><i></i><span>Dec 14</span></button></li>
+    <li class="now lab" style="--v:0.222;--i:11"><button type="button" aria-label="Week of Dec 21: 51 pages"><b>51</b><i></i><span>Dec 21</span></button></li>
+  </ol>
+  <h3>Most read</h3>
+  <ol class="most"><li><img src="img/m0.webp" width="260" height="370" loading="lazy" alt=""><b>Weird Tales</b><span>672 pages</span></li><li><img src="img/m1.webp" width="260" height="370" loading="lazy" alt=""><b>Little Nemo in Slumberland</b><span>234 pages</span></li><li><img src="img/m2.webp" width="260" height="370" loading="lazy" alt=""><b>Planet Stories</b><span>232 pages</span></li><li><img src="img/m3.webp" width="260" height="370" loading="lazy" alt=""><b>Adventures into Darkness</b><span>156 pages</span></li><li><img src="img/m4.webp" width="260" height="370" loading="lazy" alt=""><b>Adventures into the Unknown</b><span>52 pages</span></li><li><img src="img/m5.webp" width="260" height="370" loading="lazy" alt=""><b>Blue Bolt</b><span>52 pages</span></li><li><img src="img/m6.webp" width="260" height="370" loading="lazy" alt=""><b>Captain Flight Comics</b><span>52 pages</span></li></ol>
+  <div class="lists">
+    <div><h3>Creators</h3><ol class="rank"><li><span>Seabury Quinn</span><i style="--v:1.000"></i><em>288</em></li><li><span>Winsor McCay</span><i style="--v:0.812"></i><em>234</em></li><li><span>Leigh Brackett</span><i style="--v:0.403"></i><em>116</em></li><li><span>Ray Bradbury</span><i style="--v:0.333"></i><em>96</em></li><li><span>Fred Guardineer</span><i style="--v:0.181"></i><em>52</em></li></ol></div>
+    <div><h3>Characters</h3><ol class="rank"><li><span>Little Nemo</span><i style="--v:1.000"></i><em>234</em></li><li><span>The Princess</span><i style="--v:1.000"></i><em>234</em></li><li><span>Flip</span><i style="--v:1.000"></i><em>234</em></li><li><span>Blue Bolt</span><i style="--v:0.222"></i><em>52</em></li><li><span>The Living Ghost</span><i style="--v:0.222"></i><em>52</em></li></ol></div>
+    <div><h3>Favorite creators</h3><ol class="fav"><li><span>Winsor McCay</span><span class="st"><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i></span><em>5.0</em></li><li><span>Seabury Quinn</span><span class="st"><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i><i class=""><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg></i></span><em>4.3</em></li></ol><p class="dim">Averages include creators with at least three rated books.</p></div>
+  </div>
+</section>
+
 <section id="reading">
   <div class="text">
     <h2>What you’re reading</h2>
     <dl>
-      <dt>Recommendations</dt><dd>Give three books four or five stars and AionComics looks for more by the same writers and artists. You’ll see suggestions on Home for series you own but haven’t started.</dd>
       <dt>Reading direction</dt><dd>Comics open left to right, manga right to left, and webtoons scroll vertically. You can change the default for a series or a whole library.</dd>
       <dt>Want to read</dt><dd>Save a book or series for later. Once you start reading, you’ll find it under “Continue reading” instead.</dd>
-      <dt>Reading stats</dt><dd>See how many pages you read this week, check your streak, and find your most-read series and highest-rated creators.</dd>
+      <dt>Light and dark themes</dt><dd>Choose a theme or follow your Windows settings. The reader has separate controls for page brightness and contrast.</dd>
     </dl>
   </div>
   <img class="shot" src="img/app-paper.webp" width="1800" height="1157" loading="lazy" alt="The Science Fiction library in Paper, the light theme.">
@@ -161,17 +269,42 @@
   </dl>
 </section>
 
+</div>
+<section id="faq">
+  <h2>Frequently asked questions</h2>
+  <div>
+    <details><summary>Will AionComics change my files?</summary><p>Scanning leaves your files in place. AionComics saves progress, details, and panel edits in its own database. You can move books or send them to the Recycle Bin from the app.</p></details>
+    <details><summary>Can I keep my current folders?</summary><p>Yes. Choose your comics folder during setup. Use Review folders to change which folders appear as libraries, series, or sections without moving anything on disk.</p></details>
+    <details><summary>Can I read offline?</summary><p>Yes. You can browse local books and use Guided View offline. Looking up details on Comic Vine and downloading updates require an internet connection.</p></details>
+    <details><summary>Do I need a Comic Vine account?</summary><p>Only if you want to look up details on Comic Vine. Add your free API key under Settings › Comic Vine. You can also edit book details yourself.</p></details>
+    <details><summary>Can I use AionComics alongside YACReader?</summary><p>Yes. Both apps can use the same comics folder. If you want to send your reading progress to YACReader, enable it under Settings › Library. Sync runs in one direction and waits until YACReader closes.</p></details>
+    <details><summary>How do I move my library to another PC?</summary><p>Choose Export library in Settings › Backups. Copy the backup and your comics to the new PC, keeping the same folder structure. On the welcome screen, choose Restore from a backup and reconnect your comics folder.</p></details>
+  </div>
+</section>
+
 <section id="end" aria-label="Download">
   <div id="eye"><p class="caption">The end</p><div class="art"><img src="img/eye.webp" width="2000" height="1460" loading="lazy" alt="A hitchhiker reflected in a wide-open eye."><img id="her" src="img/her.webp" loading="lazy" alt=""></div></div>
+  <div id="download">
+    <div>
+      <h2>Download for Windows</h2>
+      <p><span id="version">Version 1.6.4</span> · <time datetime="2026-12-21">December 21, 2026</time> · <a id="notes" href="https://github.com/TheGreatAion/AionComics/releases/tag/v1.6.4">Release notes</a></p>
+      <p>Requires 64-bit Windows (x64) and the Microsoft Edge WebView2 Runtime.</p>
+    </div>
+    <div class="builds">
+      <a id="installer" class="pill" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.6.4/AionComics_1.6.4_x64-setup.exe">Windows installer <span>4.7 MB</span></a>
+      <a id="portable" class="outlined" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.6.4/AionComics_1.6.4_x64_portable.exe">Portable version <span>11.1 MB</span></a>
+      <p>The installer supports automatic updates. The portable version runs without installation.</p>
+    </div>
+  </div>
   <div class="foot">
     <h2 class="name" id="name2" aria-label="AionComics"></h2>
-    <a class="pill" href="https://github.com/TheGreatAion/AionComics/releases/latest"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>Download for Windows</a>
+    <a href="#top">Back to top ↑</a>
   </div>
 </section>
 
 </main>
 <footer>
-  <p>The opening page and closing illustration come from “The Phantom Hitch-Hiker” in <i>Eerie</i> #9 (Avon). All comics shown are in the public domain and available on Wikimedia Commons.</p>
+  <p>The opening page and closing illustration come from “The Phantom Hitch-Hiker” in <i>Eerie</i> #9 (Avon). All comics shown are in the public domain and available on Wikimedia Commons. Issue details and character portraits for <i>Adventures into the Unknown</i> come from Comic Vine.</p>
   <p><a href="https://github.com/TheGreatAion/AionComics">AionComics on GitHub</a></p>
 </footer>
 <script src="site.js"></script>

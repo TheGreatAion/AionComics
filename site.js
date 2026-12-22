@@ -145,3 +145,140 @@ if (!still) addEventListener("pointermove", (e) => {
   const far = Math.max(1, Math.hypot(x, y) * 2);
   her.style.transform = `translate(${(x * 2 / far) * 4.2}%,${(y * 2 / far) * 3.4}%)`;
 }, { passive: true });
+
+// Run once, when most of something first comes into view.
+const once = (el, fn, part = 0.45) => new IntersectionObserver((e, o) => { if (e.some((x) => x.intersectionRatio >= part)) { o.disconnect(); fn(); } }, { threshold: part }).observe(el);
+
+// The end card's stars, in the app's own words; each rating stamps the card again.
+const WORDS = ["Not for me", "It was okay", "Good", "Really good", "Loved it"];
+const stamp = $(".stamp"), stars = [...stamp.querySelectorAll("button")], word = stamp.querySelector("span"), pick = $("#pick"), why = $("#why");
+let rated = 0;
+const show = (n) => { stars.forEach((s, i) => s.classList.toggle("on", i < n)); word.textContent = n ? WORDS[n - 1] : "Rate it"; };
+function rate(n) {
+  rated = n;
+  show(n);
+  stars.forEach((s, i) => { s.setAttribute("aria-checked", i + 1 === n); s.tabIndex = i === Math.max(0, n - 1) ? 0 : -1; });
+  pick.classList.toggle("off", n < 4);
+  why.textContent = n > 3 ? "Alvin Hollingsworth worked on both Eerie and Contact Comics." : n ? "This rating won’t affect your recommendations. Try four or five stars." : "Choose a star rating to try the demo.";
+  if (n && !still) stamp.animate([{ transform: "scale(1.12) rotate(-5deg)", opacity: 0 }, { transform: "scale(.94) rotate(1deg)", opacity: 1, offset: 0.55 }, { transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,0,1)" });
+}
+stars.forEach((s, i) => {
+  s.onpointerenter = (e) => e.pointerType === "mouse" && show(i + 1);
+  s.onclick = () => rate(rated === i + 1 ? 0 : i + 1);
+  s.onkeydown = (e) => { const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (d) { e.preventDefault(); const t = Math.min(4, Math.max(0, i + d)); rate(t + 1); stars[t].focus(); } };
+});
+stamp.onpointerleave = () => show(rated);
+rate(0);
+
+// The big numbers count up and the weeks grow, as on the app's own page.
+const stats = $("#stats");
+if (!still) {
+  stats.classList.add("wait");
+  once($(".weeks"), () => stats.classList.remove("wait"), 0.3);
+  once($(".tiles"), () => document.querySelectorAll(".big").forEach((e) => {
+    const n = +e.dataset.n, t0 = performance.now();
+    const step = (t) => { const k = Math.min(1, Math.max(0, (t - t0) / 1100)); e.textContent = Math.round(n * (1 - (1 - k) ** 3)).toLocaleString("en-US"); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }), 0.4);
+}
+
+// Navigation and gallery
+const menu = $("#menu");
+function setMenu(expanded) {
+  menu.setAttribute("aria-expanded", String(expanded));
+}
+menu.onclick = () => setMenu(menu.getAttribute("aria-expanded") !== "true");
+document.addEventListener("click", e => { if (!menu.contains(e.target)) setMenu(false); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+    setMenu(false);
+    menu.focus();
+  }
+});
+$("header").onfocusout = e => { if (!$("header").contains(e.relatedTarget)) setMenu(false); };
+
+const tabs = [...document.querySelectorAll("#tabs button")];
+const themes = document.querySelectorAll("[data-theme]");
+const zoom = $("#zoom"), actual = $("#actual");
+let screenIndex = 0, theme = "dark";
+function showScreen(index, focus = false) {
+  screenIndex = (index + tabs.length) % tabs.length;
+  const tab = tabs[screenIndex];
+  tabs.forEach(t => {
+    t.id = "tab-" + t.dataset.screen;
+    t.setAttribute("aria-controls", "screen");
+    t.setAttribute("aria-selected", String(t === tab));
+    t.tabIndex = t === tab ? 0 : -1;
+  });
+  if (focus) tab.focus();
+  themes.forEach(t => t.setAttribute("aria-pressed", String(theme === t.dataset.theme)));
+  $("#expand").setAttribute("aria-label", "Enlarge " + tab.textContent + " screenshot");
+  $("#screen").setAttribute("aria-labelledby", tab.id);
+  $("#screen-note").textContent = tab.dataset.caption;
+  const label = tab.textContent + " · " + (theme === "dark" ? "Dark" : "Light");
+  $("#zoom-title").textContent = label;
+  $("#counter").textContent = (screenIndex + 1) + " / " + tabs.length;
+  actual.classList.remove("full");
+  actual.setAttribute("aria-pressed", "false");
+  for (const img of document.querySelectorAll("#expand img, #actual img")) {
+    if (img.closest("dialog") && !zoom.open) continue;
+    img.src = "img/" + tab.dataset.screen + "-" + theme + ".webp";
+    img.alt = "AionComics " + label + ". " + tab.dataset.caption;
+  }
+}
+tabs.forEach((t, i) => t.onclick = () => showScreen(i));
+themes.forEach(t => t.onclick = () => { theme = t.dataset.theme; showScreen(screenIndex); });
+function stepScreen(e) {
+  const target = { ArrowRight: screenIndex + 1, ArrowLeft: screenIndex - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (target === undefined) return;
+  e.preventDefault();
+  showScreen(target, !zoom.open);
+}
+$("#tabs").onkeydown = zoom.onkeydown = stepScreen;
+$("#expand").onclick = () => { zoom.showModal(); showScreen(screenIndex); };
+$("#close").onclick = () => zoom.close();
+$("#prev").onclick = () => showScreen(screenIndex - 1);
+$("#next-screen").onclick = () => showScreen(screenIndex + 1);
+actual.onclick = () => actual.setAttribute("aria-pressed", String(actual.classList.toggle("full")));
+zoom.onclick = e => { if (e.target === zoom) zoom.close(); };
+showScreen(0);
+
+const matchButtons = document.querySelectorAll("[data-match]");
+matchButtons.forEach(button => button.onclick = () => {
+  const before = button.dataset.match === "before";
+  $("#matched").hidden = before;
+  $("#filename").hidden = !before;
+  matchButtons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+});
+
+const weeks = document.querySelectorAll(".weeks button");
+function selectWeek(button) {
+  $("#week-label").textContent = button.getAttribute("aria-label").replace(": ", " · ");
+  weeks.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+}
+weeks.forEach(b => b.onclick = () => selectWeek(b));
+selectWeek(weeks[weeks.length - 1]);
+
+// Keep the verified links in the HTML if GitHub is unavailable or rate limited.
+async function latestRelease() {
+  const repo = "TheGreatAion/AionComics";
+  const response = await fetch("https://api.github.com/repos/" + repo + "/releases/latest", { credentials: "omit", signal: AbortSignal.timeout(6000) });
+  if (!response.ok) return;
+  const { tag_name: tag, published_at: date, assets } = await response.json();
+  if (!/^v\d+\.\d+\.\d+$/.test(tag) || !Number.isFinite(Date.parse(date))) return;
+  const builds = [["installer", "-setup.exe"], ["portable", "_portable.exe"]].map(([id, suffix]) => {
+    const name = "AionComics_" + tag.slice(1) + "_x64" + suffix;
+    return { id, asset: assets.find(a => a.name === name && a.state === "uploaded" && a.size > 0) };
+  });
+  if (builds.some(b => !b.asset)) return;
+  const releases = "https://github.com/" + repo + "/releases/";
+  for (const { id, asset } of builds) {
+    $("#" + id).href = releases + "download/" + tag + "/" + asset.name;
+    $("#" + id + " span").textContent = (asset.size / 1e6).toFixed(1) + " MB";
+  }
+  $("#notes").href = releases + "tag/" + tag;
+  $("#version").textContent = "Version " + tag.slice(1);
+  $("#download time").dateTime = date.slice(0, 10);
+  $("#download time").textContent = new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+}
+latestRelease().catch(() => {});
