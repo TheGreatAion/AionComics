@@ -10,6 +10,7 @@
   import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings } from "$lib/api";
   import { files } from "$lib/files.svelte";
   import Cover from "$lib/components/Cover.svelte";
+  import PageStrip from "$lib/components/PageStrip.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { look, setBackdrop, setMotion, type Motion } from "$lib/look.svelte";
   import { ACTIONS, keysFor, type Action } from "$lib/reader/actions";
@@ -21,6 +22,7 @@
   import { install, look as lookForUpdate, setAuto, shortVersion, updates } from "$lib/updates.svelte";
   import HelpSection from "$lib/report/HelpSection.svelte";
   import { help, unreadReplies } from "$lib/report/report.svelte";
+  import { printed } from "$lib/titles";
 
   let s = $state<Settings | null>(null);
   let cv = $state<CvStatus | null>(null);
@@ -397,10 +399,7 @@
 {/snippet}
 
 <div class="page">
-    <div class="top">
-      <div class="caption">AionComics{version ? ` ${version}` : ""}</div>
-      <h1>Settings</h1>
-    </div>
+    <PageStrip title="Settings" note={version ? `AionComics ${version}` : ""} />
 
     {#if s}
       <div class="split">
@@ -416,7 +415,7 @@
       <div class="cols">
         <div>
           <section class:shown={shown === "look"}>
-            <div class="caption">Look</div>
+            <h2 class="section-title">Look</h2>
             <div class="pics wide-row" role="radiogroup" aria-label="Theme">
               {#each THEMES as t (t.key)}
                 <button class="pic" class:on={theme.choice === t.key} role="radio" aria-checked={theme.choice === t.key} onclick={() => setTheme(t.key)}>
@@ -442,7 +441,7 @@
           </section>
 
           <section class:shown={shown === "guided"}>
-            <div class="caption">Guided View</div>
+            <h2 class="section-title">Guided View</h2>
             <div class="row">
               <div class="lbl">Start books in Guided View<small>Press V in a book to switch</small></div>
               <div class="chips">
@@ -491,7 +490,7 @@
 
         <div>
           <section class:shown={shown === "reading"}>
-            <div class="caption">Reading</div>
+            <h2 class="section-title">Reading</h2>
             <div class="row">
               <div class="lbl">Page brightness<small>For dim or faded scans · {prefs.brightness}%</small></div>
               <input class="range" type="range" min="50" max="150" step="5" value={prefs.brightness} aria-label="Page brightness" oninput={(e) => set("brightness", +e.currentTarget.value)} />
@@ -543,7 +542,7 @@
               <div class="row book">
                 <span class="thumb"><Cover id={c.id} ratio={c.coverRatio} width={30} /></span>
                 <div class="lbl">
-                  {c.seriesName.trim()} {c.label}
+                  {printed(c.seriesName)} {c.label}
                   {#if c.numPages}<small class="fine">{c.currentPage + 1} / {c.numPages}</small>{/if}
                 </div>
                 <button class="ico" title="Put back on Continue reading" aria-label="Put back on Continue reading" onclick={() => putBack(c)}>
@@ -554,7 +553,7 @@
           </section>
 
           <section class:shown={shown === "library"}>
-            <div class="caption">Library</div>
+            <h2 class="section-title">Library</h2>
             <div class="row">
               <div class="lbl">
                 <span
@@ -615,7 +614,7 @@
 
       <div class="cols">
         <section class="wide" class:shown={shown === "keys"}>
-          <div class="caption">Keyboard</div>
+          <h2 class="section-title">Keyboard</h2>
           <div class="keybar">
             <label class="find findbar">
               <Icon name="search" size={15} />
@@ -650,7 +649,7 @@
       <div class="cols">
         <div>
           <section class:shown={shown === "updates"}>
-            <div class="caption">Updates</div>
+            <h2 class="section-title">Updates</h2>
             <div class="row">
               <div class="lbl">
                 Version {updates.current || version}
@@ -698,7 +697,7 @@
           </section>
 
           <section class:shown={shown === "details"}>
-            <div class="caption">Comic Vine</div>
+            <h2 class="section-title">Comic Vine</h2>
             <form class="row" onsubmit={(e) => (e.preventDefault(), cvKey.trim() && saveKey(cvKey))}>
               <div class="lbl">
                 Your key
@@ -745,7 +744,7 @@
 
           <!-- Reading progress, bookmarks, panel edits and metadata, copied once a day. -->
           <section class:shown={shown === "backups"}>
-            <div class="caption">Backups</div>
+            <h2 class="section-title">Backups</h2>
             <div class="row">
               <div class="lbl">
                 Last local backup
@@ -846,7 +845,7 @@
         <div>
           <!-- Reading from a phone, tablet or another computer, in its web browser (see remote.rs). -->
           <section class:shown={shown === "remote"}>
-            <div class="caption">Other devices</div>
+            <h2 class="section-title">Other devices</h2>
             <div class="row">
               <div class="lbl">Network address<small>Choose the one network to share with. Tailscale works away from home.</small></div>
               <select aria-label="Network address" class="network" bind:value={selectedAddress} disabled={remoteBusy || !!remoteSt?.on}>
@@ -883,7 +882,7 @@
 
           <!-- Features still being worked on, off until turned on here. -->
           <section class:shown={shown === "beta"}>
-            <div class="caption">Beta</div>
+            <h2 class="section-title">Beta</h2>
             <p class="hint">Features still being worked on. They may change or go away.</p>
             <div class="row">
               <div class="lbl">Story arcs<small>Each book's story arc and its reading order from Comic Vine, on series pages, book details and search</small></div>
@@ -912,30 +911,6 @@
     padding: 0 0 120px;
   }
 
-  /* The heading in a frame, like a collection's name. */
-  .top {
-    position: relative;
-    margin: 64px var(--pad) 0;
-    padding: 40px 28px 26px;
-    border: 4px solid var(--panel-line);
-    background: var(--raised);
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 24px 32px;
-  }
-  /* A caption box, as on collection pages. */
-  .top > .caption {
-    position: absolute;
-    left: -4px;
-    top: -4px;
-  }
-  h1 {
-    margin-top: 26px;
-    font: 400 var(--t-page)/0.92 var(--display);
-    letter-spacing: 0.01em;
-  }
   /* The sections down the left; the one picked fills the right. */
   .split {
     display: grid;
@@ -1035,8 +1010,8 @@
     margin-top: 44px;
     scroll-margin-top: 84px;
   }
-  section > .caption {
-    margin-bottom: 10px;
+  section > .section-title {
+    margin: 6px 0 14px;
   }
   .range {
     flex: none;
@@ -1429,7 +1404,7 @@
     flex: none;
     display: flex;
     gap: 16px;
-    font-size: 13px;
+    font-size: var(--u-body);
   }
   .backups {
     list-style: none;
@@ -1452,7 +1427,7 @@
   .snapshot small, .portable small { display: block; margin-top: 4px; color: var(--text-3); font-size: 12px; }
   .snapshot form, .portable label { display: flex; align-items: center; gap: 10px; }
   .snapshot input, .portable input[type="password"] { flex: 1; min-width: 0; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-sm); background: rgb(var(--fg) / .04); }
-  .portable { display: grid; gap: 12px; padding: 16px 0; font-size: 13px; border-bottom: 1px solid var(--line); }
+  .portable { display: grid; gap: 12px; padding: 16px 0; font-size: var(--u-body); border-bottom: 1px solid var(--line); }
   .portable .btn { justify-self: start; }
   .about {
     margin: 56px var(--pad) 0;

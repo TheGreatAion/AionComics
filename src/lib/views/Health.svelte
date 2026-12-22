@@ -1,8 +1,10 @@
 <script lang="ts">
   import { api, type HealthKind, type HealthStatus } from "$lib/api";
   import { nav } from "$lib/state.svelte";
+  import PageStrip from "$lib/components/PageStrip.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { printed } from "$lib/titles";
 
   // A check of every book: is the file there, does it open, does it have pages, does its cover read.
   // It finds what would fail to open before you try to read it. Nothing is changed or fixed here:
@@ -58,69 +60,64 @@
 </script>
 
 <div class="page">
-  <div class="eyebrow">Library</div>
-  <h1>Library check</h1>
-  <p class="lede">Goes through every book and lists the ones that wouldn't open: files that are missing, damaged or empty, and covers that won't load. Nothing is changed or deleted. A big library takes a while the first time (about half an hour for several thousand books on a hard drive), and it waits whenever you're reading.</p>
+  <PageStrip title="Library check" />
+  <div class="body">
+    <p class="lede">Goes through every book and lists the ones that wouldn't open: files that are missing, damaged or empty, and covers that won't load. Nothing is changed or deleted. A big library takes a while the first time (about half an hour for several thousand books on a hard drive), and it waits whenever you're reading.</p>
 
-  {#if status}
-    <div class="bar">
-      {#if status.running}
-        <div class="progress" role="progressbar" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.done}>
-          <div class="fill" style:transform="scaleX({pct / 100})"></div>
-        </div>
-        <span class="fine">{status.done.toLocaleString()} of {status.total.toLocaleString()} books</span>
-        <button class="btn" onclick={stop}>Stop</button>
-      {:else}
-        <button class="btn" onclick={start}><Icon name="rescan" size={16} />{status.finishedAt ? "Check again" : "Check the library"}</button>
-        {#if status.finishedAt}
-          <span class="fine">Last checked {when(status.finishedAt)} · {status.problems.length ? `${status.problems.length.toLocaleString()} ${status.problems.length === 1 ? "book" : "books"} found` : "everything opens"}</span>
-        {:else if status.done}
-          <span class="fine">Stopped after {status.done.toLocaleString()} of {status.total.toLocaleString()} books</span>
-        {/if}
-      {/if}
-    </div>
-
-    {#each groups as g (g.kind)}
-      <section>
-        <h2>{WHAT[g.kind].name} <span class="count fine">{g.books.length.toLocaleString()}</span></h2>
-        <p class="why fine">{WHAT[g.kind].why}</p>
-        {#each g.books as b (b.comic.id)}
-          <div class="book">
-            <button class="art" data-nav onclick={() => nav.go({ name: "series", id: b.comic.seriesId, book: b.comic.id })} title="Open its series">
-              <Cover id={b.comic.id} ratio={b.comic.coverRatio} width={44} />
-            </button>
-            <div class="what">
-              <div>{b.comic.seriesName.trim()} <span class="dim">{b.comic.label}</span></div>
-              <div class="path code" title={b.relPath}>{b.relPath}</div>
-            </div>
-            <button class="ico" title="Check it again" aria-label="Check it again" disabled={rechecking === b.comic.id} onclick={() => recheck(b.comic.id)}>
-              <Icon name="rescan" size={16} />
-            </button>
-            <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" disabled={g.kind === "missing"} onclick={() => api.reveal(b.comic.id)}>
-              <Icon name="folder" size={16} />
-            </button>
+    {#if status}
+      <div class="bar">
+        {#if status.running}
+          <div class="progress" role="progressbar" aria-valuemin={0} aria-valuemax={status.total} aria-valuenow={status.done}>
+            <div class="fill" style:transform="scaleX({pct / 100})"></div>
           </div>
-        {/each}
-      </section>
-    {/each}
-  {/if}
+          <span class="fine">{status.done.toLocaleString()} of {status.total.toLocaleString()} books</span>
+          <button class="btn" onclick={stop}>Stop</button>
+        {:else}
+          <button class="btn" onclick={start}><Icon name="rescan" size={16} />{status.finishedAt ? "Check again" : "Check the library"}</button>
+          {#if status.finishedAt}
+            <span class="fine">Last checked {when(status.finishedAt)} · {status.problems.length ? `${status.problems.length.toLocaleString()} ${status.problems.length === 1 ? "book" : "books"} found` : "everything opens"}</span>
+          {:else if status.done}
+            <span class="fine">Stopped after {status.done.toLocaleString()} of {status.total.toLocaleString()} books</span>
+          {/if}
+        {/if}
+      </div>
+
+      {#each groups as g (g.kind)}
+        <section>
+          <h2>{WHAT[g.kind].name} <span class="count fine">{g.books.length.toLocaleString()}</span></h2>
+          <p class="why fine">{WHAT[g.kind].why}</p>
+          {#each g.books as b (b.comic.id)}
+            <div class="book">
+              <button class="art" data-nav onclick={() => nav.go({ name: "series", id: b.comic.seriesId, book: b.comic.id })} title="Open its series">
+                <Cover id={b.comic.id} ratio={b.comic.coverRatio} width={44} />
+              </button>
+              <div class="what">
+                <div>{printed(b.comic.seriesName)} <span class="dim">{b.comic.label}</span></div>
+                <div class="path code" title={b.relPath}>{b.relPath}</div>
+              </div>
+              <button class="ico" title="Check it again" aria-label="Check it again" disabled={rechecking === b.comic.id} onclick={() => recheck(b.comic.id)}>
+                <Icon name="rescan" size={16} />
+              </button>
+              <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" disabled={g.kind === "missing"} onclick={() => api.reveal(b.comic.id)}>
+                <Icon name="folder" size={16} />
+              </button>
+            </div>
+          {/each}
+        </section>
+      {/each}
+    {/if}
+  </div>
 </div>
 
 <style>
   .page {
-    padding: 120px var(--pad) 140px;
-    max-width: 1180px;
+    padding: 0 0 140px;
   }
-  h1 {
-    margin-top: 8px;
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: var(--t-big);
-    line-height: 0.94;
-    letter-spacing: 0.015em;
+  .body {
+    padding: 0 var(--pad);
   }
   .lede {
-    margin-top: 14px;
+    margin-top: 22px;
     max-width: 640px;
     color: var(--text-2);
   }

@@ -4,9 +4,11 @@
   // made to the files, with Undo. Opened from the Files chip, the activity panel, or Settings.
   import { api, type DriveStatus, type FileLogEntry, type MissingBook, type RecycleBin } from "$lib/api";
   import { bytes, files } from "$lib/files.svelte";
+  import PageStrip from "$lib/components/PageStrip.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import JobList from "$lib/components/JobList.svelte";
   import { lib } from "$lib/state.svelte";
+  import { printed } from "$lib/titles";
 
   let root = $state("");
   let drive = $state<DriveStatus | null>(null);
@@ -91,10 +93,7 @@
 </script>
 
 <div class="page">
-  <div class="top">
-    <div class="caption">Your comic files</div>
-    <h1>Files</h1>
-  </div>
+  <PageStrip title="Files" />
 
   <div class="body">
   <!-- The drive, its room, and its Recycle Bin's: what adding and deleting are checked against. -->
@@ -153,7 +152,7 @@
             <div class="lbl">
               {m.label}
               <small class="fine">
-                {m.series} · {m.reason === "deleted" ? `deleted ${when(m.since)}` : `missing since ${when(m.since)}`} · kept until {new Date(m.until * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                {printed(m.series)} · {m.reason === "deleted" ? `deleted ${when(m.since)}` : `missing since ${when(m.since)}`} · kept until {new Date(m.until * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
               </small>
             </div>
             <div class="ctl">
@@ -206,27 +205,6 @@
 <style>
   .page {
     padding: 0 0 120px;
-  }
-  /* The heading in a frame, like Settings and library pages. */
-  .top {
-    position: relative;
-    margin: 64px var(--pad) 0;
-    padding: 40px 28px 26px;
-    border: 4px solid var(--panel-line);
-    background: var(--raised);
-  }
-  .top > .caption {
-    position: absolute;
-    left: -4px;
-    top: -4px;
-    max-width: calc(100% + 8px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  h1 {
-    margin: 26px 0 0;
-    font: 400 var(--t-page) / 0.92 var(--display);
-    letter-spacing: 0.01em;
   }
   .body {
     padding: 0 var(--pad);

@@ -1,9 +1,11 @@
 <script lang="ts">
   import { api, duration, type ReadingPeriod, type ReadingStats } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
+  import PageStrip from "$lib/components/PageStrip.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Stars from "$lib/components/Stars.svelte";
   import { countUp } from "$lib/countUp";
+  import { printed } from "$lib/titles";
 
   // What your reading adds up to: recorded from the first sitting on, never guessed before that.
   let data = $state<ReadingStats | null>(null);
@@ -22,6 +24,13 @@
     ["year", "This year"],
     ["all", "All time"],
   ];
+  // "All time" only once it says something this year doesn't.
+  const periods = $derived.by(() => {
+    if (!data) return [];
+    const { year, all } = data;
+    const same = year.pages === all.pages && year.seconds === all.seconds && year.finished === all.finished;
+    return same ? PERIODS.filter(([key]) => key !== "all") : PERIODS;
+  });
   const finishedLine = (p: ReadingPeriod) => (p.finished ? `${p.finished} finished` : "");
   const peak = $derived(Math.max(1, ...(data?.weeks.map(([, n]) => n) ?? [1])));
   // A week's Monday as a short date: "Oct 26".
@@ -35,10 +44,7 @@
 
 {#if data}
   <div class="page">
-    <header class="top">
-      <div class="caption">{since ? `Recorded since ${since}` : "Nothing recorded yet"}</div>
-      <h1>Your reading</h1>
-    </header>
+    <PageStrip title="Your reading" note={since ? `Recorded since ${since}` : "Nothing recorded yet"} />
 
     <div class="body">
 
@@ -47,18 +53,18 @@
     {:else}
       <!-- Pages read, and the time and finished books behind them. -->
       <section class="tilebox">
-        <div class="tiles">
-          {#each PERIODS as [key, label] (key)}
+        <div class="tiles" class:five={periods.length === 4}>
+          {#each periods as [key, label] (key)}
             {@const p = data[key]}
             <div class="tile">
-              <div class="label">{label}</div>
+              <div class="caption">{label}</div>
               <div class="big" use:countUp={p.pages}>{p.pages.toLocaleString()}</div>
               <div class="unit">pages</div>
               <div class="fine dim">{duration(p.seconds)}{#if finishedLine(p)}&ensp;·&ensp;{finishedLine(p)}{/if}</div>
             </div>
           {/each}
           <div class="tile">
-            <div class="label">Streak</div>
+            <div class="caption">Streak</div>
             <div class="big" use:countUp={data.streak}>{data.streak}</div>
             <div class="unit">{data.streak === 1 ? "day" : "days"} in a row</div>
             <div class="fine dim">best {data.bestStreak}</div>
@@ -86,7 +92,7 @@
             {#each data.series as s (s.seriesId)}
               <button class="pick" onclick={() => s.seriesId && nav.go({ name: "series", id: s.seriesId })}>
                 <Cover id={s.coverId} width={104} pages={null} />
-                <span class="cap">{s.name}</span>
+                <span class="cap">{printed(s.name)}</span>
                 <span class="fine dim">{s.pages.toLocaleString()} pages</span>
               </button>
             {/each}
@@ -139,9 +145,9 @@
           <h2>Finished</h2>
           <div class="row">
             {#each data.finished as c (c.id)}
-              <button class="pick" title="{c.seriesName.trim()} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })} ondblclick={() => openReader(c.id)}>
+              <button class="pick" title="{printed(c.seriesName)} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })} ondblclick={() => openReader(c.id)}>
                 <Cover id={c.id} ratio={c.coverRatio} width={84} pages={c.numPages} />
-                <span class="cap">{c.seriesName.trim()}</span>
+                <span class="cap">{printed(c.seriesName)}</span>
                 <span class="fine dim">{c.label}</span>
               </button>
             {/each}
@@ -159,30 +165,6 @@
     isolation: isolate;
     padding: 0 0 140px;
   }
-  /* The heading in a frame, like Settings and library pages. */
-  .top {
-    position: relative;
-    margin: 64px var(--pad) 0;
-    padding: 40px 28px 26px;
-    border: 4px solid var(--panel-line);
-    background: var(--raised);
-  }
-  .top > .caption {
-    position: absolute;
-    left: -4px;
-    top: -4px;
-    max-width: calc(100% + 8px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  h1 {
-    margin-top: 26px;
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: var(--t-page);
-    line-height: 0.92;
-    letter-spacing: 0.01em;
-  }
   .body {
     padding: 0 var(--pad);
   }
@@ -192,7 +174,7 @@
     max-width: 56ch;
   }
   section {
-    margin-top: 56px;
+    margin-top: 44px;
   }
   /* Section titles: the title font, as on Home. */
   h2 {
@@ -209,38 +191,48 @@
   }
   .tiles {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 14px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 20px;
   }
-  /* Too narrow for five across: three and two, so the words and numbers keep their one line. */
-  @container (max-width: 760px) {
+  .tiles.five {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  /* Too narrow for one row, so the words and numbers keep their one line. */
+  @container (max-width: 860px) {
     .tiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .tiles.five {
       grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
+  /* A comic panel, its caption box along the top, as Home's library panels are. */
   .tile {
     container-type: inline-size;
-    padding: 18px 20px;
-    border-radius: var(--r-lg);
-    background: rgb(var(--fg) / 0.035);
-    border: 1px solid rgb(var(--fg) / 0.05);
+    padding: 0 18px 16px;
+    border: 4px solid var(--panel-line);
+    background: var(--raised);
   }
-  .label {
-    font-size: var(--u-fine);
-    color: var(--text-2);
+  .tile > .caption {
+    width: auto;
+    margin: -4px -22px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .big {
-    margin-top: 10px;
+    margin: 18px 0 0 -2px;
     font-family: var(--display);
-    /* Shrinks with its card, so a long number never spills out. */
-    font-size: min(var(--t-big), 45cqi);
+    /* Shrinks with its panel, so a long number never spills out. */
+    font-size: min(76px, 36cqi);
     line-height: 0.94;
     letter-spacing: 0.015em;
   }
   .unit {
-    margin: 2px 0 10px;
+    margin: 4px 0 6px;
+  }
+  .tile .dim {
     color: var(--text-2);
-    font-size: var(--u-fine);
+    font-size: var(--u-body);
   }
   .weeks {
     height: 180px;
@@ -260,8 +252,7 @@
     display: block;
     width: 100%;
     min-height: 2px;
-    border-radius: var(--r-sm) var(--r-sm) 0 0;
-    background: rgb(var(--fg) / 0.18);
+    background: rgb(var(--fg) / 0.5);
   }
   .week i.now {
     background: var(--text);
