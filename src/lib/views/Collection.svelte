@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { addMenu } from "$lib/add.svelte";
   import { libraryMenu, noteLibrary, seriesMenu } from "$lib/manage.svelte";
-  import { api, listText, plainText, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
+  import { api, howFar, listText, plainText, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
   import {
     computeHeaderPick,
@@ -19,22 +19,22 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look } from "$lib/look.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
+  import { printed } from "$lib/titles";
 
   type Sort = "name" | "read" | "added" | "rating";
-  // Each sort is a symbol; its name is the tooltip.
-  const SORTS: { key: Sort; title: string; icon: IconName | null }[] = [
-    { key: "name", title: "A to Z", icon: null },
-    { key: "read", title: "Recently read", icon: "clock" },
-    { key: "added", title: "Recently added", icon: "arrived" },
-    { key: "rating", title: "Your best rated", icon: "star" },
+  const SORTS: { key: Sort; name: string; title: string; icon: IconName | null }[] = [
+    { key: "name", name: "A to Z", title: "In order of name", icon: null },
+    { key: "read", name: "Last read", title: "Recently read first", icon: "clock" },
+    { key: "added", name: "Added", title: "Recently added first", icon: "arrived" },
+    { key: "rating", name: "My rating", title: "Your best rated first", icon: "star" },
   ];
 
   // Which series to show, besides all of them. Pressing the one that's on goes back to all.
   type Show = "unread" | "reading" | "liked";
-  const SHOWS: { key: Show; title: string; icon: IconName }[] = [
-    { key: "unread", title: "Only ones with books still unread", icon: "unread" },
-    { key: "reading", title: "Only ones you've started and not finished", icon: "reading" },
-    { key: "liked", title: "Only ones you rated 4 stars and up", icon: "starPlus" },
+  const SHOWS: { key: Show; name: string; title: string; icon: IconName }[] = [
+    { key: "unread", name: "Unread", title: "Only ones with books still unread", icon: "unread" },
+    { key: "reading", name: "Reading", title: "Only ones you've started and not finished", icon: "reading" },
+    { key: "liked", name: "Top rated", title: "Only ones you rated 4 stars and up", icon: "starPlus" },
   ];
   const stored = (() => {
     try {
@@ -139,7 +139,7 @@
     if (!q && !showing && !group) return ordered;
     return ordered.filter((s) => {
       if (group && s.group !== group && !s.group?.startsWith(group + "/")) return false;
-      if (q && !s.name.toLowerCase().includes(q)) return false;
+      if (q && !`${s.name} ${printed(s.name)}`.toLowerCase().includes(q)) return false;
       if (showing === "unread") return unfinished(s);
       if (showing === "reading") return started(s);
       if (showing === "liked") return (s.stars ?? 0) >= 4;
@@ -149,17 +149,11 @@
   const drawn = $derived(whole ? shown : shown.slice(0, FIRST));
   const total = $derived(data?.series.reduce((n, s) => n + s.count, 0) ?? 0);
 
-  function status(s: SeriesSummary) {
-    if (s.readCount === s.count) return "Read";
-    if (s.inProgress) return "Reading";
-    return `${s.count} ${unitWord(s.isManga, s.count)}`;
-  }
-
   function open(e: MouseEvent, s: SeriesSummary) {
     nav.go({ name: "series", id: s.id });
   }
 
-  // The grid's caption box: what's shown, in what order.
+  // The grid's title: what's shown, in what order.
   const section = $derived.by(() => {
     if (filter.trim()) return `Matching “${filter.trim()}”`;
     const order = { name: "A to Z", read: "recently read", added: "recently added", rating: "best rated first" }[sort];
@@ -200,7 +194,7 @@
       <Cover id={s.coverId} ratio={s.coverRatio} {width} />
     </button>
     <div class="fbody">
-      <button class="fname" onclick={(e) => open(e, s)}>{s.name}</button>
+      <button class="fname" onclick={(e) => open(e, s)}>{printed(s.name)}</button>
       <div class="fmeta">{credits(v)}{credits(v) ? " · " : ""}{s.count} {unitWord(s.isManga, s.count)}</div>
       {#if blurb(v, 260)}<p class="fsyn">{blurb(v, width > 200 ? 300 : 190)}</p>{/if}
       {#if next.book}
@@ -237,38 +231,42 @@
       <LetterHeadline text={data.name} covers={letterCovers} />
     {/if}
   </div>
-  <div class="head">
-    <div class="tools" class:gone={!data.series.length}>
-      <label class="filter findbar" title="Filter">
-        <Icon name="search" size={15} />
-        <input placeholder="" bind:value={filter} spellcheck="false" aria-label="Filter" />
-      </label>
-      <div class="sorts">
-        {#each SHOWS as s (s.key)}
-          <button class="ico" class:on={showing === s.key} title={s.title} aria-label={s.title} aria-pressed={showing === s.key} onclick={() => (showing = showing === s.key ? null : s.key)}>
-            <Icon name={s.icon} size={16} />
-          </button>
-        {/each}
-      </div>
-      <div class="sorts">
-        {#each SORTS as s (s.key)}
-          <button class="ico" class:on={sort === s.key} title={s.title} aria-label={s.title} onclick={() => (sort = s.key)}>
-            {#if s.icon}<Icon name={s.icon} size={16} />{:else}<span class="az fine">A–Z</span>{/if}
-          </button>
-        {/each}
+  <div class="toolbar">
+    {#if data.series.length && !few}<h2 class="section-title">{section}</h2>{/if}
+    <div class="tools">
+      {#if data.series.length}
+        <label class="findbar" title="Filter">
+          <Icon name="search" size={15} />
+          <input placeholder="Filter" bind:value={filter} spellcheck="false" aria-label="Filter" />
+        </label>
+        <div class="group" role="group" aria-label="Show only">
+          {#each SHOWS as s (s.key)}
+            <button class="ico named" class:on={showing === s.key} title={s.title} aria-pressed={showing === s.key} onclick={() => (showing = showing === s.key ? null : s.key)}>
+              <Icon name={s.icon} size={16} /><span class="name">{s.name}</span>
+            </button>
+          {/each}
+        </div>
+        <div class="group" role="group" aria-label="Sort by">
+          {#each SORTS as s (s.key)}
+            <button class="ico named" class:on={sort === s.key} title={s.title} aria-pressed={sort === s.key} onclick={() => (sort = s.key)}>
+              {#if s.icon}<Icon name={s.icon} size={16} />{:else}<span class="az" aria-hidden="true">AZ</span>{/if}<span class="name">{s.name}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+      <div class="group">
+        <button class="ico named pc-only" title="Add a series" onclick={(e) => addMenu(e, { collection: data!.id, title: data!.name })}>
+          <Icon name="plus" size={16} /><span class="name">Add</span>
+        </button>
+        <button
+          class="ico named"
+          title="More"
+          onclick={(e) => libraryMenu(e, { id: data!.id, name: data!.name, seriesCount: data!.series.length, comicCount: total, reading: lib.collections.find((c) => c.id === data!.id)?.reading }, true)}
+        >
+          <Icon name="more" size={16} /><span class="name">More</span>
+        </button>
       </div>
     </div>
-    <button class="ico add pc-only" title="Add a series" aria-label="Add a series" onclick={(e) => addMenu(e, { collection: data!.id, title: data!.name })}>
-      <Icon name="plus" size={18} />
-    </button>
-    <button
-      class="ico add"
-      title="More"
-      aria-label="More"
-      onclick={(e) => libraryMenu(e, { id: data!.id, name: data!.name, seriesCount: data!.series.length, comicCount: total, reading: lib.collections.find((c) => c.id === data!.id)?.reading }, true)}
-    >
-      <Icon name="more" size={18} />
-    </button>
   </div>
 
   {#if groups.length}
@@ -281,7 +279,7 @@
     </label>
   {/if}
   {#if !data.series.length}
-    <p class="empty">Press + to add a series, or drag comics anywhere in this window. Their covers will fill these letters.</p>
+    <p class="empty">Press Add to add a series, or drag comics anywhere in this window. Their covers will fill these letters.</p>
   {:else if few && !beside}
     <div class="features" class:pair={features.length === 2}>
       {#each features as v, i (v.id)}{@render feature(v, data.series[i], features.length === 1 ? 230 : 170)}{/each}
@@ -289,7 +287,6 @@
   {:else if few}
     <!-- The one series is beside the headline already. -->
   {:else if shown.length}
-    <div class="caption section">{section}</div>
     <div class="grid">
       {#each drawn as s (s.id)}
         <SeriesTile
@@ -297,8 +294,8 @@
           ratio={s.coverRatio}
           books={s.count}
           read={s.readCount}
-          name={s.name}
-          detail={status(s)}
+          name={printed(s.name)}
+          detail={howFar(s)}
           stars={s.stars}
           ribbon={s.wanted}
           onclick={(e) => open(e, s)}
@@ -337,15 +334,6 @@
     left: -4px;
     top: -4px;
     z-index: 2;
-  }
-  .caption.section {
-    margin: 40px var(--pad) 0;
-  }
-  .head {
-    padding: 18px var(--pad) 0;
-    display: flex;
-    align-items: center;
-    gap: 40px;
   }
 
   /* One or two series: each told properly, cover beside its details. */
@@ -399,7 +387,7 @@
     display: flex;
     gap: 12px;
     align-items: center;
-    margin: 0 var(--pad) 18px;
+    margin: 18px var(--pad) 0;
     font-size: var(--u-fine);
     color: var(--text-2);
   }
@@ -411,42 +399,8 @@
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
   }
-  .tools {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 28px;
-    padding-bottom: 10px;
-  }
-  .tools.gone {
-    visibility: hidden;
-  }
-  /* Beside the filter and sorts, and still here on a collection with nothing in it. */
-  .add {
-    flex: none;
-    margin: 0 0 10px -32px;
-  }
-  .sorts {
-    display: flex;
-    gap: 2px;
-  }
-  .sorts .ico {
-    color: var(--text-3);
-  }
-  .sorts .ico.on {
-    color: var(--text);
-    background: rgb(var(--fg) / 0.08);
-  }
-  .az {
-    font-size: 12px;
-  }
-  .filter input {
-    width: 150px;
-    padding: 6px 0;
-  }
-
   .grid {
-    padding: 36px var(--pad) 0;
+    padding: 40px var(--pad) 0;
   }
   /* Covers arrive in reading order when the page opens, the first dozen a little apart. Only the
      first screenful moves: animating every cover of a big library at once made opening it stutter. */
@@ -494,19 +448,13 @@
     isolation: isolate;
   }
   .empty {
-    padding: 72px var(--pad);
+    padding: 28px var(--pad) 72px;
   }
   .foot {
     height: 140px;
   }
-  /* A phone: one series to a row, and the filter and sorts close in. */
+  /* A phone: one series to a row, and with less room round it. */
   @media (max-width: 700px) {
-    .head {
-      gap: 14px;
-    }
-    .tools {
-      gap: 10px;
-    }
     .features,
     .features.pair {
       grid-template-columns: 1fr;

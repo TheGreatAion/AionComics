@@ -1,6 +1,6 @@
 <script lang="ts">
   // A series (or one book) in a grid of covers: its cover, a run of books standing as a small pile
-  // behind it, a slim gray bar that fills in as you read, and its name. A ribbon on the cover says
+  // behind it, a slim bar that fills in once you start reading, and its name. A ribbon on the cover says
   // it's on your Want to read list.
   import Cover from "./Cover.svelte";
 
@@ -46,7 +46,7 @@
       </svg>
     {/if}
   </span>
-  <span class="mark" title={read ? `${read} of ${books} read` : undefined}>
+  <span class="mark" class:blank={!read} title={read ? `${read} of ${books} read` : undefined}>
     {#if read > 0}<i style:width="{(read / books) * 100}%"></i>{/if}
   </span>
   <span class="cap">
@@ -137,6 +137,9 @@
     background: var(--track);
     overflow: hidden;
   }
+  .mark.blank {
+    background: none;
+  }
   .mark i {
     position: absolute;
     inset: 0 auto 0 0;
@@ -154,18 +157,15 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     font-size: var(--u-body);
+    font-weight: 500;
     line-height: 1.3;
-    color: var(--cap);
-    transition: color var(--normal);
-  }
-  .tile:hover .name {
     color: var(--text);
   }
   .detail {
     display: block;
     margin-top: 3px;
     font-size: 12px;
-    color: var(--text-3);
+    color: var(--text-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

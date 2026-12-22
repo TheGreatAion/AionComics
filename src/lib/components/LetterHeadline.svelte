@@ -325,8 +325,8 @@
   }
   .outline {
     fill: none;
-    stroke: var(--track);
-    stroke-width: 2;
+    stroke: var(--field-edge);
+    stroke-width: 3;
   }
   .aside {
     flex: none;

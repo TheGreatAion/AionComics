@@ -176,10 +176,11 @@
   --t-hero: 112px;
   /* A page's own name at its top, smaller on a narrow window. */
   --t-page: clamp(64px, 8vw, var(--t-hero));
-  /* Everyday text sizes, in the UI font: four steps across the whole app. */
+  /* Everyday text sizes, in the UI font: four steps across the whole app. The third is for
+     what you sit and read: a story's description, a page's introduction. */
   --u-fine: 12px;
   --u-body: 14px;
-  --u-read: 15px;
+  --u-read: 16px;
   --u-sub: 20px;
   /* Depth: how far a thing stands off the page. A thin ring (0 0 0 1px var(--line)) can go in
      front of any of them as an edge. */
@@ -455,6 +456,60 @@ img {
   white-space: nowrap;
 }
 
+/* The title of a part of a page, in the title font. */
+.section-title {
+  font: 400 var(--t-sec)/1 var(--display);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* Over a grid of covers: what's shown, then the filter, the sorts and what the page can do. */
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 18px;
+  /* Room for a title of two lines, so the covers stay put as it changes. */
+  min-height: 92px;
+  padding: 32px var(--pad) 0;
+}
+.toolbar > .section-title {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin-bottom: 7px;
+  overflow-wrap: anywhere;
+}
+.toolbar > .tools {
+  display: flex;
+  align-items: flex-end;
+  margin-left: auto;
+}
+.toolbar > .tools > .findbar {
+  margin: 0 22px 9px 0;
+}
+.toolbar > .tools > .findbar input {
+  width: 130px;
+  padding: 3px 0;
+}
+.toolbar .group {
+  display: flex;
+}
+.toolbar .group + .group {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.toolbar .ico.named.on {
+  background: rgb(var(--fg) / 0.08);
+}
+/* A to Z has letters where the others have an icon. */
+.toolbar .az {
+  display: block;
+  font-size: var(--u-fine);
+  font-weight: 600;
+  line-height: 16px;
+}
+
 /* Covers picked with the arrow keys (see keynav.ts) scroll clear of the top bar. */
 [data-nav] {
   scroll-margin: 96px 0 40px;
@@ -549,6 +604,23 @@ html.remote .pc-only {
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
     gap: 36px 14px;
+  }
+  .toolbar > .tools {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: 8px 0;
+  }
+  .toolbar > .tools > .findbar {
+    flex: 1 1 100%;
+    margin-right: 0;
+  }
+  .toolbar > .tools > .findbar input {
+    flex: 1;
+  }
+  .toolbar .group + .group {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
   }
 }
 
