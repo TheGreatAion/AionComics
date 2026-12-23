@@ -1943,6 +1943,16 @@ pub fn cached_panels(conn: &Connection, id: i64, page: i64, rtl: bool, version: 
     Ok(st.query_row(params![id, page, rtl, version], |r| r.get(0)).optional()?)
 }
 
+/// The panel model's answer for a page, kept beside the built-in detection's so neither replaces the
+/// other. (Panels are only kept as read left to right, which leaves the table's `rtl` rows free.)
+pub fn model_panels(conn: &Connection, id: i64, page: i64, version: i64) -> Result<Option<String>> {
+    cached_panels(conn, id, page, true, version)
+}
+
+pub fn store_model_panels(conn: &Connection, id: i64, page: i64, version: i64, data: &str) -> Result<()> {
+    store_panels(conn, id, page, true, version, data)
+}
+
 pub fn store_panels(conn: &Connection, id: i64, page: i64, rtl: bool, version: i64, data: &str) -> Result<()> {
     conn.prepare_cached("INSERT OR REPLACE INTO panels(comic_id, page, rtl, version, data) VALUES(?1, ?2, ?3, ?4, ?5)")?
         .execute(params![id, page, rtl, version, data])?;
@@ -2851,6 +2861,17 @@ mod steps {
 
     fn version(conn: &Connection) -> i64 {
         conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn the_models_panels_and_the_built_in_ones_are_both_kept() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        store_model_panels(&conn, 1, 2, 1002, "model").unwrap();
+        store_panels(&conn, 1, 2, false, 14, "built in").unwrap();
+        assert_eq!(model_panels(&conn, 1, 2, 1002).unwrap().as_deref(), Some("model"));
+        assert_eq!(cached_panels(&conn, 1, 2, false, 14).unwrap().as_deref(), Some("built in"));
+        assert_eq!(model_panels(&conn, 1, 2, 1003).unwrap(), None);
     }
 
     #[test]

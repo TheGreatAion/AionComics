@@ -964,11 +964,11 @@ export interface PanelModelStatus {
   installed: boolean;
   workerPresent: boolean;
   provider: string | null;
+  worksAhead: boolean;
   sizeBytes: number;
   downloading: boolean;
   progress: number;
   error: string | null;
-  modelDir: string;
 }
 
 /** Reading from another device, as Settings shows it. */

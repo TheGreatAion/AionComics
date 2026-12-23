@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::panelmodel::{For, ML_PANELS_VERSION};
 use crate::{archive, db, now_ms, panels, Shared, PANELS_VERSION};
 
 /// The pass waits this long after the reader last asked for a page.
@@ -215,13 +216,17 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
             return Ok(false);
         }
         let page = n as i64;
-        let use_ml = state.panel_model.active();
-        let target_ver = if use_ml { crate::panelmodel::ML_PANELS_VERSION } else { PANELS_VERSION };
-        let known = {
+        let model = &state.panel_model;
+        let use_model = if idle { model.active_when_idle() } else { model.active() };
+        let (by_hand, by_model, built_in) = {
             let conn = state.read();
-            db::user_panels(&conn, id, page)?.is_some() || db::cached_panels(&conn, id, page, false, target_ver)?.is_some()
+            (
+                db::user_panels(&conn, id, page)?.is_some(),
+                db::model_panels(&conn, id, page, ML_PANELS_VERSION)?.is_some(),
+                db::cached_panels(&conn, id, page, false, PANELS_VERSION)?.is_some(),
+            )
         };
-        if known {
+        if by_hand || (if use_model { by_model } else { built_in || (idle && by_model) }) {
             continue;
         }
         while now_ms() - state.last_page.load(Ordering::SeqCst) < quiet || state.archives.sched.fg_busy() {
@@ -231,11 +236,13 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
             }
         }
         let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { continue };
-        let (ver, found) = match use_ml.then(|| state.panel_model.detect_for_warm(&bytes)).flatten() {
-            Some(found) => (crate::panelmodel::ML_PANELS_VERSION, found),
-            None => (PANELS_VERSION, panels::detect(&bytes, false)?),
-        };
-        db::store_panels(&state.conn.lock().unwrap(), id, page, false, ver, &serde_json::to_string(&found)?)?;
+        if use_model && let Some(found) = model.detect(&bytes, if idle { For::Idle } else { For::Ahead }) {
+            db::store_model_panels(&state.conn.lock().unwrap(), id, page, ML_PANELS_VERSION, &serde_json::to_string(&found.panels)?)?;
+            model.page_done(id, page);
+        } else if !built_in {
+            let found = panels::detect(&bytes, false)?;
+            db::store_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION, &serde_json::to_string(&found)?)?;
+        }
     }
     Ok(true)
 }

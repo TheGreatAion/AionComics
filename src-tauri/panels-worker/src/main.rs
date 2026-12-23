@@ -2,7 +2,9 @@
 //!
 //! Runs Kilo 89 via dynamically loaded ONNX Runtime (DirectML GPU on Windows, CPU fallback).
 //! Communicates over binary length-prefixed stdin (u32 LE byte length + encoded image bytes;
-//! length 0 = clean shutdown) and newline-delimited JSON on stdout.
+//! length 0 = clean shutdown) and newline-delimited JSON on stdout. "Ready" is only said once a
+//! made-up page has been read correctly, so a graphics driver that gives wrong answers is never used,
+//! and the first real page doesn't pay for setting the graphics card up.
 //!
 //! Running in a separate process isolates GPU driver crashes or OOM from the reader app and
 //! releases 100% of VRAM and RAM immediately when idle.
@@ -35,6 +37,9 @@ struct ReadyMsg {
     provider: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<usize>,
+    /// How long the made-up page took, once set up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
@@ -42,6 +47,9 @@ struct ReadyMsg {
 #[derive(Serialize)]
 struct PageReply {
     ok: bool,
+    /// The picture itself couldn't be read: nothing is wrong with the worker.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unreadable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     boxes: Option<Vec<[f32; 4]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,7 +105,9 @@ fn ort_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{e}")
 }
 
-fn init_session(args: &Args) -> Result<(ort::environment::Environment, Session, &'static str, usize)> {
+type Started = (ort::environment::Environment, Session, &'static str, usize, u64);
+
+fn init_session(args: &Args, pre: &mut Preproc) -> Result<Started> {
     if let Some(parent) = args.ort_dll.parent() {
         set_dll_search_dir(parent);
     }
@@ -110,36 +120,27 @@ fn init_session(args: &Args) -> Result<(ort::environment::Environment, Session, 
     env.set_log_level(ort::logging::LogLevel::Error);
 
     if !args.force_cpu {
-        let dml_res: Result<Session> = (|| {
-            let mut builder = Session::builder(&env)
-                .map_err(ort_err)?
-                .with_optimization_level(GraphOptimizationLevel::Level3)
-                .map_err(ort_err)?
-                .with_memory_pattern(false)
-                .map_err(ort_err)?
-                .with_parallel_execution(false)
-                .map_err(ort_err)?
-                .with_execution_providers([
-                    ep::DirectML::default().with_device_id(0).build().error_on_failure(),
-                ])
-                .map_err(ort_err)?;
-            builder.commit_from_file(&args.model).map_err(ort_err)
-        })();
-        match dml_res {
-            Ok(sess) => {
-                let size = args.size_override.unwrap_or(GPU_SIZE);
-                return Ok((env, sess, "directml", size));
-            }
-            Err(e) => {
-                eprintln!("aion-panels: DirectML init failed, falling back to CPU: {e}");
+        let size = args.size_override.unwrap_or(GPU_SIZE);
+        // The faster card first on a PC with two (a laptop's built-in one is usually listed first).
+        let fast = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance);
+        for card in [fast, ep::DirectML::default().with_device_id(0)] {
+            let started = gpu_session(&env, args, card).and_then(|mut sess| {
+                check(&mut sess, pre, size)?;
+                let t = std::time::Instant::now();
+                check(&mut sess, pre, size)?;
+                Ok((sess, t.elapsed().as_millis() as u64))
+            });
+            match started {
+                Ok((sess, ms)) => return Ok((env, sess, "directml", size, ms)),
+                Err(e) => eprintln!("aion-panels: graphics card not used: {e:#}"),
             }
         }
     }
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 8))
-        .unwrap_or(4);
-    let sess = Session::builder(&env)
+    // Slow work done ahead of the reader: leave the PC to whatever else is going on.
+    lower_priority();
+    let threads = std::thread::available_parallelism().map(|n| (n.get() / 2).clamp(1, 8)).unwrap_or(2);
+    let mut sess = Session::builder(&env)
         .map_err(ort_err)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(ort_err)?
@@ -151,7 +152,60 @@ fn init_session(args: &Args) -> Result<(ort::environment::Environment, Session, 
         .map_err(ort_err)
         .context("failed to load ONNX model on CPU")?;
     let size = args.size_override.unwrap_or(CPU_SIZE);
-    Ok((env, sess, "cpu", size))
+    let t = std::time::Instant::now();
+    check(&mut sess, pre, size)?;
+    Ok((env, sess, "cpu", size, t.elapsed().as_millis() as u64))
+}
+
+fn gpu_session(env: &ort::environment::Environment, args: &Args, card: ep::DirectML) -> Result<Session> {
+    Session::builder(env)
+        .map_err(ort_err)?
+        .with_optimization_level(GraphOptimizationLevel::Level3)
+        .map_err(ort_err)?
+        .with_memory_pattern(false)
+        .map_err(ort_err)?
+        .with_parallel_execution(false)
+        .map_err(ort_err)?
+        .with_execution_providers([card.build().error_on_failure()])
+        .map_err(ort_err)?
+        .commit_from_file(&args.model)
+        .map_err(ort_err)
+}
+
+#[cfg(windows)]
+fn lower_priority() {
+    use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass};
+    unsafe {
+        SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    }
+}
+
+#[cfg(not(windows))]
+fn lower_priority() {}
+
+/// The made-up page's panels: two rows of two, the split in a different place in each.
+const CHECK_PANELS: [[f32; 4]; 4] = [[0.06, 0.05, 0.50, 0.42], [0.60, 0.05, 0.34, 0.42], [0.06, 0.51, 0.34, 0.44], [0.44, 0.51, 0.50, 0.44]];
+
+/// Read a made-up page and make sure its four panels are found where they are.
+fn check(sess: &mut Session, pre: &mut Preproc, size: usize) -> Result<()> {
+    let (w, h) = (768u32, 1152u32);
+    let page = RgbImage::from_fn(w, h, |x, y| {
+        let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
+        for (i, [px, py, pw, ph]) in CHECK_PANELS.iter().enumerate() {
+            let (a, b) = ((u - px) * w as f32, (v - py) * h as f32);
+            let (c, d) = (pw * w as f32 - a, ph * h as f32 - b);
+            let edge = a.min(b).min(c).min(d);
+            if edge >= 0.0 {
+                let tone = 90 + 35 * i as u8;
+                return image::Rgb(if edge < 4.0 { [0, 0, 0] } else { [tone, 255 - tone, 150] });
+            }
+        }
+        image::Rgb([255, 255, 255])
+    });
+    let found = infer_page(sess, pre, &page, size)?;
+    let right = found.len() == CHECK_PANELS.len() && CHECK_PANELS.iter().all(|p| found.iter().any(|f| iou(p, f) > 0.8));
+    anyhow::ensure!(right, "wrong answer on the check page: {found:?}");
+    Ok(())
 }
 
 /// Fast RGB8 image decoding: uses SIMD zune-jpeg for JPEGs, falling back to `image` for PNG/WebP/GIF.
@@ -198,6 +252,58 @@ fn bucket_hw(h: usize, w: usize, base_size: usize) -> (usize, usize) {
     }
 }
 
+/// Which source pixels make up each output pixel, and how much of each.
+fn area_weights(src: usize, dst: usize) -> Vec<(usize, Vec<f32>)> {
+    let scale = src as f64 / dst as f64;
+    (0..dst)
+        .map(|d| {
+            let (from, to) = (d as f64 * scale, ((d + 1) as f64 * scale).min(src as f64));
+            let first = (from + 1e-3) as usize;
+            let last = ((to - 1e-3).ceil() as usize).clamp(first + 1, src);
+            let part = |s: usize| ((to.min((s + 1) as f64) - from.max(s as f64)) / (to - from)) as f32;
+            (first, (first..last).map(part).collect())
+        })
+        .collect()
+}
+
+/// Shrink by averaging the exact area each output pixel covers, as the model's training pages were
+/// (OpenCV's INTER_AREA). The resizer's box filter picks whole pixels instead, which costs panels.
+fn shrink(img: &RgbImage, dst_w: usize, dst_h: usize) -> Vec<u8> {
+    let (src_w, src) = (img.width() as usize, img.as_raw());
+    let (across, down) = (area_weights(src_w, dst_w), area_weights(img.height() as usize, dst_h));
+    let mut out = vec![0u8; dst_w * dst_h * 3];
+    let rows = dst_h.div_ceil(4);
+    std::thread::scope(|s| {
+        for (out, down) in out.chunks_mut(rows * dst_w * 3).zip(down.chunks(rows)) {
+            let across = &across;
+            s.spawn(move || {
+                let mut sum = vec![0f32; src_w * 3];
+                for (out, (y0, ys)) in out.chunks_exact_mut(dst_w * 3).zip(down) {
+                    sum.fill(0.0);
+                    for (i, wy) in ys.iter().enumerate() {
+                        let row = &src[(y0 + i) * src_w * 3..][..src_w * 3];
+                        for (s, &p) in sum.iter_mut().zip(row) {
+                            *s += p as f32 * wy;
+                        }
+                    }
+                    for (px, (x0, xs)) in out.chunks_exact_mut(3).zip(across) {
+                        let mut v = [0f32; 3];
+                        for (p, wx) in sum[x0 * 3..].chunks_exact(3).zip(xs) {
+                            v[0] += p[0] * wx;
+                            v[1] += p[1] * wx;
+                            v[2] += p[2] * wx;
+                        }
+                        for c in 0..3 {
+                            px[c] = v[c].round_ties_even() as u8;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    out
+}
+
 struct Preproc {
     lut_r: [f32; 256],
     lut_g: [f32; 256],
@@ -233,6 +339,8 @@ impl Preproc {
 
         let resized_buf = if dst_w == src_w && dst_h == src_h {
             img.as_raw().clone()
+        } else if scale < 1.0 {
+            shrink(img, dst_w, dst_h)
         } else {
             let src_view = fir::images::ImageRef::new(
                 src_w as u32,
@@ -241,11 +349,7 @@ impl Preproc {
                 fir::PixelType::U8x3,
             )?;
             let mut dst_img = fir::images::Image::new(dst_w as u32, dst_h as u32, fir::PixelType::U8x3);
-            let alg = if scale < 1.0 {
-                fir::ResizeAlg::Convolution(fir::FilterType::Box)
-            } else {
-                fir::ResizeAlg::Convolution(fir::FilterType::Bilinear)
-            };
+            let alg = fir::ResizeAlg::Convolution(fir::FilterType::Bilinear);
             self.resizer.resize(&src_view, &mut dst_img, &fir::ResizeOptions::new().resize_alg(alg))?;
             dst_img.into_vec()
         };
@@ -333,14 +437,15 @@ fn postprocess(scores: &[f32], boxes: &[f32]) -> Vec<[f32; 4]> {
     kept
 }
 
-fn infer_page(sess: &mut Session, pre: &mut Preproc, bytes: &[u8], target_size: usize) -> Result<Vec<[f32; 4]>> {
-    let img = decode_rgb8(bytes)?;
-    let (chw, h_pad, w_pad, vh, vw) = pre.fit_page(&img, target_size)?;
+fn infer_page(sess: &mut Session, pre: &mut Preproc, img: &RgbImage, target_size: usize) -> Result<Vec<[f32; 4]>> {
+    let (chw, h_pad, w_pad, vh, vw) = pre.fit_page(img, target_size)?;
     let img_tensor = Tensor::from_array(([1usize, 3, h_pad, w_pad], chw))?;
     let vhw_tensor = Tensor::from_array(([2usize], vec![vh, vw]))?;
     let outputs = sess.run(ort::inputs!["image" => img_tensor, "valid_hw" => vhw_tensor])?;
     let (_, scores) = outputs["scores"].try_extract_tensor::<f32>()?;
     let (_, boxes) = outputs["boxes"].try_extract_tensor::<f32>()?;
+    // Broken numbers would read as "no panels", which means a whole-page picture.
+    anyhow::ensure!(scores.iter().chain(boxes).all(|v| v.is_finite()), "the model gave broken numbers");
     Ok(postprocess(scores, boxes))
 }
 
@@ -358,18 +463,19 @@ fn main() {
         Err(e) => {
             let _ = write_json_line(
                 &mut stdout,
-                &ReadyMsg { ready: false, provider: None, size: None, error: Some(e.to_string()) },
+                &ReadyMsg { ready: false, provider: None, size: None, ms: None, error: Some(e.to_string()) },
             );
             std::process::exit(2);
         }
     };
 
-    let (_env, mut sess, provider, target_size) = match init_session(&args) {
+    let mut pre = Preproc::new();
+    let (_env, mut sess, provider, target_size, ms) = match init_session(&args, &mut pre) {
         Ok(v) => v,
         Err(e) => {
             let _ = write_json_line(
                 &mut stdout,
-                &ReadyMsg { ready: false, provider: None, size: None, error: Some(format!("{e:#}")) },
+                &ReadyMsg { ready: false, provider: None, size: None, ms: None, error: Some(format!("{e:#}")) },
             );
             std::process::exit(1);
         }
@@ -377,7 +483,7 @@ fn main() {
 
     if write_json_line(
         &mut stdout,
-        &ReadyMsg { ready: true, provider: Some(provider), size: Some(target_size), error: None },
+        &ReadyMsg { ready: true, provider: Some(provider), size: Some(target_size), ms: Some(ms), error: None },
     )
     .is_err()
     {
@@ -385,7 +491,6 @@ fn main() {
     }
 
     let mut stdin = BufReader::new(io::stdin().lock());
-    let mut pre = Preproc::new();
     let mut len_buf = [0u8; 4];
     let mut img_buf = Vec::new();
 
@@ -397,23 +502,45 @@ fn main() {
         if len == 0 {
             break;
         }
-        if len > 128 * 1024 * 1024 {
-            let _ = write_json_line(
-                &mut stdout,
-                &PageReply { ok: false, boxes: None, error: Some("page too large".into()) },
-            );
-            break;
-        }
         img_buf.resize(len, 0);
         if stdin.read_exact(&mut img_buf).is_err() {
             break;
         }
-        let reply = match infer_page(&mut sess, &mut pre, &img_buf, target_size) {
-            Ok(boxes) => PageReply { ok: true, boxes: Some(boxes), error: None },
-            Err(e) => PageReply { ok: false, boxes: None, error: Some(format!("{e:#}")) },
+        let failed = |unreadable, e: anyhow::Error| PageReply { ok: false, unreadable, boxes: None, error: Some(format!("{e:#}")) };
+        let reply = match decode_rgb8(&img_buf) {
+            Err(e) => failed(true, e),
+            Ok(img) => match infer_page(&mut sess, &mut pre, &img, target_size) {
+                Ok(boxes) => PageReply { ok: true, unreadable: false, boxes: Some(boxes), error: None },
+                Err(e) => failed(false, e),
+            },
         };
         if write_json_line(&mut stdout, &reply).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrinking_averages_the_exact_area() {
+        // 5 pixels into 2: each takes two and a half.
+        let img = RgbImage::from_fn(5, 5, |x, _| image::Rgb([(x * 10) as u8, 0, 200]));
+        let out = shrink(&img, 2, 2);
+        // (0 + 10 + 20/2) / 2.5 = 8 and (20/2 + 30 + 40) / 2.5 = 32
+        assert_eq!(out, [8, 0, 200, 32, 0, 200, 8, 0, 200, 32, 0, 200]);
+        for (src, dst) in [(3000, 1536), (1537, 1536), (11800, 1536), (1536, 512)] {
+            for (first, w) in area_weights(src, dst) {
+                assert!(first + w.len() <= src && (w.iter().sum::<f32>() - 1.0).abs() < 1e-3, "{src} to {dst}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_box_over_most_of_the_page_means_no_panels() {
+        assert!(postprocess(&[0.9], &[0.5, 0.5, 0.9, 0.9]).is_empty());
+        assert_eq!(postprocess(&[0.9, 0.8, 0.2], &[0.25, 0.5, 0.4, 0.9, 0.75, 0.5, 0.4, 0.9, 0.5, 0.5, 0.3, 0.3]).len(), 2);
     }
 }
