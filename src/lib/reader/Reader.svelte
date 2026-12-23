@@ -545,7 +545,7 @@
   style:--leave="{leaveMs}ms"
   style:--reader-bg={readerBg}
   style:--page-filter={pageFilter()}
-  onmousemove={(e) => bars(!!(e.target as Element).closest?.(".toolbar.shown, .bottom.shown"))}
+  onmousemove={(e) => bars(!!(e.target as Element).closest?.(".readbar.shown, .bottom.shown"))}
   oncontextmenu={openMenu}
   role="presentation"
 >
@@ -662,7 +662,7 @@
 
     <!-- The top strip drags the window; the tools hang from its middle in one solid tab. -->
     <header
-      class="toolbar"
+      class="readbar"
       class:shown={showChrome}
       data-tauri-drag-region
       role="toolbar"
@@ -859,7 +859,7 @@
 
   /* The tools hang from the top edge and the page ticks rise from the bottom one, with no bar
      across the page. */
-  .toolbar,
+  .readbar,
   .bottom {
     position: absolute;
     z-index: var(--rz-bars);
@@ -869,7 +869,7 @@
       opacity 0.35s,
       transform 0.45s var(--ease);
   }
-  .toolbar.shown,
+  .readbar.shown,
   .bottom.shown {
     opacity: 1;
     transform: none;
@@ -888,7 +888,7 @@
     box-shadow: var(--glass-edge), var(--shadow-small);
   }
   /* A full-width strip, so the window drags from anywhere along the top; only the tab shows. */
-  .toolbar {
+  .readbar {
     top: 0;
     left: 0;
     right: 0;
@@ -1284,7 +1284,7 @@
   }
   /* A medium window: keep every tool visible by collapsing labels to icons (tooltips stay). */
   @media (max-width: 1120px) {
-    .toolbar,
+    .readbar,
     .tab,
     .win {
       height: 44px;
