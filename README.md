@@ -15,6 +15,8 @@
 
 AionComics looks at the page, works out where each panel is and what order they go in, then takes you through them one at a time. It works on the files you already have, no special edition needed. If it gets one wrong, press **E** and fix the boxes on the page.
 
+[How Advanced Guided View finds panels and how it compares with five public models](docs/advanced-guided-view.md)
+
 <img src="docs/images/guided-view.webp" width="100%" alt="A comic page with its six panels numbered, then the camera moving from one panel to the next">
 
 ## Every library makes its own title
@@ -254,7 +256,9 @@ Guided View steps through a page one panel at a time.
 
 When a page comes out wrong, press **E** to fix it: drag boxes to move or resize them, drag on the art to add one, cut a panel in two (S), merge the picked ones (M), right-click or Delete to remove one, and use *Set reading order* to renumber. Your fixes are saved per page and always win over what was found; *Start over* goes back to the panels AionComics found.
 
-How panels are found (`src-tauri/src/panels.rs`, `frames.rs`), in three passes:
+With **Advanced Guided View** on, [Kilo 89](docs/advanced-guided-view.md) finds the panels on your PC. The Windows installer includes it. You can turn it on in *Settings › Guided View*.
+
+Standard Guided View looks for panels in three passes.
 
 1. **Gutters.** The gutter color is flood-filled in from the page edge, and each enclosed region is a panel. A splitting pass then cuts regions that are really several panels along straight or slanted gutters (ones with paper running between ruled borders, so hair or speed lines don't count). Slanted panels also get their real outline, and Guided View dims everything outside it, so a neighbor sharing a diagonal gutter stays dark.
 2. **Lines.** When the art runs off the page's edges (no gutter around the panels to flood from), the page is cut along straight light or dark lines instead: white gutters, dark gutters, and the black rules modern pages butt panels against.
