@@ -7,7 +7,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build && node scripts/build-thumb.mjs",
+    "beforeBuildCommand": "npm run build && node scripts/build-thumb.mjs && node scripts/build-panels-worker.mjs",
     "frontendDist": "../build"
   },
   "app": {
@@ -44,7 +44,8 @@
       { "ext": ["cbz", "cbr", "cb7"], "name": "Comic book", "description": "Comic book archive", "role": "Viewer" }
     ],
     "resources": {
-      "gen/thumb/": ""
+      "gen/thumb/": "",
+      "gen/panels/": ""
     },
     "windows": {
       "nsis": {

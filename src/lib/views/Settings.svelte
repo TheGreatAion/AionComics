@@ -7,7 +7,8 @@
   import { saveBackupPreferences } from "$lib/backupPreferences";
   import { exportBackup, chooseBackup } from "$lib/backups";
   import type { BackupDestination } from "$lib/api";
-  import { api, type Backup, type ComicCard, type CvStatus, type Options, type RemoteStatus, type Settings } from "$lib/api";
+  import { api, type Backup, type ComicCard, type CvStatus, type Options, type PanelModelStatus, type RemoteStatus, type Settings } from "$lib/api";
+  import { forget as forgetPanels } from "$lib/reader/panelCache";
   import { files } from "$lib/files.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import PageStrip from "$lib/components/PageStrip.svelte";
@@ -46,6 +47,90 @@
   let version = $state("");
   // Books taken off Continue reading, to put back.
   let taken = $state<ComicCard[]>([]);
+  // Optional local panel detection model (Kilo 89).
+  let pm = $state<PanelModelStatus | null>(null);
+  let pmBusy = $state(false);
+  let pmError = $state("");
+
+  $effect(() => {
+    if (shown !== "guided") return;
+    api.panelModelStatus().then((v) => (pm = v)).catch(() => {});
+    const sub = listen<PanelModelStatus>("panel-model-changed", (e) => {
+      pm = e.payload;
+      if (e.payload.error) pmError = e.payload.error;
+    });
+    return () => { void sub.then((off) => off()); };
+  });
+
+  async function togglePanelModel(on: boolean) {
+    if (pmBusy) return;
+    pmBusy = true;
+    pmError = "";
+    try {
+      pm = await api.setPanelModelEnabled(on);
+      forgetPanels();
+    } catch (e) {
+      pmError = String(e);
+    } finally {
+      pmBusy = false;
+    }
+  }
+
+  async function downloadPanelModel() {
+    if (pmBusy) return;
+    pmError = "";
+    try {
+      pm = await api.downloadPanelModel();
+    } catch (e) {
+      pmError = String(e);
+    }
+  }
+
+  async function installPanelModelFile() {
+    if (pmBusy) return;
+    const picked = await open({
+      title: "Choose panel model pack or file",
+      filters: [{ name: "Panel model", extensions: ["zip", "onnx"] }],
+    });
+    if (!picked || typeof picked !== "string") return;
+    pmBusy = true;
+    pmError = "";
+    try {
+      pm = await api.installPanelModel(picked);
+      forgetPanels();
+    } catch (e) {
+      pmError = String(e);
+    } finally {
+      pmBusy = false;
+    }
+  }
+
+  async function removePanelModel() {
+    if (pmBusy) return;
+    pmBusy = true;
+    pmError = "";
+    try {
+      pm = await api.removePanelModel();
+      forgetPanels();
+    } catch (e) {
+      pmError = String(e);
+    } finally {
+      pmBusy = false;
+    }
+  }
+
+  const pmLine = $derived.by(() => {
+    if (!pm) return "Uses a local model on your PC to find panels on complex layouts";
+    if (pm.downloading) return `Downloading model pack (${Math.round(pm.progress * 100)}%)…`;
+    if (!pm.installed) return "Optional local model for complex layouts (~41 MB download, runs on your PC)";
+    const hw = pm.provider === "directml"
+      ? "Using graphics card"
+      : pm.provider === "cpu"
+        ? "Using processor (works ahead while you read)"
+        : "Ready on this PC";
+    const size = pm.sizeBytes ? ` · ${bytes(pm.sizeBytes)} on disk` : "";
+    return `${pm.enabled ? hw : "Off"}${size}`;
+  });
 
   $effect(() => {
     void lib.version;
@@ -485,6 +570,35 @@
               <div class="lbl">Read tall panels in parts<small>Top to bottom, closer up</small></div>
               {@render toggle(prefs.guidedParts, () => set("guidedParts", !prefs.guidedParts), "Read tall panels in parts")}
             </div>
+            {#if pm}
+              <div class="row">
+                <div class="lbl">
+                  Better panel detection
+                  <small>{pmLine}</small>
+                </div>
+                {#if pm.downloading}
+                  <button class="link" onclick={() => api.cancelPanelModelDownload()}>Cancel</button>
+                {:else if pm.installed}
+                  <div class="pm-ctl">
+                    <button class="link" disabled={pmBusy} onclick={removePanelModel}>Remove</button>
+                    {@render toggle(pm.enabled, () => togglePanelModel(!pm!.enabled), "Better panel detection")}
+                  </div>
+                {:else}
+                  <div class="pm-ctl">
+                    <button class="link" disabled={pmBusy} onclick={installPanelModelFile}>From file…</button>
+                    <button disabled={pmBusy} onclick={downloadPanelModel}>Download</button>
+                  </div>
+                {/if}
+              </div>
+              {#if pm.downloading}
+                <div class="meter">
+                  <div class="bar"><i style:width="{Math.round(pm.progress * 100)}%"></i></div>
+                </div>
+              {/if}
+              {#if pmError || pm.error}
+                <p class="err"><Icon name="alert" size={14} />{pmError || pm.error}</p>
+              {/if}
+            {/if}
           </section>
         </div>
 
@@ -1074,6 +1188,12 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
+  }
+  .pm-ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    flex: none;
   }
   .link.inline {
     font-size: 12px;

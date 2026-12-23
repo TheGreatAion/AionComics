@@ -215,9 +215,11 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
             return Ok(false);
         }
         let page = n as i64;
+        let use_ml = state.panel_model.active();
+        let target_ver = if use_ml { crate::panelmodel::ML_PANELS_VERSION } else { PANELS_VERSION };
         let known = {
             let conn = state.read();
-            db::user_panels(&conn, id, page)?.is_some() || db::cached_panels(&conn, id, page, false, PANELS_VERSION)?.is_some()
+            db::user_panels(&conn, id, page)?.is_some() || db::cached_panels(&conn, id, page, false, target_ver)?.is_some()
         };
         if known {
             continue;
@@ -229,8 +231,11 @@ fn panels_book(state: &Shared, (id, _, from): (i64, bool, usize), changed: &dyn 
             }
         }
         let Some(bytes) = state.archives.page_if_ready(id, &path, n)? else { continue };
-        let found = panels::detect(&bytes, false)?;
-        db::store_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION, &serde_json::to_string(&found)?)?;
+        let (ver, found) = match use_ml.then(|| state.panel_model.detect_for_warm(&bytes)).flatten() {
+            Some(found) => (crate::panelmodel::ML_PANELS_VERSION, found),
+            None => (PANELS_VERSION, panels::detect(&bytes, false)?),
+        };
+        db::store_panels(&state.conn.lock().unwrap(), id, page, false, ver, &serde_json::to_string(&found)?)?;
     }
     Ok(true)
 }
