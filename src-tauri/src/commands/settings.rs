@@ -339,3 +339,85 @@ pub(crate) fn new_remote_code(state: State<Shared>) -> CmdResult<remote::Status>
     remote::new_code().map_err(err)?;
     remote::status(&conn, None).map_err(err)
 }
+
+/// Status of the optional local neural panel detector (Kilo 89).
+#[tauri::command(async)]
+pub(crate) fn panel_model_status(state: State<Shared>) -> CmdResult<panelmodel::PanelModelStatus> {
+    Ok(state.panel_model.status())
+}
+
+/// Enable or disable enhanced panel detection.
+#[tauri::command(async)]
+pub(crate) fn set_panel_model_enabled(app: AppHandle, state: State<Shared>, enabled: bool) -> CmdResult<panelmodel::PanelModelStatus> {
+    let flag = if enabled { "1" } else { "0" };
+    db::set_setting(&state.conn.lock().unwrap(), panelmodel::SETTING, flag).map_err(err)?;
+    state.panel_model.set_enabled(enabled);
+    state.outside_panels.lock().unwrap().clear();
+    let st = state.panel_model.status();
+    let _ = app.emit("panel-model-changed", &st);
+    Ok(st)
+}
+
+/// Install the panel model from a local .zip bundle or .onnx file.
+#[tauri::command]
+pub(crate) async fn install_panel_model(app: AppHandle, state: State<'_, Shared>, path: String) -> CmdResult<panelmodel::PanelModelStatus> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<panelmodel::PanelModelStatus> {
+        state.panel_model.install_from_file(Path::new(&path))?;
+        db::set_setting(&state.conn.lock().unwrap(), panelmodel::SETTING, "1")?;
+        state.outside_panels.lock().unwrap().clear();
+        let st = state.panel_model.status();
+        let _ = app.emit("panel-model-changed", &st);
+        Ok(st)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Download and install the optional panel model pack in the background.
+#[tauri::command]
+pub(crate) fn download_panel_model(app: AppHandle, state: State<'_, Shared>) -> CmdResult<panelmodel::PanelModelStatus> {
+    let state = state.inner().clone();
+    let initial = state.panel_model.status();
+    if initial.downloading {
+        return Ok(initial);
+    }
+    let bg = state.clone();
+    std::thread::spawn(move || {
+        let app_emit = app.clone();
+        let res = bg.panel_model.download_pack(|st| {
+            let _ = app_emit.emit("panel-model-changed", &st);
+        });
+        if res.is_ok() {
+            let _ = db::set_setting(&bg.conn.lock().unwrap(), panelmodel::SETTING, "1");
+            bg.outside_panels.lock().unwrap().clear();
+            let _ = app.emit("panel-model-changed", bg.panel_model.status());
+        }
+    });
+    Ok(state.panel_model.status())
+}
+
+/// Cancel an in-progress panel model download.
+#[tauri::command]
+pub(crate) fn cancel_panel_model_download(state: State<'_, Shared>) -> CmdResult<panelmodel::PanelModelStatus> {
+    state.panel_model.cancel_download();
+    Ok(state.panel_model.status())
+}
+
+/// Remove the downloaded panel model files and switch back to built-in rules.
+#[tauri::command]
+pub(crate) async fn remove_panel_model(app: AppHandle, state: State<'_, Shared>) -> CmdResult<panelmodel::PanelModelStatus> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<panelmodel::PanelModelStatus> {
+        state.panel_model.remove()?;
+        db::set_setting(&state.conn.lock().unwrap(), panelmodel::SETTING, "0")?;
+        state.outside_panels.lock().unwrap().clear();
+        let st = state.panel_model.status();
+        let _ = app.emit("panel-model-changed", &st);
+        Ok(st)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}

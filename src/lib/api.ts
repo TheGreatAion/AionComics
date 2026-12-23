@@ -950,7 +950,26 @@ export const api = {
   remoteStatus: () => call<RemoteStatus>("remote_status"),
   setRemote: (on: boolean, address: string) => call<RemoteStatus>("set_remote", { on, address }),
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
+  panelModelStatus: () => call<PanelModelStatus>("panel_model_status"),
+  setPanelModelEnabled: (enabled: boolean) => call<PanelModelStatus>("set_panel_model_enabled", { enabled }),
+  installPanelModel: (path: string) => call<PanelModelStatus>("install_panel_model", { path }),
+  downloadPanelModel: () => call<PanelModelStatus>("download_panel_model"),
+  cancelPanelModelDownload: () => call<PanelModelStatus>("cancel_panel_model_download"),
+  removePanelModel: () => call<PanelModelStatus>("remove_panel_model"),
 };
+
+/** Optional local panel detection model (Kilo 89). */
+export interface PanelModelStatus {
+  enabled: boolean;
+  installed: boolean;
+  workerPresent: boolean;
+  provider: string | null;
+  sizeBytes: number;
+  downloading: boolean;
+  progress: number;
+  error: string | null;
+  modelDir: string;
+}
 
 /** Reading from another device, as Settings shows it. */
 export interface RemoteStatus {

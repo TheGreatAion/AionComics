@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "thumb"]
+members = [".", "thumb", "panels-worker"]
 
 [package]
 name = "aion"
@@ -105,6 +105,8 @@ opt-level = 2
 opt-level = 2
 [profile.release.package.aion-thumb]
 opt-level = "z"
+[profile.release.package.aion-panels]
+opt-level = 3
 
 # Image decoding, zip and unrar are painfully slow unoptimised; optimise deps even in dev.
 [profile.dev.package."*"]

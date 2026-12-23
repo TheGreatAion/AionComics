@@ -13,6 +13,7 @@ mod intake;
 mod jobs;
 mod missing;
 mod pagecache;
+mod panelmodel;
 mod panels;
 mod rarindex;
 mod scan;
@@ -151,7 +152,9 @@ pub struct AppState {
     health: health::Check,
     /// Panels found in books opened from outside the library, by book and page, for this session
     /// (nothing of such a book is kept longer), so going back to a page doesn't find them again.
-    outside_panels: Mutex<std::collections::HashMap<(i64, i64), Vec<panels::Panel>>>,
+    outside_panels: Mutex<std::collections::HashMap<(i64, i64), (i64, Vec<panels::Panel>)>>,
+    /// Optional local neural panel detector (Kilo 89) running in an isolated helper process.
+    panel_model: Arc<panelmodel::PanelModel>,
     /// File jobs: adding, deleting, moving (see jobs.rs).
     jobs: jobs::Control,
     /// Ensures unfinished-job recovery finishes once before any job listing or worker runs.
@@ -1014,6 +1017,11 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
             backup_error = Some(format!("Library restored. Couldn't remove older backups.\n\n{}", err(e)));
         }
     }
+    let enhanced_panels = db::get_setting(&conn, panelmodel::SETTING)
+        .ok()
+        .flatten()
+        .is_some_and(|v| v == "1");
+    let panel_model = panelmodel::PanelModel::new(&data_dir, enhanced_panels);
     let readers = ReadPool::open(&db_path, 1, 3)?;
     let state: Shared = Arc::new(AppState {
         data_dir: data_dir.clone(),
@@ -1037,6 +1045,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         reading: Mutex::new(None),
         health: Default::default(),
         outside_panels: Mutex::new(std::collections::HashMap::new()),
+        panel_model,
         jobs: Default::default(),
         jobs_ready: Once::new(),
         boot_cache: (Mutex::new(None), Condvar::new()),
@@ -1110,7 +1119,13 @@ pub fn run() {
         .on_window_event(|w, event| match event {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => window::note(w),
             // Closing, and whenever you leave it, in case the PC goes off with the window still open.
-            tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Focused(false) => {
+            tauri::WindowEvent::CloseRequested { .. } => {
+                if let Some(state) = w.try_state::<Shared>() {
+                    window::save(&state.data_dir);
+                    state.panel_model.shutdown();
+                }
+            }
+            tauri::WindowEvent::Focused(false) => {
                 if let Some(state) = w.try_state::<Shared>() {
                     window::save(&state.data_dir);
                 }
@@ -1351,6 +1366,12 @@ pub fn run() {
             commands::comicvine::casts,
             commands::settings::set_options,
             commands::settings::open_data_folder,
+            commands::settings::panel_model_status,
+            commands::settings::set_panel_model_enabled,
+            commands::settings::install_panel_model,
+            commands::settings::download_panel_model,
+            commands::settings::cancel_panel_model_download,
+            commands::settings::remove_panel_model,
             commands::comicvine::edit_comic_meta,
             commands::comicvine::cv_status,
             commands::comicvine::cv_open_site,
