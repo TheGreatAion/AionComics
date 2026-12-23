@@ -8,6 +8,10 @@
   Delete "$INSTDIR\aion_thumb.dll.old"
   Rename "$INSTDIR\aion_thumb.dll" "$INSTDIR\aion_thumb.dll.old"
   Delete /REBOOTOK "$INSTDIR\aion_thumb.dll.old"
+  ; The same for the panel helper, in case it is still finishing a page.
+  Delete "$INSTDIR\aion-panels.exe.old"
+  Rename "$INSTDIR\aion-panels.exe" "$INSTDIR\aion-panels.exe.old"
+  Delete /REBOOTOK "$INSTDIR\aion-panels.exe.old"
   ClearErrors
 !macroend
 

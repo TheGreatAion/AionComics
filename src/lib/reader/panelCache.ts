@@ -1,7 +1,8 @@
 // Panels the reader has already asked for, kept for the session: turning to a page whose panels
 // are here goes straight to its first panel, with no wait and no glimpse of the whole page.
 
-import { api, type Panel } from "$lib/api";
+import { listen } from "@tauri-apps/api/event";
+import { api, remote, type Panel } from "$lib/api";
 
 /** Pages kept; the oldest are dropped first. */
 const MAX = 60;
@@ -29,7 +30,7 @@ export function panelsOf(book: number, page: number, rtl: boolean): Promise<Pane
   const p = api
     .pagePanels(book, page, rtl)
     .then((list) => {
-      if (born === age) {
+      if (born === age && loading.get(k) === p) {
         have.set(k, list);
         if (have.size > MAX) have.delete(have.keys().next().value!);
       }
@@ -38,6 +39,18 @@ export function panelsOf(book: number, page: number, rtl: boolean): Promise<Pane
     .finally(() => loading.get(k) === p && loading.delete(k));
   loading.set(k, p);
   return p;
+}
+
+// The panel model has done a page the built-in detection stood in for: ask again, for the next time
+// the page is turned to. The page on screen keeps the panels it came up with.
+if (!remote) {
+  void listen<[number, number]>("panels-better", ({ payload: [book, page] }) => {
+    for (const rtl of [false, true]) {
+      const k = name(book, page, rtl);
+      if (!have.delete(k) && !loading.delete(k)) continue;
+      panelsOf(book, page, rtl).catch(() => {});
+    }
+  });
 }
 
 /** Drop everything, after panels were changed by hand. */

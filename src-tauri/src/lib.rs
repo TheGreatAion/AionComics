@@ -152,7 +152,8 @@ pub struct AppState {
     health: health::Check,
     /// Panels found in books opened from outside the library, by book and page, for this session
     /// (nothing of such a book is kept longer), so going back to a page doesn't find them again.
-    outside_panels: Mutex<std::collections::HashMap<(i64, i64), (i64, Vec<panels::Panel>)>>,
+    /// True for those the panel model found.
+    outside_panels: Mutex<std::collections::HashMap<(i64, i64), (bool, Vec<panels::Panel>)>>,
     /// Optional local neural panel detector (Kilo 89) running in an isolated helper process.
     panel_model: Arc<panelmodel::PanelModel>,
     /// File jobs: adding, deleting, moving (see jobs.rs).
@@ -1122,7 +1123,7 @@ pub fn run() {
             tauri::WindowEvent::CloseRequested { .. } => {
                 if let Some(state) = w.try_state::<Shared>() {
                     window::save(&state.data_dir);
-                    state.panel_model.shutdown();
+                    state.panel_model.stop();
                 }
             }
             tauri::WindowEvent::Focused(false) => {
@@ -1163,6 +1164,12 @@ pub fn run() {
                 }
             };
             app.manage(state.clone());
+            {
+                let app = app.handle().clone();
+                state.panel_model.on_better(move |id, page| {
+                    let _ = app.emit("panels-better", (id, page));
+                });
+            }
             // Create the main window visibly at its saved placement with its dark native background
             // so the OS frame paints immediately (~40ms) while WebView2 initializes inside it.
             let initial = window::initial_placement(app.handle(), &data_dir);

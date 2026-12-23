@@ -57,7 +57,8 @@
     api.panelModelStatus().then((v) => (pm = v)).catch(() => {});
     const sub = listen<PanelModelStatus>("panel-model-changed", (e) => {
       pm = e.payload;
-      if (e.payload.error) pmError = e.payload.error;
+      // Just installed, maybe: pages are looked at again.
+      if (!pm.downloading) forgetPanels();
     });
     return () => { void sub.then((off) => off()); };
   });
@@ -89,8 +90,8 @@
   async function installPanelModelFile() {
     if (pmBusy) return;
     const picked = await open({
-      title: "Choose panel model pack or file",
-      filters: [{ name: "Panel model", extensions: ["zip", "onnx"] }],
+      title: "Choose the panel detection pack",
+      filters: [{ name: "Panel detection pack", extensions: ["zip"] }],
     });
     if (!picked || typeof picked !== "string") return;
     pmBusy = true;
@@ -120,16 +121,13 @@
   }
 
   const pmLine = $derived.by(() => {
-    if (!pm) return "Uses a local model on your PC to find panels on complex layouts";
-    if (pm.downloading) return `Downloading model pack (${Math.round(pm.progress * 100)}%)…`;
-    if (!pm.installed) return "Optional local model for complex layouts (~41 MB download, runs on your PC)";
-    const hw = pm.provider === "directml"
-      ? "Using graphics card"
-      : pm.provider === "cpu"
-        ? "Using processor (works ahead while you read)"
-        : "Ready on this PC";
-    const size = pm.sizeBytes ? ` · ${bytes(pm.sizeBytes)} on disk` : "";
-    return `${pm.enabled ? hw : "Off"}${size}`;
+    if (!pm) return "";
+    if (pm.downloading) return `Downloading, ${Math.round(pm.progress * 100)}%`;
+    if (!pm.installed) return "Finds panels the standard detection misses. A 41 MB download, and your pages never leave this PC.";
+    const how = !pm.provider ? "" : pm.provider === "directml" ? "Runs on your graphics card" : "Runs on your processor";
+    const ahead = pm.worksAhead ? ", a few pages ahead of you" : "";
+    const line = pm.enabled && !pm.error && how ? how + ahead : "Finds panels the standard detection misses";
+    return `${line} (${bytes(pm.sizeBytes)})`;
   });
 
   $effect(() => {
@@ -570,7 +568,7 @@
               <div class="lbl">Read tall panels in parts<small>Top to bottom, closer up</small></div>
               {@render toggle(prefs.guidedParts, () => set("guidedParts", !prefs.guidedParts), "Read tall panels in parts")}
             </div>
-            {#if pm}
+            {#if pm?.workerPresent}
               <div class="row">
                 <div class="lbl">
                   Better panel detection

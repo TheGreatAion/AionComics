@@ -306,59 +306,58 @@ pub(crate) async fn page_panels(state: State<'_, Shared>, id: i64, page: i64, rt
         // The panels of a page are the same whichever way it is read; only their order differs.
         // So they are found and kept once, as read left to right, and put in order for the other.
         let turned = |found: Vec<panels::Panel>| if rtl { panels::reorder(found, true) } else { found };
-        let use_ml = state.panel_model.active();
-        let target_ver = if use_ml { panelmodel::ML_PANELS_VERSION } else { PANELS_VERSION };
+        let model = &state.panel_model;
+        let use_model = model.active();
+        let raw = || -> anyhow::Result<_> {
+            let (path, _) = state.comic_path(id)?;
+            state.archives.raw_page(id, &path, page as usize, pagecache::Priority::Background)
+        };
         if id < 0 {
-            if let Some((ver, found)) = state.outside_panels.lock().unwrap().get(&(id, page))
-                && *ver == target_ver
+            let kept = state.outside_panels.lock().unwrap().get(&(id, page)).cloned();
+            if let Some((by_model, found)) = &kept
+                && (*by_model || !use_model)
             {
                 return Ok(turned(found.clone()));
             }
-            let (path, _) = state.comic_path(id)?;
-            let raw = state.archives.raw_page(id, &path, page as usize, pagecache::Priority::Background)?;
-            let (ver, found) = match use_ml.then(|| state.panel_model.detect_for_reader(&raw.bytes)).flatten() {
-                Some(found) => (panelmodel::ML_PANELS_VERSION, found),
-                None => (PANELS_VERSION, panels::detect(&raw.bytes, false)?),
+            let raw = raw()?;
+            let (by_model, found) = match (use_model.then(|| model.detect(&raw.bytes, panelmodel::For::Reader)).flatten(), kept) {
+                (Some(found), _) => (true, found.panels),
+                (None, Some((_, found))) => return Ok(turned(found)),
+                (None, None) => (false, panels::detect(&raw.bytes, false)?),
             };
             let mut kept = state.outside_panels.lock().unwrap();
             if kept.len() >= 4000 {
                 kept.clear();
             }
-            kept.insert((id, page), (ver, found.clone()));
+            kept.insert((id, page), (by_model, found.clone()));
             return Ok(turned(found));
         }
-        if use_ml
-            && let Some(json) = db::cached_panels(&state.read(), id, page, false, panelmodel::ML_PANELS_VERSION)?
-        {
-            return Ok(turned(serde_json::from_str(&json)?));
-        }
-        if !use_ml
-            && let Some(json) = db::cached_panels(&state.read(), id, page, false, PANELS_VERSION)?
-        {
-            return Ok(turned(serde_json::from_str(&json)?));
-        }
-        let (path, _) = state.comic_path(id)?;
-        let raw = state.archives.raw_page(id, &path, page as usize, pagecache::Priority::Background)?;
-        let (ver, found) = if use_ml {
-            if let Some(found) = state.panel_model.detect_for_reader(&raw.bytes) {
-                (panelmodel::ML_PANELS_VERSION, found)
-            } else {
-                // CPU-only PC (or temporary worker failure): answer immediately with built-in rules
-                // while background warming upgrades upcoming pages.
-                if let Some(json) = db::cached_panels(&state.read(), id, page, false, PANELS_VERSION)? {
-                    return Ok(turned(serde_json::from_str(&json)?));
-                }
-                (PANELS_VERSION, panels::detect(&raw.bytes, false)?)
-            }
-        } else {
-            (PANELS_VERSION, panels::detect(&raw.bytes, false)?)
-        };
-        let json = serde_json::to_string(&found)?;
         // Not kept (the database busy with a long scan, say) only means they are found again next
         // time: no reason to show the page without its panels now.
-        if let Err(e) = db::store_panels(&state.conn.lock().unwrap(), id, page, false, ver, &json) {
-            eprintln!("panels of book {id} page {page} not kept: {e}");
+        let not_kept = |e: anyhow::Error| eprintln!("panels of book {id} page {page} not kept: {e}");
+        if use_model {
+            if let Some(json) = db::model_panels(&state.read(), id, page, panelmodel::ML_PANELS_VERSION)? {
+                return Ok(turned(serde_json::from_str(&json)?));
+            }
+            if let Some(found) = model.detect(&raw()?.bytes, panelmodel::For::Reader) {
+                if found.finished {
+                    let json = serde_json::to_string(&found.panels)?;
+                    let stored = db::store_model_panels(&state.conn.lock().unwrap(), id, page, panelmodel::ML_PANELS_VERSION, &json);
+                    stored.unwrap_or_else(not_kept);
+                } else {
+                    model.stood_in(id, page);
+                }
+                return Ok(turned(found.panels));
+            }
+            // Not soon enough: the built-in detection stands in until the background pass gets here.
+            model.stood_in(id, page);
         }
+        if let Some(json) = db::cached_panels(&state.read(), id, page, false, PANELS_VERSION)? {
+            return Ok(turned(serde_json::from_str(&json)?));
+        }
+        let found = panels::detect(&raw()?.bytes, false)?;
+        let json = serde_json::to_string(&found)?;
+        db::store_panels(&state.conn.lock().unwrap(), id, page, false, PANELS_VERSION, &json).unwrap_or_else(not_kept);
         Ok(turned(found))
     })
     .await

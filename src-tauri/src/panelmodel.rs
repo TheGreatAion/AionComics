@@ -1,40 +1,65 @@
-//! Optional local neural panel detector (Kilo 89) managed in an isolated worker process.
+//! Optional local neural panel detector (Kilo 89), run in a helper process of its own.
 //!
-//! Spawns `aion-panels.exe` lazily when Guided View or background warming needs it, communicating
-//! over a length-prefixed binary pipe on stdin/stdout. Running out-of-process keeps GPU driver
-//! issues isolated from the reader and returns all VRAM/RAM to Windows after 60 seconds idle.
+//! `aion-panels.exe` is started the first time Guided View or background work wants it, and spoken to
+//! over its stdin and stdout. On its own, a graphics driver that crashes takes the helper with it and
+//! not the reader, and Windows gets all the memory back once it has been idle for a minute.
+//!
+//! The reader never waits for the helper to start, nor for a PC that is slow at this: such a page is
+//! answered by the built-in detection (a stand-in), and the background pass looks at it again.
 
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use ring::digest::{Context as Sha256Ctx, SHA256};
 use serde::{Deserialize, Serialize};
 
 use crate::panels::{self, Panel};
 
-/// SQLite `panels.version` for Kilo 89 predictions (distinct from built-in rule `PANELS_VERSION`).
-pub const ML_PANELS_VERSION: i64 = 1001;
+/// The version kept with the model's panels: raised when the same page could get other panels.
+pub const ML_PANELS_VERSION: i64 = 1002;
 /// Setting key in `settings` table ("1" = on, "0" = off).
 pub const SETTING: &str = "enhanced_panels";
 
 const MODEL_FILE: &str = "kilo89.onnx";
 const ORT_DLL: &str = "onnxruntime.dll";
 const DML_DLL: &str = "DirectML.dll";
-/// SHA-256 of the compressed 29.45 MB Kilo 89 ONNX model (`kilo89_opt_n4m_c8_b32.onnx`).
-pub const MODEL_SHA256: &str = "4220783d78a748bcfb60dee0b623c7f0a21b7c98d4a1511e5b503dc5faf6fac6";
+/// What the pack holds, with the SHA-256 of each: two of these are programs AionComics runs, so
+/// nothing else is let in.
+const PACK: [(&str, &str); 4] = [
+    (MODEL_FILE, "4220783d78a748bcfb60dee0b623c7f0a21b7c98d4a1511e5b503dc5faf6fac6"),
+    (ORT_DLL, "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40"),
+    (DML_DLL, "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"),
+    ("LICENSES.txt", "d0c2f99a0ac8e3cb1b3d08fc011c401b5e4776e218c6a2ccc1ae3e6340f01b52"),
+];
 /// Default non-latest GitHub release pack URL (never uses `releases/latest` so the app updater is unaffected).
 const DEFAULT_PACK_URL: &str =
     "https://github.com/TheGreatAion/AionComics/releases/download/panel-model-v1/aion-panels-kilo89-win-x64.zip";
 
-/// Shut down the worker process after this long without a page request to free VRAM and RAM.
+/// Stop the helper after this long without a page, to give the memory back.
 const IDLE_UNLOAD: Duration = Duration::from_secs(60);
-/// Backoff after a fatal worker startup error before retrying.
-const ERROR_BACKOFF: Duration = Duration::from_secs(30);
+/// A helper that takes longer than this is stuck, and is stopped.
+const START_LIMIT: Duration = Duration::from_secs(90);
+const PAGE_LIMIT_GPU: Duration = Duration::from_secs(15);
+const PAGE_LIMIT_CPU: Duration = Duration::from_secs(90);
+/// Slower than this a page and the reader uses the built-in detection, with the model working ahead.
+const FAST_MS: u64 = 400;
+/// The longest the page on screen waits for its turn with the helper.
+const READER_WAIT: Duration = Duration::from_millis(600);
+/// ...and then for the slanted panels' outlines.
+const OUTLINE_WAIT: Duration = Duration::from_millis(120);
+/// Crashes put up with on the graphics card before the processor is used, and then before giving up.
+const MAX_FAULTS: usize = 2;
+
+/// `Shared::speed`: not known until the helper has started once.
+const UNKNOWN: u8 = 0;
+const FAST: u8 = 1;
+const SLOW: u8 = 2;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -42,111 +67,124 @@ pub struct PanelModelStatus {
     pub enabled: bool,
     pub installed: bool,
     pub worker_present: bool,
-    /// Active provider once started: "directml", "cpu", or null if idle/unstarted.
+    /// What it ran on when last started: "directml", "cpu", or null if it hasn't been yet.
     pub provider: Option<String>,
+    /// Too slow here for the page on screen, so it only works on the pages ahead.
+    pub works_ahead: bool,
     pub size_bytes: u64,
     pub downloading: bool,
     pub progress: f32,
     pub error: Option<String>,
-    pub model_dir: String,
 }
 
 #[derive(Deserialize)]
 struct ReadyMsg {
     ready: bool,
     provider: Option<String>,
-    size: Option<usize>,
+    ms: Option<u64>,
     error: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct PageReply {
     ok: bool,
+    #[serde(default)]
+    unreadable: bool,
     boxes: Option<Vec<[f32; 4]>>,
     error: Option<String>,
 }
 
-struct RunningWorker {
-    child: Child,
-    stdin: BufWriter<ChildStdin>,
+/// The helper's two pipes. Its process is kept apart (`PanelModel::process`), so it can be stopped
+/// while a page is being waited for.
+struct Pipes {
+    stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
-    provider: String,
-    #[allow(dead_code)]
-    size: usize,
+    page_limit: Duration,
     last_used: Instant,
 }
 
-impl RunningWorker {
-    fn stop(mut self) {
-        let _ = self.stdin.write_all(&0u32.to_le_bytes());
-        let _ = self.stdin.flush();
-        drop(self.stdin);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
-                _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
-                    return;
-                }
-            }
-        }
-    }
+/// Who wants a page's panels.
+#[derive(Clone, Copy, PartialEq)]
+pub enum For {
+    /// The page on screen or next to it: only if the answer comes quickly.
+    Reader,
+    /// The rest of the book being read.
+    Ahead,
+    /// Books prepared while AionComics sits idle: not worth a battery or a busy processor.
+    Idle,
 }
 
-struct Inner {
-    worker: Option<RunningWorker>,
-    last_provider: Option<String>,
-    force_cpu: bool,
-    cpu_only: bool,
-    dead_until: Option<Instant>,
+/// What the model found on a page, in left-to-right reading order.
+#[derive(Debug, PartialEq)]
+pub struct Found {
+    pub panels: Vec<Panel>,
+    /// False when the slanted outlines weren't ready in time: fine to show, but not to keep.
+    pub finished: bool,
+}
+
+#[derive(Default)]
+struct Notes {
+    provider: Option<String>,
     downloading: bool,
     progress: f32,
     error: Option<String>,
 }
 
+type Better = Box<dyn Fn(i64, i64) + Send + Sync>;
+
 pub struct PanelModel {
     dir: PathBuf,
     enabled: AtomicBool,
     cancel_dl: AtomicBool,
-    inner: Mutex<Inner>,
+    /// Held while a page is worked on, and while the helper starts or its files are replaced.
+    pipes: Mutex<Option<Pipes>>,
+    process: Mutex<Option<Child>>,
+    /// When the helper counts as stuck, while it is being waited for.
+    limit: Mutex<Option<Instant>>,
+    ready: AtomicBool,
+    starting: AtomicBool,
+    speed: AtomicU8,
+    on_cpu: AtomicBool,
+    faults: AtomicUsize,
+    given_up: AtomicBool,
+    readers: AtomicUsize,
+    notes: Mutex<Notes>,
+    /// Pages the reader was given stand-ins for, and who to tell once the model has done them.
+    stand_ins: Mutex<HashSet<(i64, i64)>>,
+    better: OnceLock<Better>,
 }
 
 impl PanelModel {
     pub fn new(data_dir: &Path, enabled: bool) -> Arc<Self> {
-        let dir = std::env::var_os("AION_PANEL_MODEL_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| data_dir.join("panel-model"));
+        let dir = std::env::var_os("AION_PANEL_MODEL_DIR").map(PathBuf::from).unwrap_or_else(|| data_dir.join("panel-model"));
         let me = Arc::new(Self {
             dir,
             enabled: AtomicBool::new(enabled),
             cancel_dl: AtomicBool::new(false),
-            inner: Mutex::new(Inner {
-                worker: None,
-                last_provider: None,
-                force_cpu: false,
-                cpu_only: false,
-                dead_until: None,
-                downloading: false,
-                progress: 0.0,
-                error: None,
-            }),
+            pipes: Mutex::new(None),
+            process: Mutex::new(None),
+            limit: Mutex::new(None),
+            ready: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
+            speed: AtomicU8::new(UNKNOWN),
+            on_cpu: AtomicBool::new(false),
+            faults: AtomicUsize::new(0),
+            given_up: AtomicBool::new(false),
+            readers: AtomicUsize::new(0),
+            notes: Mutex::new(Notes::default()),
+            stand_ins: Mutex::new(HashSet::new()),
+            better: OnceLock::new(),
         });
-        // Watchdog thread: releases VRAM and RAM cleanly after IDLE_UNLOAD with no requests.
+        // Stops the helper once it has been idle, or stuck, for long enough.
         let weak = Arc::downgrade(&me);
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(15));
-            let Some(m) = weak.upgrade() else { break };
-            m.unload_if_idle();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                let Some(m) = weak.upgrade() else { break };
+                m.watch();
+            }
         });
         me
-    }
-
-    #[cfg(test)]
-    pub fn dir(&self) -> &Path {
-        &self.dir
     }
 
     pub fn is_enabled(&self) -> bool {
@@ -154,300 +192,374 @@ impl PanelModel {
     }
 
     pub fn is_installed(&self) -> bool {
-        self.dir.join(MODEL_FILE).is_file() && self.dir.join(ORT_DLL).is_file()
+        [MODEL_FILE, ORT_DLL, DML_DLL].iter().all(|f| self.dir.join(f).is_file())
     }
 
-    /// True when enhanced panel detection is turned on and both the model and helper binary exist.
+    /// Turned on, with everything it needs, and not given up on after crashing.
     pub fn active(&self) -> bool {
-        self.is_enabled() && self.is_installed() && find_worker_exe().is_some()
+        self.is_enabled() && !self.given_up.load(Ordering::Acquire) && self.is_installed() && find_worker_exe().is_some()
+    }
+
+    /// `active`, and worth using for books prepared while AionComics sits idle.
+    pub fn active_when_idle(&self) -> bool {
+        self.active() && self.speed.load(Ordering::Acquire) != SLOW && !on_battery()
     }
 
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Release);
-        if !on {
-            self.shutdown();
+        if on {
+            self.start_afresh();
         } else {
-            let mut g = self.inner.lock().unwrap();
-            g.dead_until = None;
-            g.error = None;
+            self.stop();
         }
     }
 
     pub fn status(&self) -> PanelModelStatus {
         let installed = self.is_installed();
-        let worker_present = find_worker_exe().is_some();
         let size_bytes = if installed { dir_size(&self.dir) } else { 0 };
-        let g = self.inner.lock().unwrap();
-        let provider = g
-            .worker
-            .as_ref()
-            .map(|w| w.provider.clone())
-            .or_else(|| g.last_provider.clone());
+        let n = self.notes.lock().unwrap();
         PanelModelStatus {
             enabled: self.is_enabled(),
             installed,
-            worker_present,
-            provider,
+            worker_present: find_worker_exe().is_some(),
+            provider: n.provider.clone(),
+            works_ahead: self.speed.load(Ordering::Acquire) == SLOW,
             size_bytes,
-            downloading: g.downloading,
-            progress: g.progress,
-            error: g.error.clone(),
-            model_dir: self.dir.display().to_string(),
+            downloading: n.downloading,
+            progress: n.progress,
+            error: n.error.clone(),
         }
     }
 
-    pub fn shutdown(&self) {
-        let old = self.inner.lock().unwrap().worker.take();
-        if let Some(w) = old {
-            w.stop();
+    /// Forget earlier crashes and what the helper ran on.
+    fn start_afresh(&self) {
+        self.on_cpu.store(false, Ordering::Release);
+        self.faults.store(0, Ordering::Release);
+        self.given_up.store(false, Ordering::Release);
+        self.speed.store(UNKNOWN, Ordering::Release);
+        let mut n = self.notes.lock().unwrap();
+        n.provider = None;
+        n.error = None;
+    }
+
+    // ---------- stand-ins ----------
+
+    /// Called with the book and page once the model has done a page the reader had a stand-in for.
+    pub fn on_better(&self, f: impl Fn(i64, i64) + Send + Sync + 'static) {
+        let _ = self.better.set(Box::new(f));
+    }
+
+    pub fn stood_in(&self, id: i64, page: i64) {
+        self.stand_ins.lock().unwrap().insert((id, page));
+    }
+
+    pub fn page_done(&self, id: i64, page: i64) {
+        if self.stand_ins.lock().unwrap().remove(&(id, page))
+            && let Some(f) = self.better.get()
+        {
+            f(id, page);
         }
     }
 
-    fn unload_if_idle(&self) {
-        let old = {
-            let mut g = self.inner.lock().unwrap();
-            if g.worker.as_ref().is_some_and(|w| w.last_used.elapsed() >= IDLE_UNLOAD) {
-                g.worker.take()
-            } else {
-                None
+    // ---------- the helper ----------
+
+    /// Stop the helper at once, even in the middle of a page (it keeps nothing worth saving).
+    /// Whether there was one: false means someone else has already stopped it.
+    pub fn stop(&self) -> bool {
+        self.ready.store(false, Ordering::Release);
+        let Some(mut child) = self.process.lock().unwrap().take() else { return false };
+        let _ = child.kill();
+        let _ = child.wait();
+        true
+    }
+
+    fn watch(&self) {
+        if self.limit.lock().unwrap().is_some_and(|t| Instant::now() > t) {
+            // Only killed, not taken: whoever is waiting for it sees it fail, as in a crash.
+            if let Some(child) = self.process.lock().unwrap().as_mut() {
+                eprintln!("panel helper stuck: stopping it");
+                let _ = child.kill();
+            }
+            return;
+        }
+        if let Ok(mut pipes) = self.pipes.try_lock()
+            && pipes.as_ref().is_some_and(|p| p.last_used.elapsed() >= IDLE_UNLOAD)
+        {
+            *pipes = None;
+            self.stop();
+        }
+    }
+
+    /// Run `f`, during which the helper counts as stuck after `limit`.
+    fn within<T>(&self, limit: Duration, f: impl FnOnce() -> T) -> T {
+        *self.limit.lock().unwrap() = Some(Instant::now() + limit);
+        let out = f();
+        *self.limit.lock().unwrap() = None;
+        out
+    }
+
+    fn start(&self) -> Result<Pipes> {
+        let exe = find_worker_exe().context("aion-panels.exe not found")?;
+        let mut cmd = Command::new(&exe);
+        cmd.arg("--model").arg(self.dir.join(MODEL_FILE)).arg("--ort").arg(self.dir.join(ORT_DLL));
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        if self.on_cpu.load(Ordering::Acquire) {
+            cmd.arg("--cpu");
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            // Not a crash, and it won't get better by trying (blocked by an antivirus, say).
+            Err(e) => {
+                self.give_up("Windows didn't let it start, so pages use the standard detection. Turn it off and on to try again.");
+                return Err(e).with_context(|| format!("couldn't start {}", exe.display()));
             }
         };
-        if let Some(w) = old {
-            w.stop();
-        }
+        let stdin = child.stdin.take().context("no stdin")?;
+        let mut stdout = BufReader::new(child.stdout.take().context("no stdout")?);
+        *self.process.lock().unwrap() = Some(child);
+
+        let msg: ReadyMsg = self.within(START_LIMIT, || read_reply(&mut stdout))?;
+        ensure!(msg.ready, "{}", msg.error.unwrap_or_else(|| "didn't start".into()));
+        let cpu = msg.provider.as_deref() != Some("directml");
+        let fast = !cpu && msg.ms.is_some_and(|ms| ms <= FAST_MS);
+        self.on_cpu.store(cpu, Ordering::Release);
+        self.speed.store(if fast { FAST } else { SLOW }, Ordering::Release);
+        self.notes.lock().unwrap().provider = msg.provider;
+        self.ready.store(true, Ordering::Release);
+        Ok(Pipes { stdin, stdout, page_limit: if cpu { PAGE_LIMIT_CPU } else { PAGE_LIMIT_GPU }, last_used: Instant::now() })
     }
 
-    /// Detect panels for an interactive reader page request.
-    /// Runs on GPU (fast); on CPU-only PCs returns `None` immediately so the reader answers
-    /// right away with the built-in rules while the background pass prepares upcoming pages.
-    pub fn detect_for_reader(&self, bytes: &[u8]) -> Option<Vec<Panel>> {
-        if !self.active() {
-            return None;
+    /// The helper crashed, got stuck or wouldn't start. Whether it is worth starting again.
+    fn fault(&self, e: &anyhow::Error) -> bool {
+        eprintln!("panel helper: {e:#}");
+        if self.faults.fetch_add(1, Ordering::AcqRel) + 1 < MAX_FAULTS {
+            return true;
         }
-        {
-            let g = self.inner.lock().unwrap();
-            if g.cpu_only {
-                return None;
+        self.faults.store(0, Ordering::Release);
+        if !self.on_cpu.swap(true, Ordering::AcqRel) {
+            return true;
+        }
+        self.give_up("It stopped working, so pages use the standard detection. Turn it off and on to try again.");
+        false
+    }
+
+    fn give_up(&self, why: &str) {
+        self.given_up.store(true, Ordering::Release);
+        self.notes.lock().unwrap().error = Some(why.into());
+    }
+
+    /// The helper, when it is this caller's turn. The page on screen goes ahead of background work,
+    /// and gives up rather than wait long.
+    fn turn(&self, who: For) -> Option<MutexGuard<'_, Option<Pipes>>> {
+        if who != For::Reader {
+            while self.readers.load(Ordering::Acquire) > 0 {
+                std::thread::sleep(Duration::from_millis(10));
             }
+            return Some(self.pipes.lock().unwrap());
         }
-        self.detect_internal(bytes, true)
-    }
-
-    /// Detect panels in the background warmer (runs on both GPU and CPU).
-    pub fn detect_for_warm(&self, bytes: &[u8]) -> Option<Vec<Panel>> {
-        if !self.active() {
-            return None;
-        }
-        self.detect_internal(bytes, false)
-    }
-
-    fn detect_internal(&self, bytes: &[u8], skip_if_cpu: bool) -> Option<Vec<Panel>> {
-        let mut g = self.inner.lock().unwrap();
-        if !self.active() {
-            return None;
-        }
-        if let Some(until) = g.dead_until {
-            if Instant::now() < until {
-                return None;
+        self.readers.fetch_add(1, Ordering::AcqRel);
+        let until = Instant::now() + READER_WAIT;
+        let got = loop {
+            match self.pipes.try_lock() {
+                Ok(g) => break Some(g),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(4)),
+                Err(_) => break None,
             }
-            g.dead_until = None;
-        }
+        };
+        self.readers.fetch_sub(1, Ordering::AcqRel);
+        got
+    }
 
-        for attempt in 0..2 {
-            if g.worker.is_none() {
-                let cpu = g.force_cpu;
-                match spawn_worker(&self.dir, cpu) {
-                    Ok(w) => {
-                        let is_cpu = w.provider == "cpu";
-                        g.last_provider = Some(w.provider.clone());
-                        g.cpu_only = is_cpu;
-                        g.error = None;
-                        g.worker = Some(w);
-                        if skip_if_cpu && is_cpu {
-                            return None;
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("panel model start failed (cpu={cpu}): {e:#}");
-                        if !cpu {
-                            g.force_cpu = true;
-                            g.cpu_only = true;
-                            if skip_if_cpu {
-                                return None;
+    /// Start the helper on a thread of its own, unless it is running or on its way.
+    fn wake(self: &Arc<Self>) {
+        if self.ready.load(Ordering::Acquire) || self.starting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            {
+                let mut pipes = me.pipes.lock().unwrap();
+                while pipes.is_none() && me.active() {
+                    match me.start() {
+                        Ok(p) => *pipes = Some(p),
+                        // Stopped on purpose, or crashing for good.
+                        Err(e) => {
+                            if !me.stop() || !me.fault(&e) {
+                                break;
                             }
-                            continue;
                         }
-                        g.error = Some(e.to_string());
-                        g.dead_until = Some(Instant::now() + ERROR_BACKOFF);
-                        return None;
                     }
                 }
             }
+            me.starting.store(false, Ordering::Release);
+        });
+    }
 
-            let w = g.worker.as_mut().unwrap();
-            if skip_if_cpu && w.provider == "cpu" {
+    /// The page's panels, in left-to-right reading order. None when the model can't say, or not
+    /// soon enough for `who`: the built-in detection has to do (never taken to mean "no panels").
+    pub fn detect(self: &Arc<Self>, bytes: &[u8], who: For) -> Option<Found> {
+        if !self.active() {
+            return None;
+        }
+        if who == For::Reader {
+            if self.speed.load(Ordering::Acquire) == SLOW {
                 return None;
             }
-            match run_request(w, bytes) {
-                Ok(boxes) => {
-                    w.last_used = Instant::now();
-                    let found: Vec<Panel> = boxes
-                        .into_iter()
-                        .map(|[x, y, bw, bh]| Panel { x, y, w: bw, h: bh, poly: None })
-                        .collect();
-                    // Important: Kilo 89 boxes must only run reading-order (`reorder`), NOT `ordered`
-                    // (sliver folding & jumble rules degrade Kilo 89 from 406 to 393).
-                    return Some(panels::reorder(found, false));
-                }
-                Err(e) => {
-                    eprintln!("panel model worker error (attempt {attempt}): {e:#}");
-                    let was_gpu = g.worker.as_ref().is_some_and(|w| w.provider != "cpu");
-                    if let Some(old) = g.worker.take() {
-                        old.stop();
-                    }
-                    if was_gpu && attempt == 0 {
-                        // GPU driver crash or TDR: automatically fall back to CPU mode.
-                        g.force_cpu = true;
-                        g.cpu_only = true;
-                        if skip_if_cpu {
+            if !self.ready.load(Ordering::Acquire) {
+                self.wake();
+                return None;
+            }
+        }
+        // Slanted panels keep their outline from the built-in detection, which runs alongside.
+        let (send, shapes) = std::sync::mpsc::channel();
+        let copy = bytes.to_vec();
+        std::thread::spawn(move || send.send(panels::detect(&copy, false).unwrap_or_default()));
+        let boxes = self.ask(bytes, who)?;
+        let found: Vec<Panel> = boxes.into_iter().map(|[x, y, w, h]| Panel { x, y, w, h, poly: None }).collect();
+        // It is quick on most pages, but takes seconds on a few.
+        let wait = if who == For::Reader { OUTLINE_WAIT } else { PAGE_LIMIT_CPU };
+        let (found, finished) = match shapes.recv_timeout(if found.is_empty() { Duration::ZERO } else { wait }) {
+            Ok(shapes) => (with_outlines(found, &shapes), true),
+            Err(_) => (found.clone(), found.is_empty() || who != For::Reader),
+        };
+        // Only put in order: the clean-up the built-in detection needs makes the model's panels worse.
+        Some(Found { panels: panels::reorder(found, false), finished })
+    }
+
+    fn ask(&self, bytes: &[u8], who: For) -> Option<Vec<[f32; 4]>> {
+        let mut pipes = self.turn(who)?;
+        loop {
+            if !self.active() {
+                return None;
+            }
+            let e = match pipes.as_mut() {
+                None if who == For::Reader => return None,
+                None => match self.start() {
+                    Ok(p) => {
+                        *pipes = Some(p);
+                        if who == For::Idle && !self.active_when_idle() {
                             return None;
                         }
                         continue;
                     }
-                    g.dead_until = Some(Instant::now() + ERROR_BACKOFF);
-                    return None;
-                }
+                    Err(e) => e,
+                },
+                Some(p) => match self.within(p.page_limit, || p.page(bytes)) {
+                    Ok(reply) if reply.ok => {
+                        p.last_used = Instant::now();
+                        return Some(reply.boxes.unwrap_or_default());
+                    }
+                    // Nothing wrong with the helper.
+                    Ok(reply) if reply.unreadable => return None,
+                    Ok(reply) => anyhow::anyhow!("{}", reply.error.unwrap_or_default()),
+                    Err(e) => e,
+                },
+            };
+            *pipes = None;
+            // Stopped on purpose (turned off, or AionComics closing), or crashing for good.
+            if !self.stop() || !self.fault(&e) {
+                return None;
             }
         }
-        None
     }
 
-    /// Install from a local `.zip` bundle (model + DLLs) or standalone `.onnx` model file.
+    // ---------- the pack ----------
+
+    /// Install from a pack saved on this PC.
     pub fn install_from_file(&self, src: &Path) -> Result<()> {
-        anyhow::ensure!(src.is_file(), "Selected file does not exist.");
-        self.shutdown();
-        let ext = src
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-
+        ensure!(src.is_file(), "That file isn't there anymore.");
         std::fs::create_dir_all(&self.dir)?;
-        if ext == "onnx" {
-            let tmp = self.dir.join(format!("{MODEL_FILE}.part"));
-            std::fs::copy(src, &tmp)?;
-            std::fs::rename(&tmp, self.dir.join(MODEL_FILE))?;
-            anyhow::ensure!(
-                self.dir.join(ORT_DLL).is_file(),
-                "Model copied, but onnxruntime.dll is missing from {}. Install a full .zip pack first.",
-                self.dir.display()
-            );
-        } else if ext == "zip" {
-            extract_pack_zip(src, &self.dir)?;
-        } else {
-            bail!("Choose a panel model .zip pack or .onnx file.");
-        }
+        self.unpack(src)
+    }
 
-        let mut g = self.inner.lock().unwrap();
-        g.force_cpu = false;
-        g.cpu_only = false;
-        g.dead_until = None;
-        g.last_provider = None;
-        g.error = None;
+    /// Check the pack's files, then put them in place of what is there and turn the model on.
+    fn unpack(&self, zip: &Path) -> Result<()> {
+        let fresh = tempfile::Builder::new().prefix("new-").tempdir_in(&self.dir)?;
+        extract_pack(zip, fresh.path())?;
+        self.stop();
+        let mut pipes = self.pipes.lock().unwrap();
+        *pipes = None;
+        // One may have started between the two.
+        self.stop();
+        for (name, _) in PACK {
+            std::fs::rename(fresh.path().join(name), self.dir.join(name))?;
+        }
+        self.start_afresh();
         self.enabled.store(true, Ordering::Release);
         Ok(())
     }
 
-    /// Download and install the optional panel model pack from HTTPS with progress reporting.
+    /// Download and install the pack, saying how it's going.
     pub fn download_pack(&self, on_progress: impl Fn(PanelModelStatus)) -> Result<()> {
         {
-            let mut g = self.inner.lock().unwrap();
-            if g.downloading {
+            let mut n = self.notes.lock().unwrap();
+            if n.downloading {
                 return Ok(());
             }
-            g.downloading = true;
-            g.progress = 0.0;
-            g.error = None;
+            n.downloading = true;
+            n.progress = 0.0;
+            n.error = None;
         }
         self.cancel_dl.store(false, Ordering::Release);
         on_progress(self.status());
-
         let url = std::env::var("AION_PANEL_MODEL_URL").unwrap_or_else(|_| DEFAULT_PACK_URL.to_string());
-        let res = self.download_pack_inner(&url, &on_progress);
-
+        let res = self.fetch(&url, &on_progress);
         {
-            let mut g = self.inner.lock().unwrap();
-            g.downloading = false;
-            match &res {
-                Ok(()) => {
-                    g.progress = 1.0;
-                    g.error = None;
-                    g.force_cpu = false;
-                    g.cpu_only = false;
-                    g.dead_until = None;
-                    g.last_provider = None;
-                }
-                Err(e) => {
-                    g.progress = 0.0;
-                    g.error = if self.cancel_dl.load(Ordering::Acquire) {
-                        None
-                    } else {
-                        Some(e.to_string())
-                    };
-                }
+            let mut n = self.notes.lock().unwrap();
+            n.downloading = false;
+            n.progress = 0.0;
+            if let Err(e) = &res
+                && !self.cancel_dl.load(Ordering::Acquire)
+            {
+                n.error = Some(e.to_string());
             }
-        }
-        if res.is_ok() {
-            self.enabled.store(true, Ordering::Release);
         }
         on_progress(self.status());
         res
     }
 
-    fn download_pack_inner(&self, url: &str, on_progress: &impl Fn(PanelModelStatus)) -> Result<()> {
-        self.shutdown();
+    fn fetch(&self, url: &str, on_progress: &impl Fn(PanelModelStatus)) -> Result<()> {
+        // reqwest is built without one, and panics if none is set.
+        if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        }
         std::fs::create_dir_all(&self.dir)?;
-        let tmp_zip = self.dir.join("download.zip.part");
-        let _ = std::fs::remove_file(&tmp_zip);
-
+        let mut zip = tempfile::Builder::new().prefix("download-").tempfile_in(&self.dir)?;
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        let dl_res: Result<()> = rt.block_on(async {
+        rt.block_on(async {
+            // No limit on the whole: 41 MB takes a slow line a while. Only on hearing nothing.
             let client = reqwest::Client::builder()
                 .user_agent("AionComics")
-                .timeout(Duration::from_secs(600))
+                .connect_timeout(Duration::from_secs(15))
+                .read_timeout(Duration::from_secs(30))
                 .build()?;
-            let mut resp = client.get(url).send().await.context("Couldn't reach the download server.")?;
+            let offline = "Couldn't download it. Check the internet connection.";
+            let mut resp = client.get(url).send().await.context(offline)?;
             if !resp.status().is_success() {
-                bail!("Download isn't available yet (HTTP {}). You can also install from a local file.", resp.status().as_u16());
+                bail!("The download isn't available right now ({}).", resp.status().as_u16());
             }
             let total = resp.content_length().unwrap_or(0);
-            let mut out = std::fs::File::create(&tmp_zip)?;
-            let mut got: u64 = 0;
-            let mut last_emit = Instant::now();
-            while let Some(chunk) = resp.chunk().await? {
-                if self.cancel_dl.load(Ordering::Acquire) {
-                    bail!("Download canceled.");
-                }
-                out.write_all(&chunk)?;
+            let (mut got, mut last) = (0u64, Instant::now());
+            while let Some(chunk) = resp.chunk().await.context(offline)? {
+                ensure!(!self.cancel_dl.load(Ordering::Acquire), "Download canceled.");
+                zip.write_all(&chunk)?;
                 got += chunk.len() as u64;
-                if total > 0 && last_emit.elapsed() >= Duration::from_millis(120) {
-                    last_emit = Instant::now();
-                    self.inner.lock().unwrap().progress = (got as f32 / total as f32).clamp(0.0, 0.98);
+                if total > 0 && last.elapsed() >= Duration::from_millis(120) {
+                    last = Instant::now();
+                    self.notes.lock().unwrap().progress = (got as f32 / total as f32).min(0.99);
                     on_progress(self.status());
                 }
             }
-            out.flush()?;
             Ok(())
-        });
-
-        if let Err(e) = dl_res {
-            let _ = std::fs::remove_file(&tmp_zip);
-            return Err(e);
-        }
-
-        let ex_res = extract_pack_zip(&tmp_zip, &self.dir);
-        let _ = std::fs::remove_file(&tmp_zip);
-        ex_res
+        })?;
+        zip.flush()?;
+        self.unpack(zip.path())
     }
 
     pub fn cancel_download(&self) {
@@ -455,245 +567,270 @@ impl PanelModel {
     }
 
     pub fn remove(&self) -> Result<()> {
-        self.cancel_dl.store(true, Ordering::Release);
+        self.cancel_download();
         self.enabled.store(false, Ordering::Release);
-        self.shutdown();
-        if self.dir.exists() {
-            std::fs::remove_dir_all(&self.dir)?;
+        self.stop();
+        let mut pipes = self.pipes.lock().unwrap();
+        *pipes = None;
+        self.stop();
+        for (name, _) in PACK {
+            let f = self.dir.join(name);
+            if f.exists() {
+                std::fs::remove_file(f)?;
+            }
         }
-        let mut g = self.inner.lock().unwrap();
-        g.last_provider = None;
-        g.force_cpu = false;
-        g.cpu_only = false;
-        g.dead_until = None;
-        g.error = None;
+        // Only if nothing else is in it.
+        let _ = std::fs::remove_dir(&self.dir);
+        self.start_afresh();
         Ok(())
     }
 }
 
 impl Drop for PanelModel {
     fn drop(&mut self) {
-        self.shutdown();
+        self.stop();
     }
 }
 
-fn run_request(w: &mut RunningWorker, bytes: &[u8]) -> Result<Vec<[f32; 4]>> {
-    let len = u32::try_from(bytes.len()).context("page exceeds 4 GB")?;
-    w.stdin.write_all(&len.to_le_bytes())?;
-    w.stdin.write_all(bytes)?;
-    w.stdin.flush()?;
+impl Pipes {
+    fn page(&mut self, bytes: &[u8]) -> Result<PageReply> {
+        let len = u32::try_from(bytes.len()).context("page over 4 GB")?;
+        self.stdin.write_all(&len.to_le_bytes())?;
+        self.stdin.write_all(bytes)?;
+        self.stdin.flush()?;
+        read_reply(&mut self.stdout)
+    }
+}
+
+fn read_reply<T: serde::de::DeserializeOwned>(from: &mut impl BufRead) -> Result<T> {
     let mut line = String::new();
-    let n = w.stdout.read_line(&mut line)?;
-    if n == 0 {
-        bail!("worker exited unexpectedly");
-    }
-    let reply: PageReply = serde_json::from_str(line.trim()).context("invalid worker reply")?;
-    if !reply.ok {
-        bail!("{}", reply.error.unwrap_or_else(|| "detection failed".into()));
-    }
-    Ok(reply.boxes.unwrap_or_default())
+    ensure!(from.read_line(&mut line)? > 0, "it closed without answering");
+    serde_json::from_str(line.trim()).context("answer not understood")
 }
 
-fn spawn_worker(model_dir: &Path, force_cpu: bool) -> Result<RunningWorker> {
-    let exe = find_worker_exe().context("panel helper binary (aion-panels.exe) not found")?;
-    let model = model_dir.join(MODEL_FILE);
-    let ort_dll = model_dir.join(ORT_DLL);
-    anyhow::ensure!(model.is_file(), "model file missing: {}", model.display());
-    anyhow::ensure!(ort_dll.is_file(), "runtime library missing: {}", ort_dll.display());
+/// How closely one of the built-in detection's panels has to match the model's to lend its outline.
+const SAME_PANEL: f32 = 0.85;
 
-    let mut cmd = Command::new(&exe);
-    cmd.arg("--model")
-        .arg(&model)
-        .arg("--ort")
-        .arg(&ort_dll)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    if force_cpu {
-        cmd.arg("--cpu");
+/// The model finds upright boxes. Where the built-in detection found the same panel and knows it is
+/// slanted, its outline is kept, so the spotlight follows the panel's real edges.
+fn with_outlines(mut found: Vec<Panel>, shapes: &[Panel]) -> Vec<Panel> {
+    for p in &mut found {
+        p.poly = shapes.iter().filter(|s| s.poly.is_some() && overlap(p, s) >= SAME_PANEL).find_map(|s| s.poly.clone());
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    let mut child = cmd.spawn().with_context(|| format!("failed to launch {}", exe.display()))?;
-    let stdin = BufWriter::new(child.stdin.take().context("no worker stdin")?);
-    let mut stdout = BufReader::new(child.stdout.take().context("no worker stdout")?);
-
-    let mut line = String::new();
-    let n = stdout.read_line(&mut line)?;
-    if n == 0 {
-        let _ = child.kill();
-        let _ = child.wait();
-        bail!("panel worker exited before ready");
-    }
-    let msg: ReadyMsg = serde_json::from_str(line.trim()).context("invalid worker handshake")?;
-    if !msg.ready {
-        let _ = child.kill();
-        let _ = child.wait();
-        bail!("{}", msg.error.unwrap_or_else(|| "worker init failed".into()));
-    }
-    Ok(RunningWorker {
-        child,
-        stdin,
-        stdout,
-        provider: msg.provider.unwrap_or_else(|| "cpu".into()),
-        size: msg.size.unwrap_or(1536),
-        last_used: Instant::now(),
-    })
+    found
 }
 
-/// Locate `aion-panels.exe` beside the running executable (installed app) or in Cargo's target/gen
-/// folders (during `cargo tauri dev` and unit tests).
-pub fn find_worker_exe() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("AION_PANELS_WORKER_EXE").map(PathBuf::from)
-        && p.is_file()
-    {
-        return Some(p);
-    }
-    let exe_name = if cfg!(windows) { "aion-panels.exe" } else { "aion-panels" };
-    if let Ok(cur) = std::env::current_exe()
-        && let Some(dir) = cur.parent()
-    {
-        let candidates = [
-            dir.join(exe_name),
-            dir.join("panels").join(exe_name),
-            // In `target/debug/deps/<test>.exe` -> `target/debug/aion-panels.exe` or `target/release/aion-panels.exe`
-            dir.parent().map(|p| p.join(exe_name)).unwrap_or_default(),
-            dir.parent().and_then(|p| p.parent()).map(|p| p.join("release").join(exe_name)).unwrap_or_default(),
-            dir.parent().and_then(|p| p.parent()).map(|p| p.join("debug").join(exe_name)).unwrap_or_default(),
-        ];
-        for c in candidates {
-            if c.is_file() {
-                return Some(c);
-            }
-        }
-    }
-    let manifest_gen = Path::new(env!("CARGO_MANIFEST_DIR")).join("gen").join("panels").join(exe_name);
-    if manifest_gen.is_file() {
-        return Some(manifest_gen);
-    }
-    None
+fn overlap(a: &Panel, b: &Panel) -> f32 {
+    let w = ((a.x + a.w).min(b.x + b.w) - a.x.max(b.x)).max(0.0);
+    let h = ((a.y + a.h).min(b.y + b.h) - a.y.max(b.y)).max(0.0);
+    let both = w * h;
+    both / (a.w * a.h + b.w * b.h - both).max(f32::EPSILON)
 }
 
-fn extract_pack_zip(zip_path: &Path, dst_dir: &Path) -> Result<()> {
-    let file = std::fs::File::open(zip_path)?;
-    let mut archive = zip::ZipArchive::new(file).context("Not a valid .zip archive.")?;
-    let mut got_model = false;
-    let mut got_ort = false;
-    let mut model_sha = String::new();
+#[cfg(windows)]
+fn on_battery() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.ACLineStatus == 0
+}
 
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        if entry.is_dir() {
-            continue;
-        }
-        let entry_name = entry.name().map_err(|e| anyhow::anyhow!("{e}"))?.into_owned();
-        let Some(fname) = Path::new(&entry_name).file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !matches!(fname, MODEL_FILE | ORT_DLL | DML_DLL) {
-            continue;
-        }
-        let tmp = dst_dir.join(format!("{fname}.part"));
-        let mut out = std::fs::File::create(&tmp)?;
-        let mut sha = Sha256Ctx::new(&SHA256);
+#[cfg(not(windows))]
+fn on_battery() -> bool {
+    false
+}
+
+/// `aion-panels.exe`: beside AionComics.exe once installed, or in Cargo's folders for tests and
+/// `cargo tauri dev`.
+fn find_worker_exe() -> Option<PathBuf> {
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(p) = FOUND.get() {
+        return Some(p.clone());
+    }
+    let name = if cfg!(windows) { "aion-panels.exe" } else { "aion-panels" };
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name)));
+    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dev = [built.join("gen").join("panels").join(name), built.join("target").join("release").join(name)];
+    let found = std::env::var_os("AION_PANELS_WORKER_EXE").map(PathBuf::from).into_iter().chain(beside);
+    let found = found.chain(dev.into_iter().filter(|_| cfg!(debug_assertions) || cfg!(test))).find(|p| p.is_file())?;
+    Some(FOUND.get_or_init(|| found).clone())
+}
+
+/// Unpack the pack's files into `dst`, refusing it unless every one is exactly as released.
+fn extract_pack(zip_path: &Path, dst: &Path) -> Result<()> {
+    let not_it = "That isn't the panel detection pack, or it's damaged.";
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).context(not_it)?;
+    for (name, sha) in PACK {
+        let mut entry = archive.by_name(name).context(not_it)?;
+        let mut out = std::fs::File::create(dst.join(name))?;
+        let mut sum = Sha256Ctx::new(&SHA256);
         let mut buf = [0u8; 65536];
         loop {
-            let n = entry.read(&mut buf)?;
+            let n = entry.read(&mut buf).context(not_it)?;
             if n == 0 {
                 break;
             }
+            sum.update(&buf[..n]);
             out.write_all(&buf[..n])?;
-            if fname == MODEL_FILE {
-                sha.update(&buf[..n]);
-            }
         }
-        out.flush()?;
-        drop(out);
-        if fname == MODEL_FILE {
-            model_sha = sha.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-            got_model = true;
-        } else if fname == ORT_DLL {
-            got_ort = true;
-        }
-        std::fs::rename(&tmp, dst_dir.join(fname))?;
-    }
-
-    if !got_model || !got_ort {
-        bail!("The archive is missing required model files ({MODEL_FILE} and {ORT_DLL}).");
-    }
-    if std::env::var_os("AION_PANEL_SKIP_SHA").is_none() && model_sha != MODEL_SHA256 {
-        let _ = std::fs::remove_file(dst_dir.join(MODEL_FILE));
-        bail!("The downloaded model didn't match the expected checksum.");
+        let got: String = sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        ensure!(got == sha, not_it);
     }
     Ok(())
 }
 
 fn dir_size(dir: &Path) -> u64 {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.metadata().ok())
-        .filter(|m| m.is_file())
-        .map(|m| m.len())
-        .sum()
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn status_when_not_installed() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), false);
-        let st = pm.status();
-        assert!(!st.enabled);
-        assert!(!st.installed);
-        assert_eq!(st.size_bytes, 0);
-        assert!(pm.detect_for_reader(&[]).is_none());
+    fn panel(x: f32, y: f32, w: f32, h: f32, poly: Option<Vec<[f32; 2]>>) -> Panel {
+        Panel { x, y, w, h, poly }
     }
 
     #[test]
-    fn zip_install_rejects_bad_checksum_and_missing_files() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), false);
-        let zip_path = tmp.path().join("bad.zip");
-        {
-            let f = std::fs::File::create(&zip_path).unwrap();
-            let mut zw = zip::ZipWriter::new(f);
-            let opts = zip::write::SimpleFileOptions::default();
-            zw.start_file("kilo89.onnx", opts).unwrap();
-            zw.write_all(b"not-a-real-model").unwrap();
-            zw.start_file("onnxruntime.dll", opts).unwrap();
-            zw.write_all(b"stub-dll").unwrap();
-            zw.finish().unwrap();
-        }
-        let err = pm.install_from_file(&zip_path).unwrap_err().to_string();
-        assert!(err.contains("checksum"), "unexpected error: {err}");
-        assert!(!pm.is_installed());
-    }
-
-    #[test]
-    #[ignore]
-    fn live_worker_end_to_end() {
-        let model_dir = std::env::var("AION_PANEL_MODEL_DIR").expect("set AION_PANEL_MODEL_DIR");
-        let sample = std::env::var("AION_PANEL_TEST_PAGE").expect("set AION_PANEL_TEST_PAGE");
+    fn nothing_installed_means_no_answer() {
         let tmp = tempfile::tempdir().unwrap();
         let pm = PanelModel::new(tmp.path(), true);
-        assert_eq!(pm.dir(), Path::new(&model_dir));
-        assert!(pm.active(), "model or worker missing: {:?}", pm.status());
-        let bytes = std::fs::read(&sample).unwrap();
-        let found = pm.detect_for_reader(&bytes).expect("expected ML panels");
-        assert!(!found.is_empty(), "expected non-empty panels on {sample}");
-        let st = pm.status();
-        assert!(st.provider.is_some(), "provider not reported: {st:?}");
-        println!("live_worker_end_to_end: provider={:?} panels={}", st.provider, found.len());
-        pm.shutdown();
+        assert!(!pm.status().installed);
+        assert!(pm.detect(&[], For::Reader).is_none() && pm.detect(&[], For::Ahead).is_none());
+    }
+
+    #[test]
+    fn a_wrong_pack_is_refused_and_the_installed_one_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), false);
+        std::fs::create_dir_all(&pm.dir).unwrap();
+        for (name, _) in PACK {
+            std::fs::write(pm.dir.join(name), "installed").unwrap();
+        }
+        let bad = tmp.path().join("bad.zip");
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&bad).unwrap());
+        for (name, _) in PACK {
+            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zw.write_all(b"something else").unwrap();
+        }
+        zw.finish().unwrap();
+        assert!(pm.install_from_file(&bad).unwrap_err().to_string().contains("damaged"));
+        for (name, _) in PACK {
+            assert_eq!(std::fs::read_to_string(pm.dir.join(name)).unwrap(), "installed");
+        }
+        assert_eq!(std::fs::read_dir(&pm.dir).unwrap().count(), PACK.len(), "nothing left behind");
+        assert!(!pm.is_enabled());
+    }
+
+    #[test]
+    fn a_failed_download_is_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), false);
+        // Nothing listens there. (Before a provider was set, this panicked, closing the app.)
+        let e = pm.fetch("https://127.0.0.1:9/pack.zip", &|_| {}).unwrap_err();
+        assert!(e.to_string().contains("internet connection"), "{e:#}");
+    }
+
+    #[test]
+    fn crashes_move_it_to_the_processor_then_stop_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), true);
+        let e = anyhow::anyhow!("crash");
+        assert!(pm.fault(&e) && !pm.on_cpu.load(Ordering::Acquire), "once may be bad luck");
+        assert!(pm.fault(&e) && pm.on_cpu.load(Ordering::Acquire));
+        assert!(pm.fault(&e) && !pm.fault(&e));
+        assert!(pm.given_up.load(Ordering::Acquire) && pm.status().error.is_some());
+        pm.set_enabled(true);
+        assert!(!pm.given_up.load(Ordering::Acquire) && pm.status().error.is_none());
+    }
+
+    #[test]
+    fn a_stand_in_is_replaced_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), true);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let t = told.clone();
+        pm.on_better(move |id, page| t.lock().unwrap().push((id, page)));
+        pm.stood_in(7, 3);
+        for (id, page) in [(7, 2), (7, 3), (7, 3)] {
+            pm.page_done(id, page);
+        }
+        assert_eq!(*told.lock().unwrap(), [(7, 3)]);
+    }
+
+    #[test]
+    fn slanted_outlines_come_from_the_same_panel_only() {
+        let slant = Some(vec![[0.0, 0.0], [0.5, 0.0], [0.4, 0.5], [0.0, 0.5]]);
+        let shapes = [panel(0.0, 0.0, 0.5, 0.5, slant.clone()), panel(0.5, 0.5, 0.5, 0.5, slant.clone())];
+        let out = with_outlines(vec![panel(0.01, 0.0, 0.49, 0.5, None), panel(0.5, 0.5, 0.5, 0.25, None)], &shapes);
+        assert_eq!((out[0].poly.clone(), out[1].poly.clone()), (slant, None));
+    }
+
+    /// The real helper through everything that can happen to it.
+    /// `AION_PANEL_MODEL_DIR=<pack folder> AION_PANEL_TEST_PAGE=<a page> cargo test --lib live_helper -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_helper() {
+        let page = std::fs::read(std::env::var("AION_PANEL_TEST_PAGE").unwrap()).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), true);
+        let ready = |pm: &PanelModel| pm.ready.load(Ordering::Acquire);
+        let t = Instant::now();
+        assert!(pm.detect(&page, For::Reader).is_none(), "the reader doesn't wait for it to start");
+        assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
+        while !ready(&pm) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!("ready after {:?}: {:?}", t.elapsed(), pm.status());
+        let t = Instant::now();
+        let found = pm.detect(&page, For::Reader).unwrap();
+        println!("{} panels in {:?}", found.panels.len(), t.elapsed());
+        // A page that isn't a picture is no reason to restart, let alone leave the graphics card.
+        for _ in 0..5 {
+            assert!(pm.detect(b"not a picture", For::Ahead).is_none());
+        }
+        assert!(ready(&pm) && !pm.on_cpu.load(Ordering::Acquire) && pm.faults.load(Ordering::Acquire) == 0);
+        // Crashing once: started again, same answer.
+        pm.process.lock().unwrap().as_mut().unwrap().kill().unwrap();
+        let again = pm.detect(&page, For::Ahead).unwrap();
+        assert!(again.finished && again.panels.len() == found.panels.len());
+        assert!(!pm.on_cpu.load(Ordering::Acquire));
+        // Stuck: stopped by the watch, and counted as a crash.
+        *pm.limit.lock().unwrap() = Some(Instant::now() - Duration::from_secs(1));
+        pm.watch();
+        *pm.limit.lock().unwrap() = None;
+        assert_eq!(pm.detect(&page, For::Ahead).unwrap().panels.len(), found.panels.len(), "on the processor by now");
+        assert!(pm.on_cpu.load(Ordering::Acquire) && pm.status().works_ahead);
+        // The processor in the middle of a page: neither the reader nor turning it off waits for that.
+        let (me, bytes) = (pm.clone(), page.clone());
+        let busy = std::thread::spawn(move || me.detect(&bytes, For::Ahead));
+        std::thread::sleep(Duration::from_millis(700));
+        let t = Instant::now();
+        assert!(pm.detect(&page, For::Reader).is_none());
+        pm.status();
+        pm.set_enabled(false);
+        assert!(t.elapsed() < Duration::from_millis(300), "{:?}", t.elapsed());
+        assert!(busy.join().unwrap().is_none());
+        assert!(pm.process.lock().unwrap().is_none() && !pm.given_up.load(Ordering::Acquire));
+    }
+
+    /// Every page listed in the file `AION_PANEL_LIST` (one path a line), as the app would answer it:
+    /// a JSON line each in `AION_PANEL_OUT`, to be scored against the checked answers.
+    #[test]
+    #[ignore]
+    fn live_pages() {
+        let list = std::fs::read_to_string(std::env::var("AION_PANEL_LIST").unwrap()).unwrap();
+        let mut out = std::fs::File::create(std::env::var("AION_PANEL_OUT").unwrap()).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let pm = PanelModel::new(tmp.path(), true);
+        for file in list.lines().filter(|l| !l.is_empty()) {
+            let bytes = std::fs::read(file).unwrap();
+            let t = Instant::now();
+            // AION_PANEL_READER=1: as for the page on screen.
+            let who = if pm.ready.load(Ordering::Acquire) && std::env::var("AION_PANEL_READER").is_ok() { For::Reader } else { For::Ahead };
+            let found = pm.detect(&bytes, who);
+            let ms = t.elapsed().as_millis() as u64;
+            let finished = found.as_ref().is_some_and(|f| f.finished);
+            writeln!(out, "{}", serde_json::json!({ "file": file, "ms": ms, "finished": finished, "panels": found.map(|f| f.panels) })).unwrap();
+        }
     }
 }
