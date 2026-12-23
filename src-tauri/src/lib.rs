@@ -1022,7 +1022,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         .ok()
         .flatten()
         .is_some_and(|v| v == "1");
-    let panel_model = panelmodel::PanelModel::new(&data_dir, enhanced_panels);
+    let panel_model = panelmodel::PanelModel::new(panelmodel::folder(), enhanced_panels);
     let readers = ReadPool::open(&db_path, 1, 3)?;
     let state: Shared = Arc::new(AppState {
         data_dir: data_dir.clone(),
@@ -1375,10 +1375,6 @@ pub fn run() {
             commands::settings::open_data_folder,
             commands::settings::panel_model_status,
             commands::settings::set_panel_model_enabled,
-            commands::settings::install_panel_model,
-            commands::settings::download_panel_model,
-            commands::settings::cancel_panel_model_download,
-            commands::settings::remove_panel_model,
             commands::comicvine::edit_comic_meta,
             commands::comicvine::cv_status,
             commands::comicvine::cv_open_site,
