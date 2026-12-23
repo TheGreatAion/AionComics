@@ -78,9 +78,10 @@
 
   const pmLine = $derived.by(() => {
     if (!pm) return "";
-    const how = !pm.provider ? "" : pm.provider === "directml" ? "Runs on your graphics card" : "Runs on your processor";
+    const what = "Replaces the old rule set with a model that finds the panels";
+    const how = !pm.provider ? "" : pm.provider === "directml" ? ". Runs on your graphics card" : ". Runs on your processor";
     const ahead = pm.worksAhead ? ", a few pages ahead of you" : "";
-    return pm.enabled && !pm.error && how ? how + ahead : "Finds panels standard Guided View misses";
+    return pm.enabled && !pm.error && how ? what + how + ahead : what;
   });
 
   $effect(() => {
@@ -414,6 +415,14 @@
 <svelte:window onkeydowncapture={capture} />
 {#if previewSource}<RestoreDialog source={previewSource} onclose={() => { previewSource = null; void refreshBackups(); }} />{/if}
 
+{#snippet keycaps(keys: string[])}
+  {#if keys.length}
+    {#each pretty(keys[0]).split(/\+(?=.)/) as part, i (i)}{#if i}<span class="plus">+</span>{/if}<kbd>{part}</kbd>{/each}
+  {:else}
+    <span class="none">none</span>
+  {/if}
+{/snippet}
+
 {#snippet toggle(on: boolean, flip: () => void, label: string)}
   <button class="tog" class:on role="switch" aria-checked={on} aria-label={label} onclick={flip}><i></i></button>
 {/snippet}
@@ -479,15 +488,8 @@
           <section class:shown={shown === "guided"}>
             <h2 class="section-title">Guided View</h2>
             <div class="row">
-              <div class="lbl">Start books in Guided View<small>Press V in a book to switch</small></div>
-              <div class="chips">
-                <button class="chip" class:on={prefs.guidedManga} aria-pressed={prefs.guidedManga} onclick={() => set("guidedManga", !prefs.guidedManga)}>
-                  {#if prefs.guidedManga}<Icon name="check" size={14} />{/if}Manga
-                </button>
-                <button class="chip" class:on={prefs.guidedComics} aria-pressed={prefs.guidedComics} onclick={() => set("guidedComics", !prefs.guidedComics)}>
-                  {#if prefs.guidedComics}<Icon name="check" size={14} />{/if}Comics
-                </button>
-              </div>
+              <div class="lbl">Turn Guided View on or off<small>Press this key while reading</small></div>
+              <span class="cap">{@render keycaps(keysFor(ACTIONS.find((a) => a.id === "guided")!, overrides))}</span>
             </div>
             <div class="row">
               <div class="lbl">Speed<small>Moving from panel to panel</small></div>
@@ -679,10 +681,8 @@
                 <span class="cap">
                   {#if listening === a.id}
                     <kbd class="wait">…</kbd>
-                  {:else if keys.length}
-                    {#each pretty(keys[0]).split(/\+(?=.)/) as part, i (i)}{#if i}<span class="plus">+</span>{/if}<kbd>{part}</kbd>{/each}
                   {:else}
-                    <span class="none">none</span>
+                    {@render keycaps(keys)}
                   {/if}
                 </span>
               </button>
@@ -1198,31 +1198,6 @@
   .tog.on i {
     transform: translateX(15px);
     background: var(--bg);
-  }
-
-  .chips {
-    display: flex;
-    gap: 8px;
-  }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--r-full);
-    color: var(--text-2);
-    font-size: var(--u-body);
-  }
-  .chip:hover:not(.on) {
-    color: var(--text);
-  }
-  .chip.on {
-    background: var(--text);
-    color: var(--bg);
-    border-color: var(--text);
-    padding-left: 10px;
   }
 
   /* Choices shown as small pictures of what they do. */

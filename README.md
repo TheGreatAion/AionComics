@@ -269,7 +269,7 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 
 - **Look**: dark, light or matching Windows; how much screens and covers move; the printed cover behind library names.
 - **Reading**: page brightness and contrast, fit, two pages side by side, manga pairs right to left, scrolling, what's behind the page, the page number and clock, and books taken off Continue reading.
-- **Guided View**: start books in it, how it moves from panel to panel, what shows around the panel, tall panels, and Advanced Guided View, a model that finds panels the standard way misses. It runs on your PC, and comes with the installer but not the portable copy.
+- **Guided View**: the key that turns it on, how it moves from panel to panel, what shows around the panel, tall panels, and Advanced Guided View, which replaces the old rule set with a model that finds the panels. It runs on your PC, and comes with the installer but not the portable copy.
 - **Keyboard**: every reader shortcut, changeable.
 - **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, duplicates, and *Library check*, which finds books that won't open.
 - **Comic Vine**: your key, and reading the details stored in the files.
