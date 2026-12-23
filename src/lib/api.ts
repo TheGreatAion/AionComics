@@ -952,22 +952,15 @@ export const api = {
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
   panelModelStatus: () => call<PanelModelStatus>("panel_model_status"),
   setPanelModelEnabled: (enabled: boolean) => call<PanelModelStatus>("set_panel_model_enabled", { enabled }),
-  installPanelModel: (path: string) => call<PanelModelStatus>("install_panel_model", { path }),
-  downloadPanelModel: () => call<PanelModelStatus>("download_panel_model"),
-  cancelPanelModelDownload: () => call<PanelModelStatus>("cancel_panel_model_download"),
-  removePanelModel: () => call<PanelModelStatus>("remove_panel_model"),
 };
 
-/** Optional local panel detection model (Kilo 89). */
+/** Advanced Guided View (the Kilo 89 panel detector). */
 export interface PanelModelStatus {
   enabled: boolean;
-  installed: boolean;
-  workerPresent: boolean;
+  /** Whether this copy came with it: the portable one doesn't. */
+  available: boolean;
   provider: string | null;
   worksAhead: boolean;
-  sizeBytes: number;
-  downloading: boolean;
-  progress: number;
   error: string | null;
 }
 

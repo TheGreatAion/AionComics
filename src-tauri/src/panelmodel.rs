@@ -8,15 +8,14 @@
 //! answered by the built-in detection (a stand-in), and the background pass looks at it again.
 
 use std::collections::HashSet;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail, ensure};
-use ring::digest::{Context as Sha256Ctx, SHA256};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::panels::{self, Panel};
@@ -26,20 +25,12 @@ pub const ML_PANELS_VERSION: i64 = 1002;
 /// Setting key in `settings` table ("1" = on, "0" = off).
 pub const SETTING: &str = "enhanced_panels";
 
+const WORKER: &str = if cfg!(windows) { "aion-panels.exe" } else { "aion-panels" };
 const MODEL_FILE: &str = "kilo89.onnx";
 const ORT_DLL: &str = "onnxruntime.dll";
-const DML_DLL: &str = "DirectML.dll";
-/// What the pack holds, with the SHA-256 of each: two of these are programs AionComics runs, so
-/// nothing else is let in.
-const PACK: [(&str, &str); 4] = [
-    (MODEL_FILE, "4220783d78a748bcfb60dee0b623c7f0a21b7c98d4a1511e5b503dc5faf6fac6"),
-    (ORT_DLL, "e7eedec6a6f26dc39dc948276a75ef6d2bee3fff944d874ceed0bbd3b97bff40"),
-    (DML_DLL, "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"),
-    ("LICENSES.txt", "d0c2f99a0ac8e3cb1b3d08fc011c401b5e4776e218c6a2ccc1ae3e6340f01b52"),
-];
-/// Default non-latest GitHub release pack URL (never uses `releases/latest` so the app updater is unaffected).
-const DEFAULT_PACK_URL: &str =
-    "https://github.com/TheGreatAion/AionComics/releases/download/panel-model-v1/aion-panels-kilo89-win-x64.zip";
+/// What the installer puts in the `panels` folder beside AionComics.exe (gathered and checked by
+/// `scripts/build-panels-worker.mjs`). The portable copy is one file, so it does without.
+const FILES: [&str; 4] = [WORKER, MODEL_FILE, ORT_DLL, "DirectML.dll"];
 
 /// Stop the helper after this long without a page, to give the memory back.
 const IDLE_UNLOAD: Duration = Duration::from_secs(60);
@@ -65,15 +56,12 @@ const SLOW: u8 = 2;
 #[serde(rename_all = "camelCase")]
 pub struct PanelModelStatus {
     pub enabled: bool,
-    pub installed: bool,
-    pub worker_present: bool,
+    /// Whether this copy of AionComics came with it.
+    pub available: bool,
     /// What it ran on when last started: "directml", "cpu", or null if it hasn't been yet.
     pub provider: Option<String>,
     /// Too slow here for the page on screen, so it only works on the pages ahead.
     pub works_ahead: bool,
-    pub size_bytes: u64,
-    pub downloading: bool,
-    pub progress: f32,
     pub error: Option<String>,
 }
 
@@ -125,18 +113,15 @@ pub struct Found {
 #[derive(Default)]
 struct Notes {
     provider: Option<String>,
-    downloading: bool,
-    progress: f32,
     error: Option<String>,
 }
 
 type Better = Box<dyn Fn(i64, i64) + Send + Sync>;
 
 pub struct PanelModel {
-    dir: PathBuf,
+    dir: Option<PathBuf>,
     enabled: AtomicBool,
-    cancel_dl: AtomicBool,
-    /// Held while a page is worked on, and while the helper starts or its files are replaced.
+    /// Held while a page is worked on, and while the helper starts.
     pipes: Mutex<Option<Pipes>>,
     process: Mutex<Option<Child>>,
     /// When the helper counts as stuck, while it is being waited for.
@@ -155,12 +140,11 @@ pub struct PanelModel {
 }
 
 impl PanelModel {
-    pub fn new(data_dir: &Path, enabled: bool) -> Arc<Self> {
-        let dir = std::env::var_os("AION_PANEL_MODEL_DIR").map(PathBuf::from).unwrap_or_else(|| data_dir.join("panel-model"));
+    /// `dir`: see `folder`.
+    pub fn new(dir: Option<PathBuf>, enabled: bool) -> Arc<Self> {
         let me = Arc::new(Self {
             dir,
             enabled: AtomicBool::new(enabled),
-            cancel_dl: AtomicBool::new(false),
             pipes: Mutex::new(None),
             process: Mutex::new(None),
             limit: Mutex::new(None),
@@ -191,13 +175,9 @@ impl PanelModel {
         self.enabled.load(Ordering::Acquire)
     }
 
-    pub fn is_installed(&self) -> bool {
-        [MODEL_FILE, ORT_DLL, DML_DLL].iter().all(|f| self.dir.join(f).is_file())
-    }
-
-    /// Turned on, with everything it needs, and not given up on after crashing.
+    /// Turned on, there to use, and not given up on after crashing.
     pub fn active(&self) -> bool {
-        self.is_enabled() && !self.given_up.load(Ordering::Acquire) && self.is_installed() && find_worker_exe().is_some()
+        self.is_enabled() && !self.given_up.load(Ordering::Acquire) && self.dir.is_some()
     }
 
     /// `active`, and worth using for books prepared while AionComics sits idle.
@@ -215,18 +195,12 @@ impl PanelModel {
     }
 
     pub fn status(&self) -> PanelModelStatus {
-        let installed = self.is_installed();
-        let size_bytes = if installed { dir_size(&self.dir) } else { 0 };
         let n = self.notes.lock().unwrap();
         PanelModelStatus {
             enabled: self.is_enabled(),
-            installed,
-            worker_present: find_worker_exe().is_some(),
+            available: self.dir.is_some(),
             provider: n.provider.clone(),
             works_ahead: self.speed.load(Ordering::Acquire) == SLOW,
-            size_bytes,
-            downloading: n.downloading,
-            progress: n.progress,
             error: n.error.clone(),
         }
     }
@@ -299,9 +273,10 @@ impl PanelModel {
     }
 
     fn start(&self) -> Result<Pipes> {
-        let exe = find_worker_exe().context("aion-panels.exe not found")?;
+        let dir = self.dir.as_ref().context("no panels folder")?;
+        let exe = dir.join(WORKER);
         let mut cmd = Command::new(&exe);
-        cmd.arg("--model").arg(self.dir.join(MODEL_FILE)).arg("--ort").arg(self.dir.join(ORT_DLL));
+        cmd.arg("--model").arg(dir.join(MODEL_FILE)).arg("--ort").arg(dir.join(ORT_DLL));
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if self.on_cpu.load(Ordering::Acquire) {
             cmd.arg("--cpu");
@@ -469,121 +444,6 @@ impl PanelModel {
         }
     }
 
-    // ---------- the pack ----------
-
-    /// Install from a pack saved on this PC.
-    pub fn install_from_file(&self, src: &Path) -> Result<()> {
-        ensure!(src.is_file(), "That file isn't there anymore.");
-        std::fs::create_dir_all(&self.dir)?;
-        self.unpack(src)
-    }
-
-    /// Check the pack's files, then put them in place of what is there and turn the model on.
-    fn unpack(&self, zip: &Path) -> Result<()> {
-        let fresh = tempfile::Builder::new().prefix("new-").tempdir_in(&self.dir)?;
-        extract_pack(zip, fresh.path())?;
-        self.stop();
-        let mut pipes = self.pipes.lock().unwrap();
-        *pipes = None;
-        // One may have started between the two.
-        self.stop();
-        for (name, _) in PACK {
-            std::fs::rename(fresh.path().join(name), self.dir.join(name))?;
-        }
-        self.start_afresh();
-        self.enabled.store(true, Ordering::Release);
-        Ok(())
-    }
-
-    /// Download and install the pack, saying how it's going.
-    pub fn download_pack(&self, on_progress: impl Fn(PanelModelStatus)) -> Result<()> {
-        {
-            let mut n = self.notes.lock().unwrap();
-            if n.downloading {
-                return Ok(());
-            }
-            n.downloading = true;
-            n.progress = 0.0;
-            n.error = None;
-        }
-        self.cancel_dl.store(false, Ordering::Release);
-        on_progress(self.status());
-        let url = std::env::var("AION_PANEL_MODEL_URL").unwrap_or_else(|_| DEFAULT_PACK_URL.to_string());
-        let res = self.fetch(&url, &on_progress);
-        {
-            let mut n = self.notes.lock().unwrap();
-            n.downloading = false;
-            n.progress = 0.0;
-            if let Err(e) = &res
-                && !self.cancel_dl.load(Ordering::Acquire)
-            {
-                n.error = Some(e.to_string());
-            }
-        }
-        on_progress(self.status());
-        res
-    }
-
-    fn fetch(&self, url: &str, on_progress: &impl Fn(PanelModelStatus)) -> Result<()> {
-        // reqwest is built without one, and panics if none is set.
-        if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
-        }
-        std::fs::create_dir_all(&self.dir)?;
-        let mut zip = tempfile::Builder::new().prefix("download-").tempfile_in(&self.dir)?;
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        rt.block_on(async {
-            // No limit on the whole: 41 MB takes a slow line a while. Only on hearing nothing.
-            let client = reqwest::Client::builder()
-                .user_agent("AionComics")
-                .connect_timeout(Duration::from_secs(15))
-                .read_timeout(Duration::from_secs(30))
-                .build()?;
-            let offline = "Couldn't download it. Check the internet connection.";
-            let mut resp = client.get(url).send().await.context(offline)?;
-            if !resp.status().is_success() {
-                bail!("The download isn't available right now ({}).", resp.status().as_u16());
-            }
-            let total = resp.content_length().unwrap_or(0);
-            let (mut got, mut last) = (0u64, Instant::now());
-            while let Some(chunk) = resp.chunk().await.context(offline)? {
-                ensure!(!self.cancel_dl.load(Ordering::Acquire), "Download canceled.");
-                zip.write_all(&chunk)?;
-                got += chunk.len() as u64;
-                if total > 0 && last.elapsed() >= Duration::from_millis(120) {
-                    last = Instant::now();
-                    self.notes.lock().unwrap().progress = (got as f32 / total as f32).min(0.99);
-                    on_progress(self.status());
-                }
-            }
-            Ok(())
-        })?;
-        zip.flush()?;
-        self.unpack(zip.path())
-    }
-
-    pub fn cancel_download(&self) {
-        self.cancel_dl.store(true, Ordering::Release);
-    }
-
-    pub fn remove(&self) -> Result<()> {
-        self.cancel_download();
-        self.enabled.store(false, Ordering::Release);
-        self.stop();
-        let mut pipes = self.pipes.lock().unwrap();
-        *pipes = None;
-        self.stop();
-        for (name, _) in PACK {
-            let f = self.dir.join(name);
-            if f.exists() {
-                std::fs::remove_file(f)?;
-            }
-        }
-        // Only if nothing else is in it.
-        let _ = std::fs::remove_dir(&self.dir);
-        self.start_afresh();
-        Ok(())
-    }
 }
 
 impl Drop for PanelModel {
@@ -639,47 +499,13 @@ fn on_battery() -> bool {
     false
 }
 
-/// `aion-panels.exe`: beside AionComics.exe once installed, or in Cargo's folders for tests and
-/// `cargo tauri dev`.
-fn find_worker_exe() -> Option<PathBuf> {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(p) = FOUND.get() {
-        return Some(p.clone());
-    }
-    let name = if cfg!(windows) { "aion-panels.exe" } else { "aion-panels" };
-    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join(name)));
-    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dev = [built.join("gen").join("panels").join(name), built.join("target").join("release").join(name)];
-    let found = std::env::var_os("AION_PANELS_WORKER_EXE").map(PathBuf::from).into_iter().chain(beside);
-    let found = found.chain(dev.into_iter().filter(|_| cfg!(debug_assertions) || cfg!(test))).find(|p| p.is_file())?;
-    Some(FOUND.get_or_init(|| found).clone())
-}
-
-/// Unpack the pack's files into `dst`, refusing it unless every one is exactly as released.
-fn extract_pack(zip_path: &Path, dst: &Path) -> Result<()> {
-    let not_it = "That isn't the Advanced Guided View pack, or it's damaged.";
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).context(not_it)?;
-    for (name, sha) in PACK {
-        let mut entry = archive.by_name(name).context(not_it)?;
-        let mut out = std::fs::File::create(dst.join(name))?;
-        let mut sum = Sha256Ctx::new(&SHA256);
-        let mut buf = [0u8; 65536];
-        loop {
-            let n = entry.read(&mut buf).context(not_it)?;
-            if n == 0 {
-                break;
-            }
-            sum.update(&buf[..n]);
-            out.write_all(&buf[..n])?;
-        }
-        let got: String = sum.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-        ensure!(got == sha, not_it);
-    }
-    Ok(())
-}
-
-fn dir_size(dir: &Path) -> u64 {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
+/// The `panels` folder: beside AionComics.exe, or in the project for tests and `cargo tauri dev`.
+/// None when anything is missing from it.
+pub fn folder() -> Option<PathBuf> {
+    let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("panels")));
+    let dev = cfg!(any(debug_assertions, test)).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("gen").join("panels"));
+    let named = std::env::var_os("AION_PANELS_DIR").map(PathBuf::from);
+    named.into_iter().chain(beside).chain(dev).find(|d| FILES.iter().all(|f| d.join(f).is_file()))
 }
 
 #[cfg(test)]
@@ -691,49 +517,15 @@ mod tests {
     }
 
     #[test]
-    fn nothing_installed_means_no_answer() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), true);
-        assert!(!pm.status().installed);
+    fn without_its_files_there_is_no_answer() {
+        let pm = PanelModel::new(None, true);
+        assert!(!pm.status().available);
         assert!(pm.detect(&[], For::Reader).is_none() && pm.detect(&[], For::Ahead).is_none());
     }
 
     #[test]
-    fn a_wrong_pack_is_refused_and_the_installed_one_kept() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), false);
-        std::fs::create_dir_all(&pm.dir).unwrap();
-        for (name, _) in PACK {
-            std::fs::write(pm.dir.join(name), "installed").unwrap();
-        }
-        let bad = tmp.path().join("bad.zip");
-        let mut zw = zip::ZipWriter::new(std::fs::File::create(&bad).unwrap());
-        for (name, _) in PACK {
-            zw.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-            zw.write_all(b"something else").unwrap();
-        }
-        zw.finish().unwrap();
-        assert!(pm.install_from_file(&bad).unwrap_err().to_string().contains("damaged"));
-        for (name, _) in PACK {
-            assert_eq!(std::fs::read_to_string(pm.dir.join(name)).unwrap(), "installed");
-        }
-        assert_eq!(std::fs::read_dir(&pm.dir).unwrap().count(), PACK.len(), "nothing left behind");
-        assert!(!pm.is_enabled());
-    }
-
-    #[test]
-    fn a_failed_download_is_reported() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), false);
-        // Nothing listens there. (Before a provider was set, this panicked, closing the app.)
-        let e = pm.fetch("https://127.0.0.1:9/pack.zip", &|_| {}).unwrap_err();
-        assert!(e.to_string().contains("internet connection"), "{e:#}");
-    }
-
-    #[test]
     fn crashes_move_it_to_the_processor_then_stop_it() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), true);
+        let pm = PanelModel::new(None, true);
         let e = anyhow::anyhow!("crash");
         assert!(pm.fault(&e) && !pm.on_cpu.load(Ordering::Acquire), "once may be bad luck");
         assert!(pm.fault(&e) && pm.on_cpu.load(Ordering::Acquire));
@@ -745,8 +537,7 @@ mod tests {
 
     #[test]
     fn a_stand_in_is_replaced_once() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), true);
+        let pm = PanelModel::new(None, true);
         let told = Arc::new(Mutex::new(Vec::new()));
         let t = told.clone();
         pm.on_better(move |id, page| t.lock().unwrap().push((id, page)));
@@ -766,13 +557,12 @@ mod tests {
     }
 
     /// The real helper through everything that can happen to it.
-    /// `AION_PANEL_MODEL_DIR=<pack folder> AION_PANEL_TEST_PAGE=<a page> cargo test --lib live_helper -- --ignored --nocapture`
+    /// `AION_PANEL_TEST_PAGE=<a page> cargo test --lib live_helper -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn live_helper() {
         let page = std::fs::read(std::env::var("AION_PANEL_TEST_PAGE").unwrap()).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), true);
+        let pm = PanelModel::new(folder(), true);
         let ready = |pm: &PanelModel| pm.ready.load(Ordering::Acquire);
         let t = Instant::now();
         assert!(pm.detect(&page, For::Reader).is_none(), "the reader doesn't wait for it to start");
@@ -820,8 +610,7 @@ mod tests {
     fn live_pages() {
         let list = std::fs::read_to_string(std::env::var("AION_PANEL_LIST").unwrap()).unwrap();
         let mut out = std::fs::File::create(std::env::var("AION_PANEL_OUT").unwrap()).unwrap();
-        let tmp = tempfile::tempdir().unwrap();
-        let pm = PanelModel::new(tmp.path(), true);
+        let pm = PanelModel::new(folder(), true);
         for file in list.lines().filter(|l| !l.is_empty()) {
             let bytes = std::fs::read(file).unwrap();
             let t = Instant::now();

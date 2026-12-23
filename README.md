@@ -269,7 +269,7 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 
 - **Look**: dark, light or matching Windows; how much screens and covers move; the printed cover behind library names.
 - **Reading**: page brightness and contrast, fit, two pages side by side, manga pairs right to left, scrolling, what's behind the page, the page number and clock, and books taken off Continue reading.
-- **Guided View**: start books in it, how it moves from panel to panel, what shows around the panel, tall panels.
+- **Guided View**: start books in it, how it moves from panel to panel, what shows around the panel, tall panels, and Advanced Guided View, a model that finds panels the standard way misses. It runs on your PC, and comes with the installer but not the portable copy.
 - **Keyboard**: every reader shortcut, changeable.
 - **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, duplicates, and *Library check*, which finds books that won't open.
 - **Comic Vine**: your key, and reading the details stored in the files.
@@ -312,6 +312,8 @@ npm run tauri dev      # development
 npm run tauri build    # the app, and an installer at src-tauri/target/release/bundle/nsis
 ```
 
+Advanced Guided View's model and its runtime are too big for the repository, so a build from here has standard Guided View only.
+
 <details>
 <summary><b>Tests</b></summary>
 
@@ -353,6 +355,7 @@ src-tauri/src/
   editions.rs   a book's format, what it holds, and the story order
   panels.rs     Guided View panel detection (gutters and lines)
   frames.rs     Guided View panel detection (drawn frames)
+  panelmodel.rs Advanced Guided View: running the helper in src-tauri/panels-worker
   warm.rs       preparing pages and panels ahead of the reader
   stats.rs      reading sessions and what they add up to
   backup.rs     daily database backups and restoring them

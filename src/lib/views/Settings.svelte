@@ -47,7 +47,7 @@
   let version = $state("");
   // Books taken off Continue reading, to put back.
   let taken = $state<ComicCard[]>([]);
-  // Optional local panel detection model (Kilo 89).
+  // Advanced Guided View (the Kilo 89 panel detector).
   let pm = $state<PanelModelStatus | null>(null);
   let pmBusy = $state(false);
   let pmError = $state("");
@@ -57,8 +57,7 @@
     api.panelModelStatus().then((v) => (pm = v)).catch(() => {});
     const sub = listen<PanelModelStatus>("panel-model-changed", (e) => {
       pm = e.payload;
-      // Just installed, maybe: pages are looked at again.
-      if (!pm.downloading) forgetPanels();
+      forgetPanels();
     });
     return () => { void sub.then((off) => off()); };
   });
@@ -77,57 +76,11 @@
     }
   }
 
-  async function downloadPanelModel() {
-    if (pmBusy) return;
-    pmError = "";
-    try {
-      pm = await api.downloadPanelModel();
-    } catch (e) {
-      pmError = String(e);
-    }
-  }
-
-  async function installPanelModelFile() {
-    if (pmBusy) return;
-    const picked = await open({
-      title: "Choose the Advanced Guided View pack",
-      filters: [{ name: "Advanced Guided View pack", extensions: ["zip"] }],
-    });
-    if (!picked || typeof picked !== "string") return;
-    pmBusy = true;
-    pmError = "";
-    try {
-      pm = await api.installPanelModel(picked);
-      forgetPanels();
-    } catch (e) {
-      pmError = String(e);
-    } finally {
-      pmBusy = false;
-    }
-  }
-
-  async function removePanelModel() {
-    if (pmBusy) return;
-    pmBusy = true;
-    pmError = "";
-    try {
-      pm = await api.removePanelModel();
-      forgetPanels();
-    } catch (e) {
-      pmError = String(e);
-    } finally {
-      pmBusy = false;
-    }
-  }
-
   const pmLine = $derived.by(() => {
     if (!pm) return "";
-    if (pm.downloading) return `Downloading, ${Math.round(pm.progress * 100)}%`;
-    if (!pm.installed) return "Finds panels standard Guided View misses. A 41 MB download, and your pages never leave this PC.";
     const how = !pm.provider ? "" : pm.provider === "directml" ? "Runs on your graphics card" : "Runs on your processor";
     const ahead = pm.worksAhead ? ", a few pages ahead of you" : "";
-    const line = pm.enabled && !pm.error && how ? how + ahead : "Finds panels standard Guided View misses";
-    return `${line} (${bytes(pm.sizeBytes)})`;
+    return pm.enabled && !pm.error && how ? how + ahead : "Finds panels standard Guided View misses";
   });
 
   $effect(() => {
@@ -568,31 +521,14 @@
               <div class="lbl">Read tall panels in parts<small>Top to bottom, closer up</small></div>
               {@render toggle(prefs.guidedParts, () => set("guidedParts", !prefs.guidedParts), "Read tall panels in parts")}
             </div>
-            {#if pm?.workerPresent}
+            {#if pm?.available}
               <div class="row">
                 <div class="lbl">
                   Advanced Guided View
                   <small>{pmLine}</small>
                 </div>
-                {#if pm.downloading}
-                  <button class="link" onclick={() => api.cancelPanelModelDownload()}>Cancel</button>
-                {:else if pm.installed}
-                  <div class="pm-ctl">
-                    <button class="link" disabled={pmBusy} onclick={removePanelModel}>Remove</button>
-                    {@render toggle(pm.enabled, () => togglePanelModel(!pm!.enabled), "Advanced Guided View")}
-                  </div>
-                {:else}
-                  <div class="pm-ctl">
-                    <button class="link" disabled={pmBusy} onclick={installPanelModelFile}>From file…</button>
-                    <button disabled={pmBusy} onclick={downloadPanelModel}>Download</button>
-                  </div>
-                {/if}
+                {@render toggle(pm.enabled, () => togglePanelModel(!pm!.enabled), "Advanced Guided View")}
               </div>
-              {#if pm.downloading}
-                <div class="meter">
-                  <div class="bar"><i style:width="{Math.round(pm.progress * 100)}%"></i></div>
-                </div>
-              {/if}
               {#if pmError || pm.error}
                 <p class="err"><Icon name="alert" size={14} />{pmError || pm.error}</p>
               {/if}
@@ -1186,12 +1122,6 @@
     display: inline-flex;
     align-items: center;
     gap: 9px;
-  }
-  .pm-ctl {
-    display: inline-flex;
-    align-items: center;
-    gap: 14px;
-    flex: none;
   }
   .link.inline {
     font-size: 12px;
