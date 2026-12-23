@@ -316,7 +316,7 @@ impl PanelModel {
             Ok(child) => child,
             // Not a crash, and it won't get better by trying (blocked by an antivirus, say).
             Err(e) => {
-                self.give_up("Windows didn't let it start, so pages use the standard detection. Turn it off and on to try again.");
+                self.give_up("Windows didn't let it start, so pages use standard Guided View. Turn it off and on to try again.");
                 return Err(e).with_context(|| format!("couldn't start {}", exe.display()));
             }
         };
@@ -345,7 +345,7 @@ impl PanelModel {
         if !self.on_cpu.swap(true, Ordering::AcqRel) {
             return true;
         }
-        self.give_up("It stopped working, so pages use the standard detection. Turn it off and on to try again.");
+        self.give_up("It stopped working, so pages use standard Guided View. Turn it off and on to try again.");
         false
     }
 
@@ -657,7 +657,7 @@ fn find_worker_exe() -> Option<PathBuf> {
 
 /// Unpack the pack's files into `dst`, refusing it unless every one is exactly as released.
 fn extract_pack(zip_path: &Path, dst: &Path) -> Result<()> {
-    let not_it = "That isn't the panel detection pack, or it's damaged.";
+    let not_it = "That isn't the Advanced Guided View pack, or it's damaged.";
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?).context(not_it)?;
     for (name, sha) in PACK {
         let mut entry = archive.by_name(name).context(not_it)?;

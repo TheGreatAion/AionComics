@@ -90,8 +90,8 @@
   async function installPanelModelFile() {
     if (pmBusy) return;
     const picked = await open({
-      title: "Choose the panel detection pack",
-      filters: [{ name: "Panel detection pack", extensions: ["zip"] }],
+      title: "Choose the Advanced Guided View pack",
+      filters: [{ name: "Advanced Guided View pack", extensions: ["zip"] }],
     });
     if (!picked || typeof picked !== "string") return;
     pmBusy = true;
@@ -123,10 +123,10 @@
   const pmLine = $derived.by(() => {
     if (!pm) return "";
     if (pm.downloading) return `Downloading, ${Math.round(pm.progress * 100)}%`;
-    if (!pm.installed) return "Finds panels the standard detection misses. A 41 MB download, and your pages never leave this PC.";
+    if (!pm.installed) return "Finds panels standard Guided View misses. A 41 MB download, and your pages never leave this PC.";
     const how = !pm.provider ? "" : pm.provider === "directml" ? "Runs on your graphics card" : "Runs on your processor";
     const ahead = pm.worksAhead ? ", a few pages ahead of you" : "";
-    const line = pm.enabled && !pm.error && how ? how + ahead : "Finds panels the standard detection misses";
+    const line = pm.enabled && !pm.error && how ? how + ahead : "Finds panels standard Guided View misses";
     return `${line} (${bytes(pm.sizeBytes)})`;
   });
 
@@ -571,7 +571,7 @@
             {#if pm?.workerPresent}
               <div class="row">
                 <div class="lbl">
-                  Better panel detection
+                  Advanced Guided View
                   <small>{pmLine}</small>
                 </div>
                 {#if pm.downloading}
@@ -579,7 +579,7 @@
                 {:else if pm.installed}
                   <div class="pm-ctl">
                     <button class="link" disabled={pmBusy} onclick={removePanelModel}>Remove</button>
-                    {@render toggle(pm.enabled, () => togglePanelModel(!pm!.enabled), "Better panel detection")}
+                    {@render toggle(pm.enabled, () => togglePanelModel(!pm!.enabled), "Advanced Guided View")}
                   </div>
                 {:else}
                   <div class="pm-ctl">
