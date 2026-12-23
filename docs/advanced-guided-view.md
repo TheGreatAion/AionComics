@@ -1,12 +1,12 @@
 # Kilo 89 and Advanced Guided View
 
-Kilo 89 finds the panels on a comic or manga page so AionComics can take you through them one at a time. It runs on your PC and works offline.
+I built Kilo 89 to find the panels on a comic or manga page so AionComics can take you through them one at a time. It runs on your PC and works offline.
 
 **Kilo ranked first among six detectors on both AionComics test sets.** It passed **405 of 433 pages (93.5%)** on the main set, 50 more than the next model, RF-DETR. On the hard set it passed **105 of 150 pages (70.0%)**, 17 more than RF-DETR.
 
 ## How the six models compared
 
-A missed panel can skip part of a story. An extra box can make the reader stop twice on the same picture. That’s why we count pages that passed every check. A page with five correct boxes and one missing panel gets no credit.
+I compared Kilo with five publicly available detectors on 583 pages from my comics and manga library. I scored each page as a whole because a missed panel can skip part of the story, and an extra box can make you stop twice on the same picture. If a detector found five panels but missed the sixth, I counted the page as a miss.
 
 | Detector | Main set (433) | Hard set (150) | Main pages with boxes (365) |
 | --- | ---: | ---: | ---: |
@@ -17,7 +17,7 @@ A missed panel can skip part of a story. An extra box can make the reader stop t
 | Inkwell | 320 (73.9%) | 56 (37.3%) | 266 (72.9%) |
 | YOLO26n | 150 (34.6%) | 20 (13.3%) | 123 (33.7%) |
 
-The last column leaves out full-page art and pages where only the count was checked. This comparison covers five publicly available models and Kilo on one private library. Results may differ on other collections.
+The last column leaves out full-page art and pages where I checked only the panel count. The ranking reflects my library. Other collections may give different results.
 
 ## Two pages where the models disagreed
 
@@ -44,21 +44,21 @@ The reader decides which panel comes next. It can read a row from left to right 
 
 **Where it struggles.** Kilo can mistake a line in the artwork for a border, miss an inset, or join two borderless panels. Very tall strips lose detail when the entire image shrinks to fit the model. Press **E** to adjust the boxes or their order. Your saved edits take priority.
 
-## How the comparison works
+## How I tested the detectors
 
-We ran the six detectors on the same PNGs from one private comics and manga library. Each model used its own input size. We reused the app’s saved Kilo detections for the main set and ran its helper on the hard set. We scored panel locations before any manual edits, without scoring reading order, spotlight shapes, text or speech balloons.
+I used the same PNG files for all six detectors, resizing each page to fit each model. For Kilo, I used the app’s saved results for the main set and ran the detection helper on the hard set. I scored the panel locations before making any manual edits. I left reading order, spotlight shapes, text and speech balloons out of the score.
 
 - **Main set, 433 pages.** There are 283 left-to-right pages and 150 right-to-left pages. On 365 pages, every reference panel must match a different prediction, with no extras. On 51 pages the right choice is to show the whole page. The remaining 17 have a verified count only.
 - **Hard set, 150 pages.** These came from disagreements between earlier detectors and pages with open borders. They include 145 pages with boxes and five whole pages. They were left out of Kilo’s final training run, though earlier training included other pages from many of the same books.
-- **Matching.** The area shared by two boxes must cover at least 60% of their combined area (intersection over union, or IoU). A single box covering at least 60% of the page counts as showing the whole page, as does returning no boxes. We use one reference answer per page.
+- **Matching.** I used one reference answer per page. The area shared by two boxes must cover at least 60% of their combined area (intersection over union, or IoU). A single box covering at least 60% of the page counts as showing the whole page, as does returning no boxes.
 
-We used these sets to compare versions during development. Reviewers also started with suggested boxes on many pages. The results describe this library and its reading preferences. Other collections, particularly manga-only collections, may give a different ranking.
+I used both sets to compare versions of Kilo during development. On many pages, I started with suggested boxes when checking the answers. That may have influenced which layouts I accepted.
 
 ### Does the lead hold up?
 
-**Before the last review**, Kilo scored 398/433 and RF-DETR scored 352/433. During that review, the library owner reconsidered eight pages Kilo had missed and changed seven answers. This favored Kilo. We scored all six detectors against both versions. Kilo placed first with either one.
+**Before my last review**, Kilo scored 398/433 and RF-DETR scored 352/433. I revisited eight pages Kilo had missed and changed seven answers. Since I only reviewed Kilo’s misses, those changes favored Kilo. I scored all six detectors against both versions of the answer key. Kilo placed first with either one.
 
-**Changing the confidence cutoff** can make a detector keep more or fewer boxes. We tried 19 cutoffs for each public model, from 0.05 to 0.95 in steps of 0.05. Even choosing the best result after scoring each set, the highest public scores were 358/433 and 91/150, both from RF-DETR. Kilo used its usual 0.50 cutoff throughout.
+**Changing the confidence cutoff** can make a detector keep more or fewer boxes. I tried 19 cutoffs for each public model, from 0.05 to 0.95 in steps of 0.05. I picked the best result for each model on each set. RF-DETR had the highest public scores at 358/433 and 91/150. I kept Kilo at its usual 0.50 cutoff throughout.
 
 The [page-by-page results (CSV)](panel-results.csv) list each page by number within its set. A 1 means a pass and a 0 means a miss. The last six columns show the main set before the review. You can check the totals and compare which pages each detector got right. The images and book names stay private, so others can’t rerun this exact test.
 
@@ -74,15 +74,15 @@ The [page-by-page results (CSV)](panel-results.csv) list each page by number wit
 | [Inkwell YOLOv8n](https://huggingface.co/cedarrapidsboy/inkwell-panel-models/tree/fa7afba52ba7dc7b0840c7702b767972b5e17a9b) | 640 × 640 | 0.25 |
 | [Manga Panel and Text Detector YOLO26n](https://huggingface.co/leoxs22/manga-panel-detector-yolo26n) | 1,024 × 1,024 ONNX export | 0.25 |
 
-We clipped predictions to the page and kept only panels. The three YOLO models used proportional resizing with padding. Inkwell and BDReader used non-maximum suppression at 0.70 IoU. YOLO26 returned final detections. RF-DETR used a square resize, ImageNet normalization and the panel score from channel 1. Magi used grayscale pages converted back to RGB. We skipped Magi’s reading-order step after it stalled on one page. This step only sorts the boxes.
+I clipped predictions to the page and kept only panels. The three YOLO models used proportional resizing with padding. Inkwell and BDReader used non-maximum suppression at 0.70 IoU. YOLO26 returned final detections. RF-DETR used a square resize, ImageNet normalization and the panel score from channel 1. Magi used grayscale pages converted back to RGB. I skipped Magi’s reading-order step after it stalled on one page. This step only sorts the boxes.
 
-The RF-DETR model by forkger and the YOLO26 model by Leandro Narosky were trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). We used the [ONNX export of YOLO26](https://huggingface.co/mednasserallah/manga-panel-detector-yolo26n-onnx/tree/f6b7f3cb2bada1ec7d8b16501f9c984890811445). The five comparison models were used only for testing.
+The RF-DETR model by forkger and the YOLO26 model by Leandro Narosky were trained on [Manga109-s](https://huggingface.co/datasets/hal-utokyo/Manga109-s). I used the [ONNX export of YOLO26](https://huggingface.co/mednasserallah/manga-panel-detector-yolo26n-onnx/tree/f6b7f3cb2bada1ec7d8b16501f9c984890811445). I used the five public models only for testing.
 
 </details>
 
-## How Kilo was built
+## How I built Kilo
 
-Kilo 89 is a panel detector for AionComics. Its [ConvNeXt Tiny](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.convnext_tiny.html) image encoder started with Torchvision’s ImageNet weights. Earlier versions learned from generated layouts and real pages, including pages where multiple detectors agreed. The final training run used **1,126 manually checked pages** over 5,600 training steps.
+I started with Torchvision’s ImageNet weights for the [ConvNeXt Tiny](https://docs.pytorch.org/vision/stable/models/generated/torchvision.models.convnext_tiny.html) image encoder. Earlier versions learned from generated layouts and real pages, including pages where multiple detectors agreed. For the final run, I trained Kilo on **1,126 manually checked pages** over 5,600 steps.
 
 The network looks at the page at several scales and proposes rectangles. Two rounds of refinement compare each candidate with its neighbors. The [detection helper](../src-tauri/panels-worker/src/main.rs) keeps boxes with a score of at least 0.50. Each must cover at least 0.4% of the page and span at least 1% of its width and height. Where two predictions overlap by more than 0.50 IoU, the helper keeps the higher score.
 
