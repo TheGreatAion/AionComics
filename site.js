@@ -468,8 +468,8 @@ async function latestRelease() {
   }
   $("#notes").href = releases + "tag/" + tag;
   $("#version").textContent = "Version " + tag.slice(1);
-  $("#download time").dateTime = date.slice(0, 10);
-  $("#download time").textContent = new Date(date).toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
+  $("#download time").dateTime = date;
+  $("#download time").textContent = new Date(date).toLocaleDateString("en-US", { dateStyle: "long" });
 }
 latestRelease().catch(() => {});
 

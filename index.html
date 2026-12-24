@@ -68,7 +68,7 @@
     <button id="step-panel" type="button" aria-label="Next panel" hidden></button>
     <div class="say" data-from="1" data-to="1">
       <h2>Guided View</h2>
-      <p>Press V to turn on Guided View. AionComics detects the panels on each page of your comic and zooms in on them in reading order.</p>
+      <p>Press V to turn on Guided View. AionComics detects the panels on each page of your comic and zooms in on them in reading order. For more accurate detection, turn on Advanced Guided View in Settings.</p>
     </div>
     <div class="say" data-from="2" data-to="7">
       <h2>Panel by panel</h2>
@@ -356,6 +356,7 @@
   <div>
     <details><summary>Will AionComics change my files?</summary><p>Scanning leaves your files in place. AionComics saves progress, details, and panel edits in its own database. You can move books or send them to the Recycle Bin from the app.</p></details>
     <details><summary>Can I keep my current folders?</summary><p>Yes. Choose your comics folder during setup. Use Review folders to change which folders appear as libraries, series, or sections without moving anything on disk.</p></details>
+    <details><summary>What is Advanced Guided View?</summary><p>Standard Guided View finds panels with a set of rules. Advanced Guided View uses Kilo 89, a model I trained to find them. On the same 433 comic and manga pages from my library, Standard got 288 right and Advanced got 405. To turn it on, go to Settings › Guided View. It runs on your PC and comes with the Windows installer. <a href="https://github.com/TheGreatAion/AionComics/blob/v1.7.0/docs/advanced-guided-view.md">Read how it works</a>.</p></details>
     <details><summary>Can I read offline?</summary><p>Yes. You can browse local books and use Guided View offline. Looking up details on Comic Vine and downloading updates require an internet connection.</p></details>
     <details><summary>Do I need a Comic Vine account?</summary><p>Only if you want to look up details on Comic Vine. Add your free API key under Settings › Comic Vine. You can also edit book details yourself.</p></details>
     <details><summary>How do I move my library to another PC?</summary><p>Choose Export library in Settings › Backups. Copy the backup and your comics to the new PC, keeping the same folder structure. On the welcome screen, choose Restore from a backup and reconnect your comics folder.</p></details>
@@ -367,13 +368,13 @@
   <div id="download">
     <div>
       <h2>Download for Windows</h2>
-      <p><span id="version">Version 1.6.4</span> · <time datetime="2026-12-21">December 21, 2026</time> · <a id="notes" href="https://github.com/TheGreatAion/AionComics/releases/tag/v1.6.4">Release notes</a></p>
+      <p><span id="version">Version 1.7.0</span> · <time datetime="2026-12-23">December 23, 2026</time> · <a id="notes" href="https://github.com/TheGreatAion/AionComics/releases/tag/v1.7.0">Release notes</a></p>
       <p>Requires 64-bit Windows (x64) and the Microsoft Edge WebView2 Runtime.</p>
     </div>
     <div class="builds">
-      <a id="installer" class="pill" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.6.4/AionComics_1.6.4_x64-setup.exe">Windows installer <span>4.7 MB</span></a>
-      <a id="portable" class="outlined" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.6.4/AionComics_1.6.4_x64_portable.exe">Portable version <span>11.1 MB</span></a>
-      <p>The installer supports automatic updates. The portable version runs without installation.</p>
+      <a id="installer" class="pill" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.0/AionComics_1.7.0_x64-setup.exe">Windows installer <span>51.0 MB</span></a>
+      <a id="portable" class="outlined" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.0/AionComics_1.7.0_x64_portable.exe">Portable version <span>15.8 MB</span></a>
+      <p>The installer includes Advanced Guided View and supports automatic updates. The portable version runs without installation and uses Standard Guided View.</p>
     </div>
   </div>
   <div class="foot">
