@@ -109,14 +109,14 @@ export async function startFiles() {
   if (remote || started) return;
   started = true;
   const finished = new Set<number>();
+  let first = true;
   const take = (jobs: Job[]) => {
-    // A job that's just ended has changed the library.
-    for (const j of jobs) {
-      if (j.finished && !finished.has(j.id)) {
-        if (finished.size || files.jobs.length) lib.version++;
-        finished.add(j.id);
-      }
-    }
+    // Jobs that have just ended have changed the library. The first list is of ones that ended before
+    // the library was loaded, so it changes nothing.
+    const ended = jobs.filter((j) => j.finished && !finished.has(j.id));
+    for (const j of ended) finished.add(j.id);
+    if (ended.length && !first) lib.version++;
+    first = false;
     files.jobs = jobs;
     files.now = Math.floor(Date.now() / 1000);
     if (jobs.some((j) => j.state === "paused" && j.note === "drive")) checkDrive();
