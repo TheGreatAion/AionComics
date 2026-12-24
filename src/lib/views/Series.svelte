@@ -870,22 +870,32 @@
   const drawer = $derived(!!book && !shut);
 
   // From Comic Vine, for a book matched to an issue: its other covers, and the characters who
-  // first appear in it. Asked for once the details have been open a moment; the first time for a
-  // book it can take a few seconds (one question per character), and nothing shows until then.
+  // first appear in it. Asked for once the details have been open a moment, and nothing shows until
+  // they're here. A book just matched may still be waiting for its credits and characters: those come
+  // first, ahead of the other books'.
   let extras = $state<CvBookExtras | null>(null);
+  let extrasFor = -1;
   let viewing = $state<number | null>(null);
+  const openId = $derived(drawer ? (book?.id ?? null) : null);
   $effect(() => {
-    const id = drawer ? book?.id : undefined;
-    extras = null;
-    viewing = null;
+    // Looked at again when something changes (it may have been matched since), but what's here for
+    // this book stays up meanwhile.
+    void lib.version;
+    const id = openId;
+    if (extrasFor !== id) {
+      extras = null;
+      viewing = null;
+    }
+    extrasFor = id ?? -1;
     if (!id) return;
-    const t = setTimeout(() => {
-      api
-        .cvBookExtras(id)
-        .then((x) => {
-          if (book?.id === id) extras = x;
-        })
-        .catch(() => {});
+    const t = setTimeout(async () => {
+      if (!remote && (await api.cvDetailsNow(id).catch(() => false))) {
+        // This runs again with the new details.
+        lib.version++;
+        return;
+      }
+      const x = await api.cvBookExtras(id).catch(() => null);
+      if (x && openId === id) extras = x;
     }, 300);
     return () => clearTimeout(t);
   });

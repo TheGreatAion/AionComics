@@ -4,11 +4,13 @@
 //! request goes through one throttle (at least a second apart, and under the hourly allowance) and
 //! answers are cached on disk. Matching works at series level: one search, one issue list, and the
 //! books are paired with issues by number and year. Credits, characters and story arcs need one
-//! request per issue, so a background queue fills those in slowly and survives restarts.
+//! request per issue, so a background queue fills those in slowly and survives restarts. What you're
+//! waiting for on screen always goes ahead of that queue (see `Ask`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,16 +25,83 @@ const BASE: &str = "https://comicvine.gamespot.com/api";
 const AGENT: &str = concat!("AionComics/", env!("CARGO_PKG_VERSION"));
 const MIN_GAP: Duration = Duration::from_millis(1100);
 const PER_HOUR: usize = 190;
+/// How much of the hourly allowance the background leaves for what you ask for yourself.
+const SPARE: usize = 15;
+/// How long the background holds off after something you asked for: one look at a screen often
+/// takes two or three requests, and it shouldn't slip in between them.
+const QUIET: Duration = Duration::from_millis(2500);
+
+pub const HOUR: Duration = Duration::from_secs(3600);
+pub const DAY: Duration = Duration::from_secs(86_400);
+
+/// Who a request is for, which decides its turn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ask {
+    /// Someone is waiting for it on screen: goes first, and fails with a clear message rather than
+    /// wait out the hourly allowance.
+    Now,
+    /// Nobody is waiting: gives way to `Now`, and fails when the allowance is used up.
+    Background,
+    /// The same, but waits for the allowance to come back.
+    Patient,
+}
+
+/// When requests went out, and which are on their way.
+#[derive(Default)]
+struct Pace {
+    last: Option<Instant>,
+    /// The last one someone was waiting for.
+    asked: Option<Instant>,
+    /// Recent request times per resource, for the hourly allowance.
+    used: HashMap<String, VecDeque<Instant>>,
+    /// Requests sent and not answered yet, by where their answer will be kept.
+    flying: HashSet<PathBuf>,
+}
+
+impl Pace {
+    /// How long until `resource` may be asked again (zero if now).
+    fn wait_for(&mut self, resource: &str, ask: Ask, gap: Duration) -> Duration {
+        let now = Instant::now();
+        let left = |since: Option<Instant>, of: Duration| since.map_or(Duration::ZERO, |t| of.saturating_sub(now.duration_since(t)));
+        let q = self.used.entry(resource.to_string()).or_default();
+        while q.front().is_some_and(|t| now.duration_since(*t) > HOUR) {
+            q.pop_front();
+        }
+        let most = if ask == Ask::Now { PER_HOUR } else { PER_HOUR - SPARE };
+        let hourly = if q.len() >= most { left(Some(q[q.len() - most]), HOUR) + Duration::from_secs(1) } else { Duration::ZERO };
+        let quiet = if ask == Ask::Now { Duration::ZERO } else { left(self.asked, QUIET) };
+        hourly.max(quiet).max(left(self.last, gap))
+    }
+}
+
+/// A request on its way; dropped once its answer is kept (or it failed).
+struct Flight<'a> {
+    client: &'a Client,
+    cache: PathBuf,
+}
+
+impl Drop for Flight<'_> {
+    fn drop(&mut self) {
+        self.client.pace.lock().unwrap().flying.remove(&self.cache);
+        self.client.landed.notify_all();
+    }
+}
 
 pub struct Client {
     key: Mutex<Option<String>>,
     cache_dir: PathBuf,
-    last: Mutex<Option<Instant>>,
-    /// Recent request times per resource, for the hourly allowance.
-    used: Mutex<HashMap<String, VecDeque<Instant>>>,
-    /// Wakes the background queue when there's new work or a new key.
-    pub wake: Condvar,
-    pub wake_lock: Mutex<()>,
+    base: String,
+    gap: Duration,
+    /// Kept between requests, so they share a connection.
+    http: Mutex<Option<reqwest::Client>>,
+    pace: Mutex<Pace>,
+    /// Told when a request has been answered.
+    landed: Condvar,
+    /// How many requests someone is waiting for haven't been sent yet.
+    waiting: AtomicUsize,
+    /// Wakes the background queue when there's new work or a new key; true until it has looked.
+    wake: Condvar,
+    woken: Mutex<bool>,
 }
 
 impl Client {
@@ -42,10 +111,14 @@ impl Client {
         Self {
             key: Mutex::new(key.filter(|k| !k.trim().is_empty())),
             cache_dir,
-            last: Mutex::new(None),
-            used: Mutex::new(HashMap::new()),
+            base: BASE.into(),
+            gap: MIN_GAP,
+            http: Mutex::new(None),
+            pace: Mutex::default(),
+            landed: Condvar::new(),
+            waiting: AtomicUsize::new(0),
             wake: Condvar::new(),
-            wake_lock: Mutex::new(()),
+            woken: Mutex::new(false),
         }
     }
 
@@ -55,68 +128,104 @@ impl Client {
 
     pub fn set_key(&self, key: Option<String>) {
         *self.key.lock().unwrap() = key.filter(|k| !k.trim().is_empty());
+        self.nudge();
+    }
+
+    /// Tell the background queue there's something to do. Heard even if it's busy right now.
+    pub fn nudge(&self) {
+        *self.woken.lock().unwrap() = true;
         self.wake.notify_all();
     }
 
-    /// How long until `resource` may be asked again (zero if now).
-    fn wait_for(&self, resource: &str) -> Duration {
-        let now = Instant::now();
-        let mut used = self.used.lock().unwrap();
-        let q = used.entry(resource.to_string()).or_default();
-        while q.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(3600)) {
-            q.pop_front();
+    /// Wait for a nudge, a minute at most.
+    fn rest(&self) {
+        let mut woken = self.woken.lock().unwrap();
+        if !*woken {
+            woken = self.wake.wait_timeout(woken, Duration::from_secs(60)).unwrap().0;
         }
-        let hourly = if q.len() >= PER_HOUR {
-            Duration::from_secs(3600).saturating_sub(now.duration_since(*q.front().unwrap())) + Duration::from_secs(1)
-        } else {
-            Duration::ZERO
-        };
-        let gap = self.last.lock().unwrap().map_or(Duration::ZERO, |l| MIN_GAP.saturating_sub(now.duration_since(l)));
-        hourly.max(gap)
+        *woken = false;
     }
 
-    /// GET a Comic Vine endpoint. `patient` requests (the background queue) wait out the hourly
-    /// allowance; interactive ones fail fast with a clear message instead.
-    pub fn get(&self, path: &str, query: &[(&str, String)], ttl_days: u64, patient: bool) -> Result<Value> {
-        let resource = path.split('/').next().unwrap_or(path).to_string();
-        let cache = self.cache_path(path, query);
-        if let Ok(meta) = std::fs::metadata(&cache) {
-            let fresh = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age.as_secs() < ttl_days * 86400);
-            if fresh
-                && let Ok(v) = serde_json::from_slice::<Value>(&std::fs::read(&cache)?) {
-                return Ok(v);
+    /// Wait until `resource` may be asked. None when the same request was on its way already: its
+    /// answer is kept by now, so there's nothing to ask.
+    fn turn(&self, resource: &str, cache: &Path, ask: Ask) -> Result<Option<Flight<'_>>> {
+        struct Waiting<'a>(&'a AtomicUsize);
+        impl Drop for Waiting<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
             }
         }
-        let key = self.key.lock().unwrap().clone().ok_or_else(|| anyhow!("No API key yet"))?;
+        let _waiting = (ask == Ask::Now).then(|| {
+            self.waiting.fetch_add(1, Ordering::SeqCst);
+            Waiting(&self.waiting)
+        });
+        let mut pace = self.pace.lock().unwrap();
         loop {
-            let wait = self.wait_for(&resource);
-            if wait.is_zero() {
-                break;
+            if pace.flying.contains(cache) {
+                while pace.flying.contains(cache) {
+                    pace = self.landed.wait(pace).unwrap();
+                }
+                return Ok(None);
             }
-            if !patient && wait > Duration::from_secs(5) {
+            let mut wait = pace.wait_for(resource, ask, self.gap);
+            if ask != Ask::Now && self.waiting.load(Ordering::SeqCst) > 0 {
+                wait = wait.max(Duration::from_millis(100));
+            }
+            if wait.is_zero() {
+                let now = Instant::now();
+                pace.last = Some(now);
+                if ask == Ask::Now {
+                    pace.asked = Some(now);
+                }
+                pace.used.entry(resource.to_string()).or_default().push_back(now);
+                pace.flying.insert(cache.to_path_buf());
+                return Ok(Some(Flight { client: self, cache: cache.to_path_buf() }));
+            }
+            if ask != Ask::Patient && wait > Duration::from_secs(5) {
                 bail!("Comic Vine's hourly limit for {resource} is used up. Try again in {} minutes.", wait.as_secs() / 60 + 1);
             }
-            std::thread::sleep(wait.min(Duration::from_secs(30)));
+            pace = self.landed.wait_timeout(pace, wait.min(Duration::from_secs(30))).unwrap().0;
         }
-        *self.last.lock().unwrap() = Some(Instant::now());
-        self.used.lock().unwrap().entry(resource.clone()).or_default().push_back(Instant::now());
+    }
 
-        if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+    /// The answer kept for a request, if it's no older than `keep`. Asks nothing.
+    pub fn kept(&self, path: &str, query: &[(&str, String)], keep: Duration) -> Option<Value> {
+        Self::read_kept(&self.cache_path(path, query), keep)
+    }
+
+    fn read_kept(cache: &Path, keep: Duration) -> Option<Value> {
+        let age = std::fs::metadata(cache).ok()?.modified().ok()?.elapsed().ok()?;
+        if age >= keep {
+            return None;
         }
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .user_agent(AGENT)
-            .build()?;
+        serde_json::from_slice(&std::fs::read(cache).ok()?).ok()
+    }
+
+    /// GET a Comic Vine endpoint, or the answer kept from the last time if it's no older than `keep`.
+    pub fn get(&self, path: &str, query: &[(&str, String)], keep: Duration, ask: Ask) -> Result<Value> {
+        let resource = path.split('/').next().unwrap_or(path);
+        let cache = self.cache_path(path, query);
+        let (key, _flight) = loop {
+            if let Some(v) = Self::read_kept(&cache, keep) {
+                return Ok(v);
+            }
+            let key = self.key.lock().unwrap().clone().ok_or_else(|| anyhow!("No API key yet"))?;
+            if let Some(flight) = self.turn(resource, &cache, ask)? {
+                break (key, flight);
+            }
+        };
+
         let mut params: Vec<(&str, &str)> = Vec::with_capacity(query.len() + 2);
         params.push(("api_key", &key));
         params.push(("format", "json"));
         for (k, v) in query {
             params.push((k, v.as_str()));
         }
-        let url = reqwest::Url::parse_with_params(&format!("{BASE}/{path}/"), &params)?;
-        let body = Self::request_json(client.get(url))?;
+        let url = reqwest::Url::parse_with_params(&format!("{}/{path}/", self.base), &params)?;
+        let body = Self::request_json(self.http()?.get(url)).inspect_err(|_| {
+            // The network may have changed under it (a VPN, another Wi-Fi): start over next time.
+            *self.http.lock().unwrap() = None;
+        })?;
         match body.get("status_code").and_then(|v| v.as_i64()) {
             Some(1) => {}
             Some(100) => bail!("Comic Vine didn't accept the API key."),
@@ -125,6 +234,23 @@ impl Client {
         }
         let _ = std::fs::write(&cache, serde_json::to_vec(&body)?);
         Ok(body)
+    }
+
+    fn http(&self) -> Result<reqwest::Client> {
+        let mut http = self.http.lock().unwrap();
+        if let Some(client) = http.as_ref() {
+            return Ok(client.clone());
+        }
+        if tokio_rustls::rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        }
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .user_agent(AGENT)
+            .build()?;
+        *http = Some(client.clone());
+        Ok(client)
     }
 
     fn request_json(request: reqwest::RequestBuilder) -> Result<Value> {
@@ -474,8 +600,8 @@ pub fn search(client: &Client, conn: &Connection, series_id: i64, query: &str) -
             ("limit", "50".into()),
             ("field_list", VOLUME_FIELDS.into()),
         ],
-        1,
-        false,
+        DAY,
+        Ask::Now,
     )?;
     let mut out: Vec<Volume> = results(&body).filter_map(volume).collect();
     rank(&mut out, &local, query);
@@ -487,8 +613,8 @@ pub fn search(client: &Client, conn: &Connection, series_id: i64, query: &str) -
         let full = client.get(
             "volumes",
             &[("filter", format!("id:{}", ids.join("|"))), ("field_list", VOLUME_FIELDS.into()), ("limit", "100".into())],
-            1,
-            false,
+            DAY,
+            Ask::Now,
         );
         if let Ok(body) = full {
             let full: std::collections::HashMap<String, Volume> =
@@ -504,8 +630,8 @@ pub fn search(client: &Client, conn: &Connection, series_id: i64, query: &str) -
     Ok(out)
 }
 
-/// Every issue of a Comic Vine series, in order, from a cached listing up to `ttl_days` old.
-fn issues(client: &Client, volume_id: &str, ttl_days: u64) -> Result<Vec<Issue>> {
+/// Every issue of a Comic Vine series, in order, from a cached listing up to `keep` old.
+fn issues(client: &Client, volume_id: &str, keep: Duration, ask: Ask) -> Result<Vec<Issue>> {
     let mut out = Vec::new();
     let mut offset = 0;
     loop {
@@ -518,8 +644,8 @@ fn issues(client: &Client, volume_id: &str, ttl_days: u64) -> Result<Vec<Issue>>
                 ("offset", offset.to_string()),
                 ("sort", "cover_date:asc".into()),
             ],
-            ttl_days,
-            false,
+            keep,
+            ask,
         )?;
         let page: Vec<Issue> = body
             .get("results")
@@ -557,15 +683,16 @@ fn issues(client: &Client, volume_id: &str, ttl_days: u64) -> Result<Vec<Issue>>
 /// A Comic Vine series' issues, for showing it while you choose: from the listing matching uses
 /// too (kept a week), so looking first costs nothing later.
 pub fn volume_issues(client: &Client, volume_id: &str) -> Result<Vec<Issue>> {
-    issues(client, volume_id, 7)
+    issues(client, volume_id, DAY * 7, Ask::Now)
 }
 
-/// A series' issues on Comic Vine, and a proposed issue for each book. `fresh` asks for the
-/// listing afresh, so issues out since the last look are there. Books already paired with this Comic Vine
+/// A series' issues on Comic Vine, and a proposed issue for each book. `fresh` wants a listing no
+/// more than an hour old, so issues out lately are there (and the one just shown while you chose
+/// isn't asked for twice). Books already paired with this Comic Vine
 /// series keep their issue, and books you left unpaired stay that way. Books in sections
 /// ("Annuals", "Compendium") and books of another format start unmatched.
 pub fn plan(client: &Client, conn: &Connection, series_id: i64, volume_id: &str, fresh: bool) -> Result<IssuePlan> {
-    let issues = issues(client, volume_id, if fresh { 0 } else { 7 })?;
+    let issues = issues(client, volume_id, if fresh { HOUR } else { DAY * 7 }, Ask::Now)?;
     let books = series_books(conn, series_id, "")?;
     let holds = holds(&books, &issues);
     let listed: HashSet<&str> = issues.iter().map(|i| i.id.as_str()).collect();
@@ -787,7 +914,7 @@ pub fn auto_match(client: &Client, conn: &Connection, now: i64) -> Result<usize>
             continue;
         }
         // A day-old listing at most: the books are new, so their issues may be too.
-        let issues = issues(client, &volume_id, 1)?;
+        let issues = issues(client, &volume_id, DAY, Ask::Background)?;
         let all = series_books(conn, series_id, "")?;
         let holds = holds(&all, &issues);
         // Issues other books in the series already have aren't on offer (but another edition's
@@ -832,7 +959,7 @@ pub fn check_new(client: &Client, conn: &Connection, now: i64) -> Result<Option<
         )
         .optional()?;
     let Some((series_id, volume_id)) = due else { return Ok(None) };
-    let found = issues(client, &volume_id, 1)?;
+    let found = issues(client, &volume_id, DAY, Ask::Background)?;
     let numbers = new_numbers(&series_books(conn, series_id, "")?, &found, &date_after(now, 60));
     let json = serde_json::to_string(&numbers)?;
     let before: Option<String> = conn.query_row("SELECT numbers FROM cv_new WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
@@ -876,11 +1003,23 @@ fn new_numbers(books: &[Book], issues: &[Issue], until: &str) -> Vec<String> {
         .collect()
 }
 
+/// A Comic Vine series' own record. Asked for as soon as its issues are on screen to check, so
+/// saving them doesn't have to wait for it.
+pub fn series_record(client: &Client, volume_id: &str, keep: Duration, ask: Ask) -> Result<Value> {
+    client.get(
+        &format!("volume/4050-{volume_id}"),
+        &[("field_list", "id,name,start_year,publisher,count_of_issues,image,description,deck".into())],
+        keep,
+        ask,
+    )
+}
+
 /// Save matched books: the series' details, each book's issue details from the issue list, and a
 /// queue of books whose credits, characters and story arcs are fetched in the background.
 /// `link_series` also makes `volume_id` the series' own Comic Vine series; a single book matched on
 /// its own (a trade among issues) leaves that alone. `fresh` (you asked) gets everything from
-/// Comic Vine again rather than from what's been kept.
+/// Comic Vine again rather than from what's been kept, short of the series itself, looked up for
+/// this moments ago (see `series_record`).
 ///
 /// A book paired with a different issue than before starts over, so nothing of the old issue (its
 /// story arc, say) stays behind. A book given no issue loses the details it had from this Comic
@@ -896,12 +1035,8 @@ pub fn apply(
     fresh: bool,
     now: i64,
 ) -> Result<usize> {
-    let vol = client.get(
-        &format!("volume/4050-{volume_id}"),
-        &[("field_list", "id,name,start_year,publisher,count_of_issues,image,description,deck".into())],
-        if fresh { 0 } else { 7 },
-        false,
-    )?;
+    let ask = if fresh { Ask::Now } else { Ask::Background };
+    let vol = series_record(client, volume_id, if fresh { HOUR } else { DAY * 7 }, ask)?;
     let before: Option<String> =
         conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
     let v = vol.get("results").cloned().unwrap_or(Value::Null);
@@ -919,7 +1054,7 @@ pub fn apply(
             params![series_id, volume_id, series.to_string(), now],
         )?;
     }
-    let by_id: HashMap<String, Issue> = issues(client, volume_id, 7)?.into_iter().map(|i| (i.id.clone(), i)).collect();
+    let by_id: HashMap<String, Issue> = issues(client, volume_id, DAY * 7, ask)?.into_iter().map(|i| (i.id.clone(), i)).collect();
     let single = by_id.len() < 2;
     let mut n = 0;
     for p in pairs {
@@ -963,7 +1098,7 @@ pub fn apply(
         )?;
         n += 1;
     }
-    client.wake.notify_all();
+    client.nudge();
     Ok(n)
 }
 
@@ -974,11 +1109,12 @@ fn names(v: &Value, k: &str) -> Option<String> {
     (!list.is_empty()).then(|| list.join("\n"))
 }
 
-/// One issue's credits, characters, teams, locations and story arc.
-fn details_query() -> [(&'static str, String); 1] {
+/// One issue's credits, characters, teams, locations and story arc, and its covers: the same answer
+/// then does for the book's details and its extras (see `cvextra::book_extras`).
+pub fn details_query() -> [(&'static str, String); 1] {
     [(
         "field_list",
-        "id,name,issue_number,cover_date,volume,description,deck,person_credits,character_credits,team_credits,location_credits,story_arc_credits"
+        "id,name,issue_number,cover_date,volume,description,deck,person_credits,character_credits,team_credits,location_credits,story_arc_credits,image,associated_images"
             .into(),
     )]
 }
@@ -1004,8 +1140,8 @@ pub fn arcs_turned_on(conn: &Connection, now: i64) -> Result<usize> {
     Ok(n)
 }
 
-fn details(client: &Client, issue_id: &str, arcs: bool) -> Result<Meta> {
-    let body = client.get(&format!("issue/4000-{issue_id}"), &details_query(), 30, true)?;
+fn details(client: &Client, issue_id: &str, arcs: bool, ask: Ask) -> Result<Meta> {
+    let body = client.get(&format!("issue/4000-{issue_id}"), &details_query(), DAY * 30, ask)?;
     let r = body.get("results").cloned().unwrap_or(Value::Null);
     // The issue itself, so a book known only by its issue (a link in its ComicInfo.xml) gets the
     // basics too. For a book matched with its series these are the same values again.
@@ -1063,7 +1199,7 @@ fn details(client: &Client, issue_id: &str, arcs: bool) -> Result<Meta> {
         m.insert("story_arc".into(), Value::String(arc_name));
         m.insert("cv_arc_id".into(), Value::String(arc_id.clone()));
         if arcs
-            && let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], 30, true)
+            && let Ok(a) = client.get(&format!("story_arc/4045-{arc_id}"), &[("field_list", "id,issues".into())], DAY * 30, ask)
             && let Some(list) = a.get("results").and_then(|x| x.get("issues")).and_then(|x| x.as_array())
                 && let Some(pos) = list.iter().position(|i| s(i, "id").as_deref() == Some(issue_id)) {
                     m.insert("arc_number".into(), Value::String((pos + 1).to_string()));
@@ -1166,8 +1302,6 @@ pub fn fix_all_arc_orders(conn: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
-/// Work through the queue forever: one book at a time, as fast as Comic Vine allows.
-/// `changed` is told which book just got its details.
 /// Marks from before other editions could be paired: such a book left "unpaired" then had nothing
 /// to be paired with, so the mark says nothing about what you wanted. Done once.
 pub fn forget_old_variant_marks(conn: &Connection) -> Result<usize> {
@@ -1190,6 +1324,46 @@ pub fn forget_old_variant_marks(conn: &Connection) -> Result<usize> {
     Ok(n)
 }
 
+/// Save the details that came for a book. False when it was matched to another issue (or
+/// unmatched) while they were on their way, or has them already: they're dropped.
+fn save_details(conn: &Connection, comic_id: i64, issue_id: &str, mut m: Meta, now: i64) -> Result<bool> {
+    m.insert("details_at".into(), Value::String(now.to_string()));
+    let still: Option<String> = conn.query_row("SELECT issue_id FROM cv_queue WHERE comic_id=?1", [comic_id], |r| r.get(0)).optional()?;
+    if still.as_deref() != Some(issue_id) {
+        return Ok(false);
+    }
+    db::merge_cv(conn, comic_id, &m, now)?;
+    let _ = fix_arc_order(conn, comic_id, now);
+    conn.execute("DELETE FROM cv_queue WHERE comic_id=?1", [comic_id])?;
+    Ok(true)
+}
+
+/// The details of a book you're looking at, if they're still to come: fetched ahead of the rest of
+/// the queue. Returns whether they came.
+pub fn details_now(client: &Client, conn: &Connection, comic_id: i64, now: i64) -> Result<bool> {
+    if !client.has_key() {
+        return Ok(false);
+    }
+    let queued: Option<String> = conn.query_row("SELECT issue_id FROM cv_queue WHERE comic_id=?1", [comic_id], |r| r.get(0)).optional()?;
+    let Some(issue_id) = queued else { return Ok(false) };
+    let m = details(client, &issue_id, arcs_on(conn), Ask::Now)?;
+    save_details(conn, comic_id, &issue_id, m, now)
+}
+
+/// The next book in the queue, with its issue and how often it's been tried: the ones matched last
+/// come first, as those are on screen.
+fn next_queued(conn: &Connection) -> Result<Option<(i64, String, i64)>> {
+    Ok(conn
+        .query_row(
+            "SELECT comic_id, issue_id, tries FROM cv_queue WHERE tries < 3 ORDER BY tries, added_at DESC, comic_id LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+}
+
+/// Work through the queue forever: one book at a time, as fast as Comic Vine allows.
+/// `changed` is told which book just got its details.
 pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
     let Ok(conn) = db::open(db_path) else { return };
     if let Err(e) = forget_old_variant_marks(&conn) {
@@ -1200,17 +1374,7 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
         eprintln!("comic vine arc order: {e}");
     }
     loop {
-        let next: Option<(i64, String, i64)> = if client.has_key() {
-            conn.query_row(
-                "SELECT comic_id, issue_id, tries FROM cv_queue WHERE tries < 3 ORDER BY tries, added_at LIMIT 1",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .unwrap_or(None)
-        } else {
-            None
-        };
+        let next = if client.has_key() { next_queued(&conn).unwrap_or(None) } else { None };
         let Some((comic_id, issue_id, tries)) = next else {
             // Nothing queued: books whose details never came are asked for again, then books that
             // can be matched without asking.
@@ -1241,23 +1405,14 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
                     Err(e) => eprintln!("comic vine new issues: {e}"),
                 }
             }
-            let g = client.wake_lock.lock().unwrap();
-            let _ = client.wake.wait_timeout(g, Duration::from_secs(60));
+            client.rest();
             continue;
         };
         let now = crate::scan::now();
-        match details(client, &issue_id, arcs_on(&conn)) {
-            Ok(mut m) => {
-                m.insert("details_at".into(), Value::String(now.to_string()));
-                // Matched again to another issue (or unmatched) while this was on its way: drop it.
-                let still: Option<String> =
-                    conn.query_row("SELECT issue_id FROM cv_queue WHERE comic_id=?1", [comic_id], |r| r.get(0)).optional().unwrap_or(None);
-                if still.as_deref() != Some(issue_id.as_str()) {
-                    continue;
-                }
-                let _ = db::merge_cv(&conn, comic_id, &m, now);
-                let _ = fix_arc_order(&conn, comic_id, now);
-                let _ = conn.execute("DELETE FROM cv_queue WHERE comic_id=?1", [comic_id]);
+        let saved = details(client, &issue_id, arcs_on(&conn), Ask::Patient).and_then(|m| save_details(&conn, comic_id, &issue_id, m, now));
+        match saved {
+            Ok(false) => {}
+            Ok(true) => {
                 let left: i64 = conn.query_row("SELECT COUNT(*) FROM cv_queue WHERE tries < 3", [], |r| r.get(0)).unwrap_or(0);
                 changed(comic_id, left);
             }
@@ -1479,7 +1634,7 @@ pub fn find_others(client: &Client, conn: &Connection, series_id: i64) -> Result
         if let Some(l) = listed.get(id) {
             return Ok(l.clone());
         }
-        let l = issues(client, id, 7)?;
+        let l = issues(client, id, DAY * 7, Ask::Now)?;
         listed.insert(id.to_string(), l.clone());
         Ok(l)
     };
@@ -1724,7 +1879,7 @@ fn arc_id(client: &Client, conn: &Connection, name: &str) -> Result<Option<Strin
         return Ok(kept);
     }
     // Comic Vine's filter takes no commas in a value.
-    let body = client.get("story_arcs", &[("filter", format!("name:{}", name.replace(',', " "))), ("field_list", "id,name".into()), ("limit", "20".into())], 30, false)?;
+    let body = client.get("story_arcs", &[("filter", format!("name:{}", name.replace(',', " "))), ("field_list", "id,name".into()), ("limit", "20".into())], DAY * 30, Ask::Now)?;
     let list: Vec<(String, String)> = results(&body).filter_map(|a| Some((s(a, "id")?, s(a, "name")?))).collect();
     // The same name, or the same once the series it's filed under is set aside ('"Bleach" Soul
     // Society' for "Soul Society"). A name only part of theirs is too loose a match to show.
@@ -1741,7 +1896,7 @@ fn arc_id(client: &Client, conn: &Connection, name: &str) -> Result<Option<Strin
 /// doesn't know it.
 pub fn arc_view(client: &Client, conn: &Connection, name: &str) -> Result<Option<ArcView>> {
     let Some(id) = arc_id(client, conn, name)? else { return Ok(None) };
-    let body = client.get(&format!("story_arc/4045-{id}"), &[("field_list", "id,name,deck,image,issues,publisher".into())], 7, false)?;
+    let body = client.get(&format!("story_arc/4045-{id}"), &[("field_list", "id,name,deck,image,issues,publisher".into())], DAY * 7, Ask::Now)?;
     let arc = body.get("results").cloned().unwrap_or(Value::Null);
     let ids: Vec<String> = arc.get("issues").and_then(|i| i.as_array()).into_iter().flatten().filter_map(|i| s(i, "id")).collect();
     // Each part's series, number, date and cover, a hundred at a time.
@@ -1754,8 +1909,8 @@ pub fn arc_view(client: &Client, conn: &Connection, name: &str) -> Result<Option
                 ("field_list", "id,issue_number,name,volume,cover_date,store_date,image".into()),
                 ("limit", "100".into()),
             ],
-            7,
-            false,
+            DAY * 7,
+            Ask::Now,
         )?;
         for i in results(&body) {
             if let Some(iid) = s(i, "id") {
@@ -1869,7 +2024,7 @@ pub struct SeriesMissing {
 pub fn series_missing(client: &Client, conn: &Connection, series_id: i64, now: i64) -> Result<Option<SeriesMissing>> {
     let volume: Option<String> = conn.query_row("SELECT volume_id FROM cv_series WHERE series_id=?1", [series_id], |r| r.get(0)).optional()?;
     let Some(volume) = volume else { return Ok(None) };
-    let all = issues(client, &volume, 7)?;
+    let all = issues(client, &volume, DAY * 7, Ask::Now)?;
     let books = series_books(conn, series_id, "")?;
     let paired: Vec<&Book> = books.iter().filter(|b| b.cv_volume_id.as_deref() == Some(volume.as_str()) && b.cv_id.is_some()).collect();
     // The format they are here, most of them.
@@ -1926,6 +2081,193 @@ mod tests {
         let err = Client::request_json(request).unwrap_err();
         assert_eq!(err.to_string(), "Couldn't reach Comic Vine. Check your connection.");
         Ok(())
+    }
+
+    /// Stands in for Comic Vine on this computer: answers each request with what `answer` makes of
+    /// its address, after `delay`, and notes the addresses in order.
+    pub(crate) fn stand_in(
+        name: &str,
+        gap: Duration,
+        delay: Duration,
+        answer: impl Fn(&str) -> Value + Send + Sync + 'static,
+    ) -> (Client, std::sync::Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (log, answer) = (seen.clone(), std::sync::Arc::new(answer));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let (log, answer) = (log.clone(), answer.clone());
+                std::thread::spawn(move || {
+                    let mut out = stream.try_clone().unwrap();
+                    let mut lines = BufReader::new(stream).lines();
+                    while let Some(Ok(first)) = lines.next() {
+                        while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                        let url = first.split(' ').nth(1).unwrap_or("").to_string();
+                        log.lock().unwrap().push(url.clone());
+                        std::thread::sleep(delay);
+                        let mut body = answer(&url);
+                        body["status_code"] = json!(1);
+                        let body = body.to_string();
+                        let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                    }
+                });
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("aion-cv-standin-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let client = Client { base, gap, ..Client::new(&dir, Some("test".into())) };
+        (client, seen)
+    }
+
+    #[test]
+    fn what_you_wait_for_goes_ahead_of_the_queue() {
+        let (client, seen) = stand_in("order", Duration::from_millis(150), Duration::from_millis(20), |_| json!({ "results": {} }));
+        std::thread::scope(|s| {
+            s.spawn(|| (0..3).for_each(|i| drop(client.get(&format!("issue/{i}"), &[], DAY, Ask::Patient).unwrap())));
+            std::thread::sleep(Duration::from_millis(60));
+            s.spawn(|| (0..3).for_each(|i| drop(client.get(&format!("volume/{i}"), &[], DAY, Ask::Now).unwrap())));
+        });
+        let order: Vec<String> = seen.lock().unwrap().iter().map(|u| u.split('?').next().unwrap().trim_matches('/').to_string()).collect();
+        // The queue had sent its first; then everything you asked for, with nothing in between.
+        assert_eq!(order, ["issue/0", "volume/0", "volume/1", "volume/2", "issue/1", "issue/2"]);
+    }
+
+    #[test]
+    fn requests_keep_their_distance() {
+        let gap = Duration::from_millis(120);
+        let (client, seen) = stand_in("gap", gap, Duration::ZERO, |_| json!({ "results": {} }));
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            for i in 0..5 {
+                let client = &client;
+                s.spawn(move || client.get(&format!("volume/{i}"), &[], DAY, Ask::Now).unwrap());
+            }
+        });
+        assert_eq!(seen.lock().unwrap().len(), 5);
+        assert!(start.elapsed() >= gap * 4, "five at once still go out one gap apart");
+    }
+
+    #[test]
+    fn the_same_question_is_asked_once() {
+        let (client, seen) = stand_in("once", Duration::from_millis(50), Duration::from_millis(200), |_| json!({ "results": { "id": 7 } }));
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| assert_eq!(client.get("volume/7", &[], HOUR, Ask::Now).unwrap()["results"]["id"], 7));
+            }
+        });
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_background_leaves_some_of_the_allowance() {
+        let mut pace = Pace::default();
+        pace.used.insert("issue".into(), vec![Instant::now(); PER_HOUR - SPARE].into());
+        assert!(pace.wait_for("issue", Ask::Patient, MIN_GAP) > Duration::from_secs(60));
+        assert!(pace.wait_for("issue", Ask::Now, MIN_GAP).is_zero());
+        assert!(pace.wait_for("volume", Ask::Patient, MIN_GAP).is_zero());
+        pace.used.insert("issue".into(), vec![Instant::now(); PER_HOUR].into());
+        assert!(pace.wait_for("issue", Ask::Now, MIN_GAP) > Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_nudge_is_heard_while_busy() {
+        let (_, client) = library("nudge");
+        client.nudge();
+        let start = Instant::now();
+        client.rest();
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    /// An issue as Comic Vine answers it, with `n` characters.
+    fn issue_answer(n: usize) -> Value {
+        let who: Vec<Value> = (1..=n).map(|i| json!({ "id": i, "name": format!("Character {i}") })).collect();
+        json!({ "results": {
+            "id": 1002, "name": "The Zoo, Part Two", "issue_number": "2", "cover_date": "2024-12-20", "volume": { "id": 777, "name": "Absolute Batman" },
+            "person_credits": [{ "name": "Scott Snyder", "role": "writer" }], "character_credits": who,
+            "image": { "original_url": "https://x/a/uploads/original/1.jpg" },
+            "associated_images": [{ "original_url": "https://x/a/uploads/original/2.jpg" }],
+        }})
+    }
+
+    #[test]
+    fn an_opened_book_gets_everything_in_two_requests() {
+        let (conn, _) = library("opened");
+        let (client, seen) = stand_in("opened", Duration::from_millis(20), Duration::ZERO, |url| {
+            if url.starts_with("/issue/") {
+                return issue_answer(40);
+            }
+            // Out of order, as a listing comes; 3 and 30 first appear in this issue.
+            let all: Vec<Value> = (1..=40)
+                .rev()
+                .map(|i| json!({ "id": i, "name": format!("Character {i}"), "first_appeared_in_issue": { "id": if i == 3 || i == 30 { 1002 } else { 9 } } }))
+                .collect();
+            json!({ "results": all })
+        });
+        // Matched, and waiting behind another book in the queue.
+        conn.execute_batch("INSERT INTO cv_queue(comic_id, issue_id, added_at) VALUES(2, '1002', 5), (3, '1009', 9);").unwrap();
+        db::merge_cv(&conn, 2, &Meta::from_iter([("cv_id".to_string(), json!("1002"))]), 5).unwrap();
+        assert!(details_now(&client, &conn, 2, 10).unwrap());
+        assert_eq!(queued(&conn), [(3, "1009".to_string())]);
+        assert_eq!(db::read_layer(&conn, 2, "cv").unwrap()["writer"], "Scott Snyder");
+        let extras = crate::cvextra::book_extras(&client, &conn, 2).unwrap();
+        assert_eq!(extras.covers.len(), 2);
+        assert_eq!(extras.firsts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Character 3", "Character 30"]);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        // Open it again: it has its details, and the rest was kept.
+        assert!(!details_now(&client, &conn, 2, 11).unwrap());
+        crate::cvextra::book_extras(&client, &conn, 2).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn characters_are_asked_about_one_by_one_when_the_listing_says_too_little() {
+        let (conn, _) = library("onebyone");
+        let (client, seen) = stand_in("onebyone", Duration::from_millis(5), Duration::ZERO, |url| match url.split('/').nth(1) {
+            Some("issue") => issue_answer(3),
+            Some("character") => json!({ "results": { "id": 2, "name": "Character 2", "first_appeared_in_issue": { "id": 1002 } } }),
+            // One of them without a first issue, and one nobody asked about.
+            _ => json!({ "results": [{ "id": 1, "name": "Character 1" }, { "id": 99, "name": "Character 99", "first_appeared_in_issue": { "id": 1002 } }] }),
+        });
+        db::merge_cv(&conn, 2, &Meta::from_iter([("cv_id".to_string(), json!("1002"))]), 5).unwrap();
+        let extras = crate::cvextra::book_extras(&client, &conn, 2).unwrap();
+        assert!(extras.firsts.iter().all(|f| f.name == "Character 2") && !extras.firsts.is_empty());
+        assert_eq!(seen.lock().unwrap().len(), 1 + 1 + 3);
+    }
+
+    #[test]
+    fn matching_asks_for_each_thing_once() {
+        let (conn, _) = library("onceeach");
+        let (client, seen) = stand_in("onceeach", Duration::from_millis(5), Duration::ZERO, |url| {
+            if url.starts_with("/volume/") {
+                return json!({ "results": { "id": 777, "name": "Absolute Batman" } });
+            }
+            json!({ "number_of_total_results": 2, "results": [
+                { "id": 1001, "issue_number": "1", "cover_date": "2024-12-01" }, { "id": 1002, "issue_number": "2", "cover_date": "2024-12-20" } ]})
+        });
+        // Look at the series, check its issues, save them: one listing and one record.
+        volume_issues(&client, "777").unwrap();
+        plan(&client, &conn, 1, "777", true).unwrap();
+        series_record(&client, "777", HOUR, Ask::Now).unwrap();
+        let pairs = [Pair { comic_id: 2, issue_id: Some("1002".into()) }];
+        assert_eq!(apply(&client, &conn, 1, "777", &pairs, true, true, 10).unwrap(), 1);
+        assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_books_matched_last_come_first() {
+        let (conn, _) = library("last");
+        conn.execute_batch(
+            "INSERT INTO cv_queue(comic_id, issue_id, added_at, tries) VALUES(1, 'a', 10, 0), (2, 'b', 20, 0), (3, 'c', 20, 0), (4, 'd', 30, 1), (5, 'e', 40, 3);",
+        )
+        .unwrap();
+        let mut order = Vec::new();
+        while let Some((id, _, _)) = next_queued(&conn).unwrap() {
+            order.push(id);
+            conn.execute("DELETE FROM cv_queue WHERE comic_id=?1", [id]).unwrap();
+        }
+        assert_eq!(order, [2, 3, 1, 4]);
     }
 
     fn vol(id: &str, name: &str, year: &str, publisher: &str, count: i64) -> Volume {
@@ -2462,7 +2804,7 @@ mod tests {
         };
         let (mut first, mut top3, mut top10, mut missed, mut tried) = (0, 0, 0, 0, 0);
         for (sid, name, issue) in picks {
-            let truth = match client.get(&format!("issue/4000-{issue}"), &[("field_list", "volume".into())], 60, true) {
+            let truth = match client.get(&format!("issue/4000-{issue}"), &[("field_list", "volume".into())], DAY * 60, Ask::Patient) {
                 Ok(b) => b.get("results").and_then(|r| r.get("volume")).and_then(|v| s(v, "id")),
                 Err(e) => {
                     println!("{name}: {e}");

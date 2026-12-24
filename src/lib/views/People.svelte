@@ -31,7 +31,8 @@
   const first = $derived(data?.series[0]?.comics[0]);
 
   // What Comic Vine says about them: a picture, a line, a few facts and their story. Asked for once
-  // and kept, and only when there's a Comic Vine key; nothing shows until it's here.
+  // and kept, and only when there's a Comic Vine key; nothing shows until it's here. Where a character
+  // first appeared takes longer, so it follows.
   let cv = $state<CvAbout | null>(null);
   let more = $state(false);
   $effect(() => {
@@ -39,12 +40,13 @@
     cv = null;
     more = false;
     if (k === "arc") return;
-    api
-      .cvAbout(k, v)
-      .then((a) => {
-        if (k === kind && v === value) cv = a;
-      })
-      .catch(() => {});
+    const look = async (whole: boolean) => {
+      const a = await api.cvAbout(k, v, whole);
+      if (k !== kind || v !== value) return;
+      cv = a;
+      if (a?.more && !whole) await look(true);
+    };
+    look(false).catch(() => {});
   });
   // A story arc: its whole reading order from Comic Vine, across every series, when it knows the
   // arc. Until then (or without a key) the books here, by series.

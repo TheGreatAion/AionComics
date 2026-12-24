@@ -466,6 +466,8 @@ export interface CvAbout {
   issues: number | null;
   /** The issue they first appeared in, and your copy of it, if you have it. */
   first: { label: string; date: string | null; comicId: number | null; seriesId: number | null } | null;
+  /** `first` is still to be asked for: ask again with `whole`. */
+  more: boolean;
   creators: string[];
   country: string | null;
   hometown: string | null;
@@ -881,7 +883,9 @@ export const api = {
   cvSearch: (seriesId: number, query?: string) =>
     call<{ query: string; volumes: CvVolume[] }>("cv_search", { seriesId, query: query ?? null }),
   cvVolumeIssues: (volumeId: string) => call<CvIssue[]>("cv_volume_issues", { volumeId }),
-  cvAbout: (kind: "character" | "creator", name: string) => call<CvAbout | null>("cv_about", { kind, name }),
+  cvAbout: (kind: "character" | "creator", name: string, whole = true) => call<CvAbout | null>("cv_about", { kind, name, whole }),
+  /** A book's credits and characters, ahead of the others still waiting for theirs. Whether they came. */
+  cvDetailsNow: (id: number) => call<boolean>("cv_details_now", { id }),
   cvBookExtras: (id: number) => call<CvBookExtras>("cv_book_extras", { id }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),

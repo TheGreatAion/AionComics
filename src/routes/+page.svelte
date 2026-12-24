@@ -49,6 +49,7 @@
 
   const route = $derived(nav.current);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let refreshedAt = -4000;
   let shellReady = $state(false);
   const showActivity = $derived(
     files.panel || files.jobs.some((j) => (j.state === "paused" && j.note === "drive") || (j.state === "waiting" && j.note === "other-window")),
@@ -134,13 +135,15 @@
           }
           lib.version++;
         }),
-        // Comic Vine details arrive one book at a time; refresh the screen at most every few seconds.
+        // Comic Vine details arrive one book at a time: the first shows straight away, and the
+        // screen refreshes at most every few seconds after that.
         listen("metadata-changed", () => {
           if (refreshTimer) return;
           refreshTimer = setTimeout(() => {
             refreshTimer = undefined;
+            refreshedAt = performance.now();
             lib.version++;
-          }, 4000);
+          }, Math.max(0, refreshedAt + 4000 - performance.now()));
         }),
         listen<string>("open-file", (e) => openFile(e.payload)),
         listen<string>("scan-failed", (e) => {

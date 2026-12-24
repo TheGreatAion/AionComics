@@ -46,7 +46,7 @@ pub(crate) async fn cv_set_key(state: State<'_, Shared>, key: String) -> CmdResu
         let key = key.trim().to_string();
         if !key.is_empty() {
             let probe = cv::Client::new(&std::env::temp_dir(), Some(key.clone()));
-            probe.get("search", &[("resources", "volume".into()), ("query", "batman".into()), ("limit", "1".into())], 0, false)?;
+            probe.get("search", &[("resources", "volume".into()), ("query", "batman".into()), ("limit", "1".into())], std::time::Duration::ZERO, cv::Ask::Now)?;
         }
         secrets::set_key(&state.data_dir, &key)?;
         state.comicvine.set_key(Some(key));
@@ -91,19 +91,31 @@ pub(crate) async fn cv_volume_issues(state: State<'_, Shared>, volume_id: String
 }
 
 /// What Comic Vine has on a character or creator ("character" or "creator"), when there's a key.
+/// Without `whole`, what takes a request more is left out, so the rest comes sooner.
 #[tauri::command]
-pub(crate) async fn cv_about(state: State<'_, Shared>, kind: String, name: String) -> CmdResult<Option<cvextra::About>> {
+pub(crate) async fn cv_about(state: State<'_, Shared>, kind: String, name: String, whole: Option<bool>) -> CmdResult<Option<cvextra::About>> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Option<cvextra::About>> {
         if !state.comicvine.has_key() {
             return Ok(None);
         }
         let conn = db::open(&state.db_path)?;
-        cvextra::about(&state.comicvine, &conn, &kind, &name)
+        cvextra::about(&state.comicvine, &conn, &kind, &name, whole.unwrap_or(true))
     })
     .await
     .map_err(err)?
     .map_err(err)
+}
+
+/// The credits and characters of a book that's been opened, when they're still waiting in the
+/// background queue. Returns whether they came.
+#[tauri::command]
+pub(crate) async fn cv_details_now(state: State<'_, Shared>, id: i64) -> CmdResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || cv::details_now(&state.comicvine, &db::open(&state.db_path)?, id, scan::now()))
+        .await
+        .map_err(err)?
+        .map_err(err)
 }
 
 /// A book's other covers and the characters who first appear in it, from Comic Vine.
@@ -128,7 +140,12 @@ pub(crate) async fn cv_plan(state: State<'_, Shared>, series_id: i64, volume_id:
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let conn = db::open(&state.db_path)?;
-        cv::plan(&state.comicvine, &conn, series_id, &volume_id, true)
+        let plan = cv::plan(&state.comicvine, &conn, series_id, &volume_id, true);
+        if plan.is_ok() {
+            // While you check them: saving needs the series' record too.
+            std::thread::spawn(move || cv::series_record(&state.comicvine, &volume_id, cv::HOUR, cv::Ask::Now));
+        }
+        plan
     })
     .await
     .map_err(err)?
