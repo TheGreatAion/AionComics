@@ -15,6 +15,9 @@ use crate::{archive, db, now_ms, panels, Shared, PANELS_VERSION};
 const YIELD_MS: i64 = 250;
 /// Maximum thumbnails warmed into RAM per book to keep memory bounded.
 const MAX_RAM_THUMBS: usize = 240;
+/// Made as a book opens, nearest pages first: enough for the page strip to open on. The rest wait
+/// until something shows a thumbnail, since each one means reading and shrinking a whole page.
+const FIRST_RAM_THUMBS: usize = 40;
 
 /// With nothing asked of it, the panels pass looks this often for books to prepare by itself...
 const IDLE_CHECK: Duration = Duration::from_secs(20);
@@ -25,16 +28,42 @@ const IDLE_BOOKS: i64 = 3;
 /// ...this many pages on from where each was left (the rest follows once the book is open).
 const IDLE_PAGES: usize = 80;
 
-/// Start warming small page thumbnails into RAM for book `id` from page `from`, stopping any prior
+/// The book whose page thumbnails are being warmed.
+pub struct Warming {
+    id: i64,
+    count: usize,
+    from: usize,
+    /// Every page (up to the maximum), not only the first few.
+    all: bool,
+    stop: Arc<AtomicBool>,
+}
+
+/// Start warming small page thumbnails into RAM for book `id` around page `from`, stopping any prior
 /// book's pass. Zero files are written to disk.
 pub fn start_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize) {
-    let stop = Arc::new(AtomicBool::new(false));
-    if let Some(old) = state.warming.lock().unwrap().replace((id, stop.clone())) {
-        old.1.store(true, Ordering::Relaxed);
+    let new = Warming { id, count, from, all: false, stop: Arc::default() };
+    let mut now = state.warming.lock().unwrap();
+    if let Some(old) = now.replace(new) {
+        old.stop.store(true, Ordering::Relaxed);
     }
-    let (s, halt) = (state.clone(), stop);
+    spawn_ram_thumbs(state, now.as_ref().unwrap());
+}
+
+/// A thumbnail of book `id` was asked for, so the page strip, the ticks or the bookmarks are in use:
+/// warm the rest of its pages, once.
+pub fn all_ram_thumbs(state: &Shared, id: i64) {
+    let mut now = state.warming.lock().unwrap();
+    let Some(w) = now.as_mut().filter(|w| w.id == id && !w.all) else { return };
+    w.stop.store(true, Ordering::Relaxed);
+    (w.all, w.stop) = (true, Arc::default());
+    spawn_ram_thumbs(state, w);
+}
+
+fn spawn_ram_thumbs(state: &Shared, w: &Warming) {
+    let max = if w.all { MAX_RAM_THUMBS } else { FIRST_RAM_THUMBS };
+    let (s, id, count, from, halt) = (state.clone(), w.id, w.count, w.from, w.stop.clone());
     std::thread::spawn(move || {
-        if let Err(e) = run_ram_thumbs(&s, id, count, from, &halt) {
+        if let Err(e) = run_ram_thumbs(&s, id, count, from, max, &halt) {
             eprintln!("ram thumb warming for {id}: {e}");
         }
     });
@@ -43,10 +72,10 @@ pub fn start_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize) {
 /// Stop the RAM thumbnail warmer if it is currently running for book `id`.
 pub fn stop_for(state: &Shared, id: i64) {
     let mut guard = state.warming.lock().unwrap();
-    if let Some((bid, stop)) = guard.as_ref()
-        && *bid == id
+    if let Some(w) = guard.as_ref()
+        && w.id == id
     {
-        stop.store(true, Ordering::Relaxed);
+        w.stop.store(true, Ordering::Relaxed);
         *guard = None;
     }
 }
@@ -56,15 +85,16 @@ fn order(count: usize, from: usize) -> impl Iterator<Item = usize> {
     (0..count).flat_map(move |d| [from.checked_add(d), from.checked_sub(d + 1)]).flatten().filter(move |&n| n < count)
 }
 
-fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, stop: &AtomicBool) -> anyhow::Result<()> {
+fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, max: usize, stop: &AtomicBool) -> anyhow::Result<()> {
     let (path, _) = state.comic_path(id)?;
     let stamp = archive::file_stamp(&path).unwrap_or((0, 0));
     let mut done = vec![false; count];
-    let mut made = 0usize;
+    // Warmed for this book, by this pass or already there.
+    let mut ready = 0usize;
     for _ in 0..30 {
         let mut later = vec![false; count];
         loop {
-            if stop.load(Ordering::Relaxed) || made >= MAX_RAM_THUMBS {
+            if stop.load(Ordering::Relaxed) || ready >= max {
                 return Ok(());
             }
             let at = match *state.reading.lock().unwrap() {
@@ -74,6 +104,7 @@ fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, stop: &Ato
             let Some(n) = order(count, at).find(|&n| !done[n] && !later[n]) else { break };
             if state.archives.cache.get_thumb(id, stamp, n).is_some() {
                 done[n] = true;
+                ready += 1;
                 continue;
             }
             while now_ms() - state.last_page.load(Ordering::SeqCst) < YIELD_MS || state.archives.sched.fg_busy() {
@@ -90,7 +121,7 @@ fn run_ram_thumbs(state: &Shared, id: i64, count: usize, from: usize, stop: &Ato
             match state.archives.thumb_page(id, &path, n) {
                 Ok(_) => {
                     done[n] = true;
-                    made += 1;
+                    ready += 1;
                 }
                 Err(_) => later[n] = true,
             }
