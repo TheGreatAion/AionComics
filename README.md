@@ -173,5 +173,4 @@ src/lib/
   components/  top bar, search, covers, book tiles
   flight.ts    cover-to-page shared-element transitions
   reader/      the reader: actions.ts (every tool + key), ctl.svelte.ts (state), page/scroll/guided views, overlays, panel editor
-design/        HTML mockups and the clickable prototype (design/prototype)
 ```
