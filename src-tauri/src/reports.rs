@@ -491,9 +491,18 @@ pub(crate) fn report_crash_seen(state: State<Shared>, at: i64) -> CmdResult<()> 
 
 // ---------- a picture of the window ----------
 
+/// When a picture was last asked for (ms since the epoch).
+static LAST_PICTURE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// A clip is being recorded: pictures of the window are being taken one after another.
+pub(crate) fn recording() -> bool {
+    crate::now_ms() - LAST_PICTURE.load(std::sync::atomic::Ordering::SeqCst) < 1500
+}
+
 /// Capture only the webview surface, even when another window covers it.
 #[tauri::command(async)]
 pub(crate) fn report_screenshot(window: tauri::WebviewWindow) -> CmdResult<String> {
+    LAST_PICTURE.store(crate::now_ms(), std::sync::atomic::Ordering::SeqCst);
     #[cfg(windows)]
     {
         use webview2_com::{CapturePreviewCompletedHandler, Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG};

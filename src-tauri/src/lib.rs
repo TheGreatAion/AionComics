@@ -1118,7 +1118,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_window_event(|w, event| match event {
-            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => window::note(w),
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                window::note(w);
+                window::rest(w);
+            }
             // Closing, and whenever you leave it, in case the PC goes off with the window still open.
             tauri::WindowEvent::CloseRequested { .. } => {
                 if let Some(state) = w.try_state::<Shared>() {
