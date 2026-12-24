@@ -576,6 +576,9 @@ fn start_scan(app: &AppHandle, state: &Shared) {
         state.scanning.store(false, Ordering::SeqCst);
         return;
     };
+    // What the folder watcher has seen up to here is found by this scan, so it needn't start one more:
+    // adding or deleting a book is both a file job, which ends in a scan, and a change in the folder.
+    let seen = state.changes.take();
     let (app, state) = (app.clone(), state.clone());
     let _ = app.emit("scan-started", ());
     std::thread::spawn(move || {
@@ -592,6 +595,10 @@ fn start_scan(app: &AppHandle, state: &Shared) {
                 after_scan(app, state, c, root);
             }
             Err(e) => {
+                // Those changes weren't found after all.
+                if seen {
+                    state.changes.touch();
+                }
                 let _ = app.emit("scan-failed", e.to_string());
             }
         }
