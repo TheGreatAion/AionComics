@@ -19,6 +19,8 @@ Some of them, or another build:
 .\tests\e2e\run.ps1 -Exe path\to\AionComics.exe
 ```
 
+While working on a change, `npm run build:trial` and `-Exe src-tauri\target\trial\AionComics.exe` save most of the wait for a release build.
+
 It prints each test's checks, then a summary, and exits with an error if any failed. Screenshots of each step go to `aion-e2e\shots` in your temp folder (or the folder in `AION_E2E_DIR`).
 
 Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to make `.rar` test files) and Rust (to build the small tool that makes `.7z` test files); without WinRAR they're skipped.
