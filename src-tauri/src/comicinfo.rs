@@ -4,8 +4,9 @@
 //! and hand edits still go on top. Files are only ever read.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::LazyLock;
 
 use anyhow::Result;
@@ -14,6 +15,7 @@ use rusqlite::{params, Connection};
 
 use crate::archive::{self, Kind};
 use crate::db::{self, Meta};
+use crate::rarindex;
 
 /// Anything bigger isn't a ComicInfo.xml worth reading.
 const MAX_SIZE: u64 = 1 << 20;
@@ -40,17 +42,12 @@ pub fn read(path: &Path) -> Result<Option<String>> {
             b
         }
         Kind::Rar => {
-            // Headers only first: most RARs don't have one, and finding that out is cheap.
-            let mut found = None;
-            for e in unrar::Archive::new(path).open_for_listing()? {
-                let e = e?;
-                if e.is_file() && is_info(&e.filename.to_string_lossy()) && e.unpacked_size <= MAX_SIZE {
-                    found = Some(e.filename.to_string_lossy().replace('\\', "/"));
-                    break;
-                }
-            }
-            let Some(name) = found else { return Ok(None) };
-            archive::rar_read_one(path, &name)?
+            let info = match from_headers(path) {
+                Some(info) => info,
+                None => from_unrar(path)?,
+            };
+            let Some(b) = info else { return Ok(None) };
+            b
         }
         Kind::SevenZ => {
             let arc = sevenz_rust2::Archive::open(path)?;
@@ -71,6 +68,45 @@ pub fn read(path: &Path) -> Result<Option<String>> {
         }
     };
     Ok(Some(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_string()))
+}
+
+/// A RAR's ComicInfo.xml, found and read from its headers (see rarindex.rs): unrar goes through the
+/// archive once to find it and again to unpack it, which off a USB drive takes several times as long.
+/// Some(None) when there isn't one. None when unrar must say: headers that can't be read, a name that
+/// may read differently there, a solid archive, or bytes that don't match their checksum.
+fn from_headers(path: &Path) -> Option<Option<Vec<u8>>> {
+    let ix = rarindex::entries(path).ok()?;
+    let Some(e) = ix.files.iter().find(|e| is_info(&e.name) && e.unpacked <= MAX_SIZE) else {
+        return ix.files.iter().all(|e| e.sure_name).then_some(None);
+    };
+    let bytes = match e.stored {
+        Some((at, len)) if len == e.unpacked => {
+            let mut f = fs::File::open(path).ok()?;
+            f.seek(SeekFrom::Start(at)).ok()?;
+            let mut b = vec![0; len as usize];
+            f.read_exact(&mut b).ok()?;
+            b
+        }
+        None if e.alone && !ix.solid && e.block.1 <= 2 * MAX_SIZE => {
+            static NEXT: AtomicU32 = AtomicU32::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let tmp = std::env::temp_dir().join(format!("aion-rar-{}-info-{n}.rar", std::process::id()));
+            rarindex::unpack_alone(path, ix.head, e.block, &tmp).ok()?
+        }
+        _ => return None,
+    };
+    (e.crc == Some(crc32fast::hash(&bytes))).then_some(Some(bytes))
+}
+
+fn from_unrar(path: &Path) -> Result<Option<Vec<u8>>> {
+    // Headers only first: most RARs don't have one, and finding that out is cheap.
+    for e in unrar::Archive::new(path).open_for_listing()? {
+        let e = e?;
+        if e.is_file() && is_info(&e.filename.to_string_lossy()) && e.unpacked_size <= MAX_SIZE {
+            return Ok(Some(archive::rar_read_one(path, &e.filename.to_string_lossy().replace('\\', "/"))?));
+        }
+    }
+    Ok(None)
 }
 
 /// Titles that only restate the number ("v03", "Book 01", "#5", "Volume One") or the format
@@ -255,6 +291,89 @@ pub fn step(conn: &std::sync::Mutex<Connection>, root: &Path, batch: i64) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A RAR 4 block: its type, flags and header, with the header's checksum in front.
+    fn block(kind: u8, flags: u16, header: &[u8]) -> Vec<u8> {
+        let mut b = vec![kind];
+        b.extend(flags.to_le_bytes());
+        b.extend((7 + header.len() as u16).to_le_bytes());
+        b.extend(header);
+        let mut out = (crc32fast::hash(&b) as u16).to_le_bytes().to_vec();
+        out.extend(b);
+        out
+    }
+
+    /// A RAR 4 of files stored as they are.
+    fn stored_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut rar = b"Rar!\x1a\x07\x00".to_vec();
+        rar.extend(block(0x73, 0, &[0; 6]));
+        for (name, data) in files {
+            let len = (data.len() as u32).to_le_bytes();
+            let mut h = [len, len].concat();
+            h.push(2); // made on Windows
+            h.extend(crc32fast::hash(data).to_le_bytes());
+            h.extend([0, 0, 0x21, 0x5a, 20, 0x30]); // time, date, version, stored
+            h.extend((name.len() as u16).to_le_bytes());
+            h.extend(0x20u32.to_le_bytes());
+            h.extend(name.as_bytes());
+            rar.extend(block(0x74, 0x8000, &h));
+            rar.extend(*data);
+        }
+        rar.extend(block(0x7b, 0x4000, &[]));
+        rar
+    }
+
+    #[test]
+    fn a_rars_comicinfo_is_read_from_its_headers() {
+        let path = std::env::temp_dir().join(format!("aion-info-{}.cbr", std::process::id()));
+        let xml = b"<ComicInfo><Series>Saga</Series></ComicInfo>";
+        let page = [7u8; 5000];
+
+        fs::write(&path, stored_rar(&[("001.jpg", &page), ("info\\ComicInfo.xml", xml), ("002.jpg", &page)])).unwrap();
+        assert_eq!(from_headers(&path), Some(Some(xml.to_vec())));
+        assert_eq!(from_unrar(&path).unwrap(), Some(xml.to_vec()), "as unrar reads it");
+        assert_eq!(read(&path).unwrap().unwrap().as_bytes(), xml);
+
+        fs::write(&path, stored_rar(&[("001.jpg", &page), ("002.jpg", &page)])).unwrap();
+        assert_eq!(from_headers(&path), Some(None));
+        assert_eq!(from_unrar(&path).unwrap(), None);
+
+        // Damaged: the checksum doesn't match, so it's left to unrar.
+        let mut bad = stored_rar(&[("ComicInfo.xml", xml)]);
+        let at = bad.windows(4).position(|w| w == b"Saga").unwrap();
+        bad[at] = b's';
+        fs::write(&path, bad).unwrap();
+        assert_eq!(from_headers(&path), None);
+        let _ = fs::remove_file(&path);
+    }
+
+    /// Every CBR in a folder (AION_TEST_ROOT; the first AION_TEST_MAX, 200 unless said) read both
+    /// ways, which must agree. Read-only.
+    #[test]
+    #[ignore]
+    fn headers_agree_with_unrar_on_comicinfo() {
+        let Some(root) = std::env::var_os("AION_TEST_ROOT") else { return };
+        let max = std::env::var("AION_TEST_MAX").ok().and_then(|n| n.parse().ok()).unwrap_or(200);
+        let files = walkdir::WalkDir::new(root).into_iter().flatten().filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().ends_with(".cbr"));
+        let (mut seen, mut with, mut left, mut own_ms, mut unrar_ms) = (0, 0, 0, 0.0, 0.0);
+        for e in files.filter(|e| archive::detect(e.path()).ok() == Some(Kind::Rar)).take(max) {
+            let t = std::time::Instant::now();
+            let own = from_headers(e.path());
+            own_ms += t.elapsed().as_secs_f64() * 1000.0;
+            let t = std::time::Instant::now();
+            let theirs = from_unrar(e.path());
+            unrar_ms += t.elapsed().as_secs_f64() * 1000.0;
+            seen += 1;
+            match own {
+                None => left += 1,
+                Some(own) => {
+                    with += usize::from(own.is_some());
+                    assert!(theirs.is_ok_and(|t| t == own), "{}", e.path().display());
+                }
+            }
+        }
+        println!("{seen} CBRs, {with} with a ComicInfo.xml, {left} left to unrar: {own_ms:.0} ms from headers (first, off the drive), {unrar_ms:.0} ms by unrar");
+    }
 
     #[test]
     fn parses_comicinfo() {
