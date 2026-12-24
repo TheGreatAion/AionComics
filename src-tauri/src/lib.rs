@@ -1384,6 +1384,7 @@ pub fn run() {
             commands::comicvine::cv_set_key,
             commands::settings::install_kind,
             commands::settings::open_release,
+            commands::settings::open_project_page,
             commands::library::rate_book,
             commands::library::rate_series,
             commands::library::suggestions,

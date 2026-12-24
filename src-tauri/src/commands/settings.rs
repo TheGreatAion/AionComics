@@ -318,6 +318,21 @@ pub(crate) fn open_release(version: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// A page of AionComics's own on GitHub, in your browser: the links in the release notes.
+#[tauri::command]
+pub(crate) fn open_project_page(url: String) -> CmdResult<()> {
+    if !is_project_page(&url) {
+        return Err("Not an AionComics page".into());
+    }
+    std::process::Command::new("explorer").arg(url).spawn().map_err(err)?;
+    Ok(())
+}
+
+fn is_project_page(url: &str) -> bool {
+    url.strip_prefix("https://github.com/TheGreatAion/AionComics/")
+        .is_some_and(|rest| !rest.contains("..") && rest.chars().all(|c| c.is_ascii_alphanumeric() || "/._-#".contains(c)))
+}
+
 /// Whether another device can read, where it goes, its code and the square codes for a phone's camera.
 #[tauri::command(async)]
 pub(crate) fn remote_status(state: State<Shared>) -> CmdResult<remote::Status> {
@@ -356,4 +371,15 @@ pub(crate) fn set_panel_model_enabled(app: AppHandle, state: State<Shared>, enab
     let st = state.panel_model.status();
     let _ = app.emit("panel-model-changed", &st);
     Ok(st)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_our_own_pages_open_from_the_notes() {
+        assert!(super::is_project_page("https://github.com/TheGreatAion/AionComics/blob/v1.7.0/docs/advanced-guided-view.md"));
+        for url in ["https://example.com/", "https://github.com/TheGreatAion/AionComicsX/", "https://github.com/TheGreatAion/AionComics/../x", "https://github.com/TheGreatAion/AionComics/a\" /select"] {
+            assert!(!super::is_project_page(url), "{url}");
+        }
+    }
 }

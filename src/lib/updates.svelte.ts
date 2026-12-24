@@ -167,10 +167,12 @@ export async function install() {
 /** "1.3.0" as people say it: "1.3". */
 export const shortVersion = (v: string) => v.replace(/\.0$/, "");
 
-/** Release notes as the sheet shows them: the "### Area" sections and their bullets, without the
- * download list at the top or the line about Windows at the end. */
-export function noteSections(md: string): { title: string; items: { lead: string; rest: string }[] }[] {
-  const out: { title: string; items: { lead: string; rest: string }[] }[] = [];
+export type Note = { kind: "bullet" | "text" | "link"; lead: string; rest: string; url?: string };
+
+/** Release notes as the sheet shows them: the "### Area" sections with their bullets, paragraphs and
+ * links, without the download list at the top. */
+export function noteSections(md: string): { title: string; items: Note[] }[] {
+  const out: { title: string; items: Note[] }[] = [];
   for (const raw of md.split(/\r?\n/)) {
     const line = raw.trim();
     const h = /^###\s+(.+)$/.exec(line);
@@ -178,10 +180,16 @@ export function noteSections(md: string): { title: string; items: { lead: string
       out.push({ title: h[1], items: [] });
       continue;
     }
+    if (!line || !out.length) continue;
+    const link = /^\[(.+)\]\((\S+)\)$/.exec(line);
+    if (link) {
+      out[out.length - 1].items.push({ kind: "link", lead: "", rest: link[1], url: link[2] });
+      continue;
+    }
     const b = /^[-*]\s+(.+)$/.exec(line);
-    if (!b || !out.length) continue;
-    const m = /^\*\*(.+?)\*\*\s*(.*)$/.exec(b[1]);
-    out[out.length - 1].items.push(m ? { lead: m[1], rest: m[2] } : { lead: "", rest: b[1] });
+    const text = b ? b[1] : line;
+    const m = /^\*\*(.+?)\*\*\s*(.*)$/.exec(text);
+    out[out.length - 1].items.push({ kind: b ? "bullet" : "text", lead: m ? m[1] : "", rest: m ? m[2] : text });
   }
-  return out.filter((s) => s.items.length);
+  return out.filter((s) => s.items.length && s.title !== "Download");
 }

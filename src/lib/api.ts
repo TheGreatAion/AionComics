@@ -856,6 +856,7 @@ export const api = {
   readingStats: () => call<ReadingStats>("reading_stats", { tzMinutes: -new Date().getTimezoneOffset() }),
   installKind: () => call<"here" | "elsewhere" | "none">("install_kind"),
   openRelease: (version: string) => call<void>("open_release", { version }),
+  openProjectPage: (url: string) => call<void>("open_project_page", { url }),
   rateBook: (id: number, stars: number | null) => call<void>("rate_book", { id, stars }),
   rateSeries: (id: number, stars: number | null) => call<SeriesStars>("rate_series", { id, stars }),
   suggestions: () => call<Suggestion[]>("suggestions", { tzMinutes: -new Date().getTimezoneOffset() }),
