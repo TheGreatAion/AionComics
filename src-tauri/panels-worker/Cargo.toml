@@ -17,6 +17,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zune-core = "0.5"
 zune-jpeg = "0.5"
+# For the part that opens the model, which isn't in the repository.
+ring = "0.17"
+zeroize = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader", "Win32_System_Threading"] }

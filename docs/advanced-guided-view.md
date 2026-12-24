@@ -146,3 +146,7 @@ Everything runs offline on your PC. The [reader](../src-tauri/src/panelmodel.rs)
 On an NVIDIA GeForce RTX 2080 SUPER, the median time it took AionComics to return the panels for a page was 352 ms across the 433 pages in the main set. I used ONNX Runtime with DirectML at 1,536 pixels on the long side for the scores above. If AionComics falls back to the CPU, it uses 1,280 pixels and can take longer.
 
 The installer includes the ONNX Runtime and DirectML licenses and third-party notices in `panels/LICENSES.txt`. The [build script](../scripts/build-panels-worker.mjs) lists the checksums for the exact model and runtime files I used.
+
+## Can I use Kilo 89 in my own project?
+
+For now, I'm only making Kilo 89 available for use within AionComics. If you want to use it in another app or distribute the weights, you'll need my written permission first. The [model terms](../KILO89-LICENSE.txt) are also included in the installer.

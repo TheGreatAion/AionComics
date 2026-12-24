@@ -45,7 +45,7 @@
     ],
     "resources": {
       "gen/thumb/": "",
-      "gen/panels/": "panels/"
+      "gen/panels/bundle/": "panels/"
     },
     "windows": {
       "nsis": {

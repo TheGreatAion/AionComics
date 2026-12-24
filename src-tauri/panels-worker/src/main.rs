@@ -1,8 +1,8 @@
 //! Isolated panel detection worker for AionComics.
 //!
 //! Runs Kilo 89 via dynamically loaded ONNX Runtime (DirectML GPU on Windows, CPU fallback).
-//! Communicates over binary length-prefixed stdin (u32 LE byte length + encoded image bytes;
-//! length 0 = clean shutdown) and newline-delimited JSON on stdout. "Ready" is only said once a
+//! Length-prefixed pages come in over stdin (u32 LE + image; length 0 = clean shutdown) and
+//! newline-delimited JSON goes out on stdout. "Ready" is only said once a
 //! made-up page has been read correctly, so a graphics driver that gives wrong answers is never used,
 //! and the first real page doesn't pay for setting the graphics card up.
 //!
@@ -10,7 +10,7 @@
 //! releases 100% of VRAM and RAM immediately when idle.
 
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use fast_image_resize as fir;
@@ -56,36 +56,16 @@ struct PageReply {
     error: Option<String>,
 }
 
-struct Args {
-    model: PathBuf,
-    ort_dll: PathBuf,
-    force_cpu: bool,
-    size_override: Option<usize>,
+#[cfg(panel_lock)]
+mod lock {
+    include!(env!("PANEL_LOCK"));
 }
-
-fn parse_args() -> Result<Args> {
-    let mut args = std::env::args().skip(1);
-    let mut model = None;
-    let mut ort_dll = None;
-    let mut force_cpu = false;
-    let mut size_override = None;
-    while let Some(a) = args.next() {
-        match a.as_str() {
-            "--model" => model = args.next().map(PathBuf::from),
-            "--ort" => ort_dll = args.next().map(PathBuf::from),
-            "--cpu" => force_cpu = true,
-            "--size" => {
-                size_override = args.next().and_then(|s| s.parse::<usize>().ok());
-            }
-            other => bail!("unknown argument: {other}"),
-        }
+/// The part that opens the model isn't in the repository.
+#[cfg(not(panel_lock))]
+mod lock {
+    pub fn model(_: &std::path::Path, _: &mut impl std::io::Read) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("built without the model")
     }
-    Ok(Args {
-        model: model.context("missing --model")?,
-        ort_dll: ort_dll.context("missing --ort")?,
-        force_cpu,
-        size_override,
-    })
 }
 
 /// Ensure Windows resolves sibling DLLs (like DirectML.dll) from the runtime folder.
@@ -107,11 +87,16 @@ fn ort_err(e: impl std::fmt::Display) -> anyhow::Error {
 
 type Started = (ort::environment::Environment, Session, &'static str, usize, u64);
 
-fn init_session(args: &Args, pre: &mut Preproc) -> Result<Started> {
-    if let Some(parent) = args.ort_dll.parent() {
-        set_dll_search_dir(parent);
-    }
-    let env = ort::init_from(&args.ort_dll)
+fn init_session(pre: &mut Preproc) -> Result<Started> {
+    let force_cpu = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => false,
+        [arg] if arg == "--cpu" => true,
+        _ => bail!("unexpected worker arguments"),
+    };
+    let dir = std::env::current_exe()?.parent().context("missing worker folder")?.to_owned();
+    let model = lock::model(&dir, &mut io::stdin())?;
+    set_dll_search_dir(&dir);
+    let env = ort::init_from(dir.join("onnxruntime.dll"))
         .map_err(ort_err)
         .context("failed to load ONNX Runtime library")?
         .with_telemetry(false)
@@ -119,12 +104,12 @@ fn init_session(args: &Args, pre: &mut Preproc) -> Result<Started> {
         .map_err(ort_err)?;
     env.set_log_level(ort::logging::LogLevel::Error);
 
-    if !args.force_cpu {
-        let size = args.size_override.unwrap_or(GPU_SIZE);
+    if !force_cpu {
+        let size = GPU_SIZE;
         // The faster card first on a PC with two (a laptop's built-in one is usually listed first).
         let fast = ep::DirectML::default().with_performance_preference(ep::directml::PerformancePreference::HighPerformance);
         for card in [fast, ep::DirectML::default().with_device_id(0)] {
-            let started = gpu_session(&env, args, card).and_then(|mut sess| {
+            let started = gpu_session(&env, &model, card).and_then(|mut sess| {
                 check(&mut sess, pre, size)?;
                 let t = std::time::Instant::now();
                 check(&mut sess, pre, size)?;
@@ -148,16 +133,16 @@ fn init_session(args: &Args, pre: &mut Preproc) -> Result<Started> {
         .map_err(ort_err)?
         .with_inter_threads(1)
         .map_err(ort_err)?
-        .commit_from_file(&args.model)
+        .commit_from_memory(&model)
         .map_err(ort_err)
         .context("failed to load ONNX model on CPU")?;
-    let size = args.size_override.unwrap_or(CPU_SIZE);
+    let size = CPU_SIZE;
     let t = std::time::Instant::now();
     check(&mut sess, pre, size)?;
     Ok((env, sess, "cpu", size, t.elapsed().as_millis() as u64))
 }
 
-fn gpu_session(env: &ort::environment::Environment, args: &Args, card: ep::DirectML) -> Result<Session> {
+fn gpu_session(env: &ort::environment::Environment, model: &[u8], card: ep::DirectML) -> Result<Session> {
     Session::builder(env)
         .map_err(ort_err)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -168,7 +153,7 @@ fn gpu_session(env: &ort::environment::Environment, args: &Args, card: ep::Direc
         .map_err(ort_err)?
         .with_execution_providers([card.build().error_on_failure()])
         .map_err(ort_err)?
-        .commit_from_file(&args.model)
+        .commit_from_memory(model)
         .map_err(ort_err)
 }
 
@@ -458,19 +443,8 @@ fn write_json_line<T: Serialize>(out: &mut impl Write, val: &T) -> Result<()> {
 
 fn main() {
     let mut stdout = BufWriter::new(io::stdout().lock());
-    let args = match parse_args() {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = write_json_line(
-                &mut stdout,
-                &ReadyMsg { ready: false, provider: None, size: None, ms: None, error: Some(e.to_string()) },
-            );
-            std::process::exit(2);
-        }
-    };
-
     let mut pre = Preproc::new();
-    let (_env, mut sess, provider, target_size, ms) = match init_session(&args, &mut pre) {
+    let (_env, mut sess, provider, target_size, ms) = match init_session(&mut pre) {
         Ok(v) => v,
         Err(e) => {
             let _ = write_json_line(
