@@ -1009,12 +1009,20 @@
     for (const c of inView) map.set(c.id, storyTitle(c));
     return map;
   });
+  // Covers scanned a few pixels apart share the section's usual shape, so their tops line up. One
+  // that's really another shape keeps its own.
+  const usualShape = (books: ComicCard[]) => {
+    const r = books.flatMap((b) => (b.coverRatio ? [b.coverRatio] : [])).sort((a, b) => a - b);
+    return r.length ? r[r.length >> 1] : null;
+  };
+  const shapeOf = (ratio: number | null, usual: number | null) =>
+    ratio && usual && Math.abs(ratio / usual - 1) < 0.06 ? usual : ratio;
   const sectionViews = $derived.by(() =>
     showing.map((s, si) => {
       const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })));
       const titled = s.comics.some((c) => !!subById.get(c.id));
       const place = drawer ? drawerPlace(list) : { end: -1, notch: 0 };
-      return { s, list, titled, place };
+      return { s, list, titled, place, usual: usualShape(s.comics) };
     }),
   );
 
@@ -1359,9 +1367,9 @@
           {/if}
         </div>
       {/if}
-      {#each sectionViews as { s, list, titled, place }, si (si)}
+      {#each sectionViews as { s, list, titled, place, usual }, si (si)}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
-        <div class="grid" style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
+        <div class="grid" class:tight={trackW < 150} style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
           {#each list as it, j (it.id)}
             {#if it.h}
               {@const h = it.h}
@@ -1383,8 +1391,8 @@
               {@const g = it.g}
               {@const mark = cvHere?.kind === "volume" ? `Vol. ${g.number ?? "?"}` : `#${g.number ?? "?"}`}
               <div class="card ghost" title="{mark}{g.name ? ` · ${g.name}` : ''}: not in your library (from Comic Vine)">
-                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" decoding="async" />{/if}</span><span class="gtag">Missing</span></span>
-                <span class="cap fine">{mark}{#if g.date}<span class="holds">{g.date.slice(0, 4)}</span>{/if}</span>
+                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" decoding="async" />{/if}</span></span>
+                <span class="cap"><span class="no">{mark}</span>{#if g.date}<span class="holds">{g.date.slice(0, 4)}</span>{/if}<span class="state">Missing</span></span>
                 {#if titled}<span class="name">{g.name ?? ""}</span>{/if}
               </div>
             {:else if it.c}
@@ -1406,8 +1414,7 @@
               oncontextmenu={(e) => bookMenu(e, c)}
             >
               <span class="art">
-                <Cover id={c.id} ratio={c.coverRatio} />
-                {#if c.read}<span class="tick" in:stamp><Icon name="check" size={12} stroke={2.5} /></span>{/if}
+                <Cover id={c.id} ratio={shapeOf(c.coverRatio, usual)} />
                 {#if picked}<span class="mark"><Icon name="check" size={12} stroke={2.5} /></span>
                 {:else}
                   <!-- Hovered, or while picking: a circle to pick it with a click. -->
@@ -1417,7 +1424,13 @@
                   <span class="line"><i style:width="{((c.currentPage + 1) / c.numPages) * 100}%"></i></span>
                 {/if}
               </span>
-              <span class="cap fine">{c.label}{#if c.collects}<span class="holds">{c.collects}</span>{:else if c.after}<span class="holds" title="Comes after {c.after} in the story">after {c.after}</span>{/if}{#if c.rating}<span class="rated"><Stars value={c.rating} size={11} gap={1} /></span>{/if}</span>
+              <span class="cap">
+                <span class="no" class:long={c.label.length > 12}>{c.label}</span>
+                {#if c.rating}<span class="rated" title="Your rating"><svg width="11" height="11" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z" /></svg>{c.rating}</span>{/if}
+                {#if c.collects}<span class="holds">{c.collects}</span>{:else if c.after}<span class="holds" title="Comes after {c.after} in the story">after {c.after}</span>{/if}
+                {#if c.read}<span class="state tick" title="Read" in:stamp><Icon name="check" size={12} stroke={2.5} /><span class="word">Read</span></span>
+                {:else if c.currentPage > 0 && c.numPages}<span class="state now">Page {c.currentPage + 1} of {c.numPages}</span>{/if}
+              </span>
               <!-- Where any book in a section has a title, each keeps two lines for one, so covers stay in line. -->
               {#if titled}<span class="name">{sub ?? ""}</span>{/if}
             </button>
@@ -1728,53 +1741,25 @@
     display: block;
     transition: transform var(--slow) var(--ease);
   }
+  /* The cover is only the art: everything about the book is written under it. */
   .art :global(.cover) {
-    box-shadow: var(--shadow-cover);
+    border-radius: 0;
     transition: box-shadow var(--normal);
-  }
-  .card.done .art::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: var(--r-xs);
-    background: rgba(0, 0, 0, 0.14);
-    pointer-events: none;
-    transition: opacity var(--normal);
-  }
-  .card.done.on .art::after,
-  .card.done.sel .art::after {
-    opacity: 0;
   }
   .card:hover .art {
     transform: translateY(-4px);
   }
+  /* The book on show (or picked with Ctrl or Shift) is ringed, and stays in line with the rest. While
+     some are picked, the one on show has only a thin line round it. */
   .card.on .art {
-    transform: translateY(-8px);
+    transform: none;
   }
-  /* The book on show (or picked with Ctrl or Shift) is ringed. While some are picked, the one on
-     show is only lifted. */
   .card.on .art :global(.cover),
   .card.sel .art :global(.cover) {
-    filter: none;
-    box-shadow:
-      0 0 0 3px var(--text),
-      var(--shadow-cover-up);
+    box-shadow: 0 0 0 3px var(--text);
   }
   .gallery.multi .card.on:not(.sel) .art :global(.cover) {
-    box-shadow: var(--shadow-cover-up);
-  }
-  /* Read: a tick in the corner, the art only a shade darker. */
-  .tick {
-    position: absolute;
-    right: 8px;
-    bottom: 8px;
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: rgba(20, 19, 18, 0.85);
-    color: #eaeaea;
+    box-shadow: 0 0 0 1px var(--text-2);
   }
   .mark {
     position: absolute;
@@ -1809,34 +1794,93 @@
   .pickme:hover {
     background: rgb(var(--fg) / 0.35);
   }
+  /* How far into it you are: a line just under the cover, clear of the ring. */
   .line {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 0;
-    height: 4px;
-    background: rgba(0, 0, 0, 0.55);
+    bottom: -6px;
+    height: 3px;
+    background: var(--track);
+  }
+  .card.on .line,
+  .card.sel .line {
+    bottom: -9px;
   }
   .line i {
     position: absolute;
     inset: 0 auto 0 0;
-    background: #eaeaea;
+    background: var(--text);
   }
+  /* Its number, then what's worth knowing about it, and at the far end whether you've read it. A read
+     book's number steps back, so the ones left to read stand out. */
   .cap {
-    margin-top: 10px;
+    margin-top: 12px;
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: baseline;
     font-size: 12px;
-    color: var(--text-2);
+    color: var(--text-3);
+    white-space: nowrap;
   }
-  .card.on .cap {
+  .no {
+    flex: none;
+    font: 400 23px/1 var(--display);
+    letter-spacing: 0.03em;
     color: var(--text);
+  }
+  /* A book with no number goes by its title: smaller, on two lines at most. */
+  .no.long {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 18px;
+    line-height: 1.05;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .card.done .no {
+    color: var(--text-3);
+  }
+  .card.on .no,
+  .card.sel .no {
+    color: var(--text);
+  }
+  .rated {
+    flex: none;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 3px;
+  }
+  .rated svg {
+    align-self: center;
+    fill: currentColor;
+  }
+  .state {
+    flex: none;
+    margin-left: auto;
+  }
+  .state.now {
+    flex: 0 999 auto;
+    color: var(--text);
+  }
+  .tick {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  /* Small covers (a phone's): the check alone. */
+  .tight .word {
+    display: none;
   }
   /* The book's own title, under its number: two lines at most. */
   .name {
-    margin-top: 4px;
-    font-size: var(--u-body);
+    margin-top: 3px;
+    font-size: 13px;
     line-height: 1.3;
     min-height: 2.6em;
     color: var(--text-2);
@@ -1847,13 +1891,29 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  .card.done .name {
+    color: var(--text-3);
+  }
   .card.on .name {
     color: var(--text);
   }
   /* What a collection holds: "#13–18". */
   .holds {
-    font-size: 12px;
-    color: var(--text-3);
+    flex: 1 1 0;
+  }
+  /* Shown whole or not at all: without room for it, the words wrap below the one line that shows. */
+  .holds,
+  .state.now {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+  }
+  .holds::before,
+  .state.now::before {
+    content: "\200b";
   }
   /* Naming a story arc by hand. */
   .as-body {
@@ -2111,17 +2171,7 @@
   .card.ghost:hover .art {
     transform: none;
   }
-  .gtag {
-    position: absolute;
-    left: 6px;
-    bottom: 6px;
-    padding: 2px 7px;
-    border-radius: var(--r-sm);
-    background: rgb(0 0 0 / 0.75);
-    color: #ddd;
-    font-size: 12px;
-  }
-  .ghost .cap {
+  .ghost .no {
     color: var(--text-3);
   }
   .ghost .name {
@@ -2175,11 +2225,6 @@
   .sw i.on::after {
     transform: translateX(15px);
     background: var(--bg);
-  }
-  .rated {
-    align-self: center;
-    line-height: 0;
-    --star-on: var(--text-2);
   }
   .series-stars {
     display: inline-flex;
