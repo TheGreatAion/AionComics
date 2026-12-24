@@ -40,6 +40,10 @@ impl Changes {
         let t = self.0.load(Ordering::SeqCst);
         t > 0 && now_ms() - t >= quiet_ms && self.0.compare_exchange(t, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
+    /// Forget the changes so far, for a scan that's about to find them. True when there were any.
+    pub fn take(&self) -> bool {
+        self.0.swap(0, Ordering::SeqCst) > 0
+    }
 }
 
 fn now_ms() -> i64 {
@@ -1313,6 +1317,14 @@ mod tests {
         wait();
         assert!(changes.settled(100));
         assert!(!changes.settled(100), "reported once");
+        std::fs::write(root.join("Saga 002.cbz"), b"x").unwrap();
+        wait();
+        assert!(changes.take(), "a scan starting now finds it");
+        assert!(!changes.settled(0), "so it doesn't ask for another");
+        assert!(!changes.take());
+        std::fs::write(root.join("Saga 003.cbz"), b"x").unwrap();
+        wait();
+        assert!(changes.settled(100), "one that comes later does");
         drop(_w);
         let _ = std::fs::remove_dir_all(&root);
     }
