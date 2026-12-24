@@ -1,0 +1,72 @@
+// Comic Vine details arriving on screen, with its answers made up at the network level: a book
+// waiting for its credits gets them first, its covers and first appearances stay up while other
+// books' details come in, and a character's page shows before where they first appeared is known.
+import { connect, wait } from "./cdp.mjs";
+import { WORK as S, mine } from "./env.mjs";
+const c = await connect(S + "shots/details/");
+await c.size(1400, 900);
+let fails = 0;
+const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? "  ok  " : "  FAIL", what, extra); };
+const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
+const q = (js) => c.ev(js);
+async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(50); } return null; }
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 90e3).unref();
+await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`), 30000);
+await wait(1500);
+if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
+await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
+await until(async () => (await inv("get_settings")).lastScan?.comics === 8, 30000);
+await q(`location.reload()`); await wait(2500);
+await until(() => q(`!!window.__aionNav`));
+const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
+const series = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");
+const books = (await inv("series", { id: series.id })).sections.flatMap((x) => x.comics);
+const cover = (n) => ({ small: `http://aion.localhost/cover/${books[n].id}?v=1`, large: `http://aion.localhost/cover/${books[n].id}?v=2` });
+
+const asked = [];
+const about = { name: "Alana", image: cover(0).small, deck: "A soldier from Landfall who deserts for love.", description: null, realName: null, aliases: [], origin: "Alien", publisher: "Image", issues: 60, first: null, more: true, creators: [], country: null, hometown: null, born: null, died: null, site: null };
+let queued = true;
+await c.intercept(async (cmd, args) => {
+  if (!cmd.startsWith("cv_") && cmd !== "comic_meta") return null;
+  asked.push({ cmd, at: Date.now(), whole: args.whole });
+  if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
+  if (cmd === "cv_book_extras") return { ok: true, body: { covers: [cover(0), cover(1)], firsts: [{ name: "Alana", image: cover(0).small }] } };
+  if (cmd === "cv_about") {
+    if (args.whole) await wait(1500);
+    return { ok: true, body: args.whole ? { ...about, more: false, first: { label: "Saga #1", date: "2012-03-14", comicId: null, seriesId: null } } : about };
+  }
+  return cmd === "comic_meta" ? null : { ok: false, body: "refused in test" };
+});
+const names = (re) => asked.filter((a) => re.test(a.cmd)).map((a) => a.cmd);
+
+// A book still waiting for its credits.
+await q(`window.__aionNav.nav.go({ name: "series", id: ${series.id} }); 1`);
+ok("covers and first appearances show", !!(await until(() => q(`document.querySelectorAll(".extra .covers img").length === 2 && !!document.querySelector(".extra .face")`))));
+const order = names(/details_now|book_extras/);
+ok("its credits are asked for before the rest", order.join() === "cv_details_now,cv_details_now,cv_book_extras", order.join());
+await c.check("V1 book details");
+
+// Other books' details come in: the first refresh is quick, the next waits, and nothing here blinks.
+await wait(4000);
+await q(`(() => { const e = document.querySelector(".extra .covers"); window.__gone = 0; new MutationObserver(() => { if (!e.isConnected) window.__gone++; }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
+const tell = async () => { const t = Date.now(); await inv("plugin:event|emit", { event: "metadata-changed", payload: { comicId: books[1].id, left: 5 } }); return t; };
+const refreshed = async (since) => (await until(() => asked.find((a) => a.cmd === "comic_meta" && a.at >= since), 7000))?.at - since;
+const first = await refreshed(await tell());
+ok("the first details to come show within a second", first < 1000, `${first} ms`);
+const again = Date.now() + 200;
+await wait(200);
+await tell();
+const second = await refreshed(again);
+ok("more of them wait a few seconds", second > 2500 && second < 5000, `${second} ms`);
+await wait(1000);
+ok("the covers never left the screen", (await q(`window.__gone`)) === 0 && (await q(`document.querySelectorAll(".extra .covers img").length`)) === 2);
+
+// A character's page.
+await q(`window.__aionNav.nav.go({ name: "people", kind: "character", value: "Alana" }); 1`);
+const line = `document.querySelector(".page header .deck")?.innerText ?? ""`;
+ok("what's known shows first", /deserts for love/.test((await until(() => q(line), 1200)) ?? "") && !(await q(`/Saga #1/.test(document.querySelector(".page header").innerText)`)));
+ok("then where they first appeared", !!(await until(() => q(`/Saga #1/.test(document.querySelector(".page header").innerText)`), 4000)));
+await c.check("V2 character");
+console.log(fails ? `${fails} FAILED` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 2));
+c.ws.close();
+process.exit(0);
