@@ -368,6 +368,10 @@ impl AppState {
 /// has the database to itself.
 const STARTUP_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// What WebView2 starts with: Tauri's own choices, which naming any replaces, and at most 50 MB of
+/// pictures from the web (Comic Vine's) kept on disk.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size=52428800";
+
 /// Choices on the Settings page that the engine acts on, kept in the database's settings.
 #[derive(Serialize, Deserialize, Clone, Copy)]
 #[serde(rename_all = "camelCase")]
@@ -1182,6 +1186,7 @@ pub fn run() {
                 .decorations(false)
                 .shadow(true)
                 .background_color(tauri::window::Color(0x1a, 0x1b, 0x1d, 0xff))
+                .additional_browser_args(BROWSER_ARGS)
                 .visible(true);
             if state.restored {
                 // Apply the restored preferences before Svelte reads them, once per restart.
