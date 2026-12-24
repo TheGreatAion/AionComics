@@ -23,8 +23,8 @@ if (triple) args.push("--target", triple);
 execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 
 const profile = debug ? "debug" : "release";
-const built = triple
-  ? path.join(tauriDir, "target", triple, profile, "aion_thumb.dll")
-  : path.join(tauriDir, "target", profile, "aion_thumb.dll");
+// Where cargo built it, which CARGO_TARGET_DIR can move.
+const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(root, process.env.CARGO_TARGET_DIR) : path.join(tauriDir, "target");
+const built = path.join(targetDir, triple ?? "", profile, "aion_thumb.dll");
 
 copyFileSync(built, path.join(outDir, "aion_thumb.dll"));
