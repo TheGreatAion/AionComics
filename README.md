@@ -371,7 +371,6 @@ src/lib/
   components/   side panel, top bar, search, covers, menus, Comic Vine matcher, details editor
   reader/       the reader: actions.ts (every tool and key), ctl.svelte.ts (state), page/scroll/guided views, overlays, panel editor
   flight.ts     cover-to-page transitions
-design/         HTML mockups
 ```
 
 </details>
