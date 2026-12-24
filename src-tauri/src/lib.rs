@@ -368,6 +368,9 @@ impl AppState {
 /// has the database to itself.
 const STARTUP_QUIET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Set once the page lists older versions saved for other kinds of file have been cleared out.
+const LISTINGS_PRUNED: &str = "listings_pruned";
+
 /// What WebView2 starts with: Tauri's own choices, which naming any replaces, and at most 50 MB of
 /// pictures from the web (Comic Vine's) kept on disk.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size=52428800";
@@ -1316,7 +1319,12 @@ pub fn run() {
                 if legacy_pages.exists() {
                     let _ = std::fs::remove_dir_all(&legacy_pages);
                 }
-                state_bg.archives.prune_non_rar_listings();
+                // Once is enough: only CBR lists are saved, and going over them all reads every one.
+                let pruned = db::get_setting(&state_bg.read(), LISTINGS_PRUNED).ok().flatten().is_some();
+                if !pruned {
+                    state_bg.archives.prune_non_rar_listings();
+                    let _ = db::set_setting(&state_bg.conn.lock().unwrap(), LISTINGS_PRUNED, "1");
+                }
             });
             Ok(())
         })
