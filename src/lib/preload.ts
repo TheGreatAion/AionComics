@@ -207,9 +207,10 @@ export function takeHeaderPick(data: CollectionView): HeaderPick {
   return fresh;
 }
 
-/** Pre-pick and quietly decode the next visit's header art so revisiting is both fresh and instant. */
+/** Pre-pick and quietly decode the next visit's header art so revisiting is both fresh and instant.
+ *  A pick that hasn't been used yet is kept: `takeHeaderPick` checks its covers are still there. */
 export function prepareNextHeader(data: CollectionView, priority: "high" | "low" = "low") {
-  if (!data.series.length) return;
+  if (!data.series.length || preparedPick.has(data.id)) return;
   const next = computeHeaderPick(data);
   preparedPick.set(data.id, next);
   warmHeaderPick(next, priority);
