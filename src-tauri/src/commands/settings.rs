@@ -96,7 +96,7 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
     if options.story_arcs && !before.story_arcs {
         let queued = cv::arcs_turned_on(&state.conn.lock().unwrap(), scan::now()).map_err(err)?;
         if queued > 0 {
-            state.comicvine.wake.notify_all();
+            state.comicvine.nudge();
         }
     }
     if options.yacreader_sync && !before.yacreader_sync {

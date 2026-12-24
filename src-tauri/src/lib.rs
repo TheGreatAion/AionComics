@@ -555,7 +555,7 @@ fn read_comic_info(app: &AppHandle, state: &Shared, conn: Connection, root: &Pat
         if !changed.is_empty() {
             let _ = app.emit("metadata-changed", serde_json::json!({ "comicId": null, "left": 0 }));
             // A ComicInfo.xml may name the book's Comic Vine issue.
-            state.comicvine.wake.notify_all();
+            state.comicvine.nudge();
         }
         // A rescan picks up where this leaves off; don't compete with it for the drive.
         if state.scanning.load(Ordering::SeqCst) {
@@ -610,7 +610,7 @@ fn finish_scan(app: &AppHandle, state: &Shared, stats: scan::ScanStats) {
 
 fn after_scan(app: AppHandle, state: Shared, mut c: Connection, root: PathBuf) {
     // New books in series already matched to Comic Vine can be matched straight away.
-    state.comicvine.wake.notify_all();
+    state.comicvine.nudge();
     // Learn the page lists of the books you're likely to open next, so even a big CBR opens at once.
     // Wait a little first: on a spinning drive this shouldn't compete with the first book you open.
     std::thread::sleep(std::time::Duration::from_secs(10));
@@ -931,7 +931,7 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "comic_meta" => out(comic_meta(st(), arg(a, "id")?)),
         "casts" => out(casts(st(), arg(a, "ids")?)),
         "cv_status" => { let mut status = cv_status(st())?; status.last_error = None; out(Ok(status)) },
-        "cv_about" => out(block_on(cv_about(st(), arg(a, "kind")?, arg(a, "name")?))),
+        "cv_about" => out(block_on(cv_about(st(), arg(a, "kind")?, arg(a, "name")?, arg(a, "whole")?))),
         "cv_book_extras" => out(block_on(cv_book_extras(st(), arg(a, "id")?))),
         "take_open_request" => Ok(serde_json::Value::Null),
         _ => Err("That can only be done on the PC.".into()),
@@ -1408,6 +1408,7 @@ pub fn run() {
             commands::comicvine::cv_search,
             commands::comicvine::cv_volume_issues,
             commands::comicvine::cv_about,
+            commands::comicvine::cv_details_now,
             commands::comicvine::cv_book_extras,
             commands::comicvine::cv_plan,
             commands::comicvine::cv_apply,

@@ -5,15 +5,16 @@
 //! Every answer goes through the client's disk cache (kept two months), so a page looked at once
 //! costs nothing the next time, and nothing is fetched for what you never open.
 
-use crate::cv::Client;
+use crate::cv::{Ask, Client, DAY};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 /// How long answers about characters, creators and covers are kept.
-const KEEP_DAYS: u64 = 60;
+const KEEP: Duration = Duration::from_secs(60 * DAY.as_secs());
 
 fn s(v: &Value, k: &str) -> Option<String> {
     v.get(k).and_then(|x| match x {
@@ -216,6 +217,8 @@ pub struct About {
     pub publisher: Option<String>,
     pub issues: Option<i64>,
     pub first: Option<FirstIn>,
+    /// Where they first appeared is still to be asked for (see `about`).
+    pub more: bool,
     pub creators: Vec<String>,
     /// For a creator.
     pub country: Option<String>,
@@ -277,12 +280,13 @@ fn your_copy(conn: &Connection, issue_id: &str) -> Option<(i64, i64)> {
     .flatten()
 }
 
-/// "Saga #1" and its cover date, for an issue Comic Vine names only by number and id.
-fn first_in(client: &Client, conn: &Connection, first: &Value) -> Option<FirstIn> {
+/// "Saga #1" and its cover date, for an issue Comic Vine names only by number and id. With `ask`
+/// off, only from an answer that's been kept.
+fn first_in(client: &Client, conn: &Connection, first: &Value, ask: bool) -> Option<FirstIn> {
     let id = s(first, "id")?;
-    let issue = client
-        .get(&format!("issue/4000-{id}"), &[("field_list", "id,issue_number,name,cover_date,volume".into())], KEEP_DAYS, false)
-        .ok()?;
+    let path = format!("issue/4000-{id}");
+    let query = [("field_list", "id,issue_number,name,cover_date,volume".into())];
+    let issue = if ask { client.get(&path, &query, KEEP, Ask::Now).ok()? } else { client.kept(&path, &query, KEEP)? };
     let r = issue.get("results")?;
     let series = r.get("volume").and_then(|v| s(v, "name")).unwrap_or_default();
     let n = s(r, "issue_number").or_else(|| s(first, "issue_number"));
@@ -296,13 +300,15 @@ fn first_in(client: &Client, conn: &Connection, first: &Value) -> Option<FirstIn
 }
 
 fn character_record(client: &Client, id: &str) -> Result<Value> {
-    let body = client.get(&format!("character/4005-{id}"), &[("field_list", CHARACTER_FIELDS.into())], KEEP_DAYS, false)?;
+    let body = client.get(&format!("character/4005-{id}"), &[("field_list", CHARACTER_FIELDS.into())], KEEP, Ask::Now)?;
     Ok(body.get("results").cloned().unwrap_or(Value::Null))
 }
 
 /// What Comic Vine has on a character or creator ("character" or "creator"), by the name your books
-/// use. None when Comic Vine has no one by that name.
-pub fn about(client: &Client, conn: &Connection, kind: &str, name: &str) -> Result<Option<About>> {
+/// use. None when Comic Vine has no one by that name. Where a character first appeared takes a
+/// request of its own: without `whole` it's left out unless it's been kept (and `more` says so),
+/// so the rest can be shown first.
+pub fn about(client: &Client, conn: &Connection, kind: &str, name: &str, whole: bool) -> Result<Option<About>> {
     let list = |v: &Value| -> Vec<String> {
         s(v, "aliases").map(|a| a.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default()
     };
@@ -310,13 +316,14 @@ pub fn about(client: &Client, conn: &Connection, kind: &str, name: &str) -> Resu
         let found = client.get(
             "characters",
             &[("filter", format!("name:{name}")), ("field_list", "id,name,publisher,count_of_issue_appearances".into()), ("limit", "50".into())],
-            KEEP_DAYS,
-            false,
+            KEEP,
+            Ask::Now,
         )?;
         let results: Vec<Value> = found.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
         let Some(id) = best(&results, name, &publishers_of(conn, name)?).and_then(|v| s(v, "id")) else { return Ok(None) };
         let r = character_record(client, &id)?;
-        let first = r.get("first_appeared_in_issue").filter(|f| !f.is_null()).and_then(|f| first_in(client, conn, f));
+        let named = r.get("first_appeared_in_issue").filter(|f| !f.is_null());
+        let first = named.and_then(|f| first_in(client, conn, f, whole));
         return Ok(Some(About {
             name: s(&r, "name").unwrap_or_else(|| name.to_string()),
             image: picture(&r),
@@ -327,6 +334,7 @@ pub fn about(client: &Client, conn: &Connection, kind: &str, name: &str) -> Resu
             origin: r.get("origin").and_then(|o| s(o, "name")),
             publisher: r.get("publisher").and_then(|p| s(p, "name")),
             issues: r.get("count_of_issue_appearances").and_then(|c| c.as_i64()),
+            more: !whole && named.is_some() && first.is_none(),
             first,
             creators: r.get("creators").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| s(c, "name")).collect(),
             site: s(&r, "site_detail_url"),
@@ -336,8 +344,8 @@ pub fn about(client: &Client, conn: &Connection, kind: &str, name: &str) -> Resu
     let found = client.get(
         "people",
         &[("filter", format!("name:{name}")), ("field_list", PERSON_FIELDS.into()), ("limit", "20".into())],
-        KEEP_DAYS,
-        false,
+        KEEP,
+        Ask::Now,
     )?;
     let results: Vec<Value> = found.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
     let Some(r) = best(&results, name, &[]) else { return Ok(None) };
@@ -390,25 +398,43 @@ fn sized(url: &str, size: &str) -> String {
     UPLOADS.replace(url, format!("/uploads/{size}/").as_str()).into_owned()
 }
 
-/// How many of an issue's characters are looked up for first appearances.
-const MOST_CHARACTERS: usize = 24;
+/// How many of an issue's characters are looked up for first appearances: as many as fit in one
+/// request.
+const MOST_CHARACTERS: usize = 100;
+/// The same when they have to be looked up one by one.
+const MOST_ONE_BY_ONE: usize = 24;
+
+/// Each character's name, picture and first issue, all in one request. Should the listing come
+/// without them or their first issues, each character is asked about instead, stopping early (and keeping what it
+/// has) if Comic Vine's hourly allowance runs low.
+fn characters(client: &Client, ids: &[String]) -> Result<Vec<Value>> {
+    let body = client.get(
+        "characters",
+        &[("filter", format!("id:{}", ids.join("|"))), ("field_list", "id,name,image,first_appeared_in_issue".into()), ("limit", "100".into())],
+        KEEP,
+        Ask::Now,
+    )?;
+    let mut list: Vec<Value> = body.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
+    list.retain(|c| s(c, "id").is_some_and(|id| ids.contains(&id)));
+    if list.iter().any(|c| c.get("first_appeared_in_issue").is_some_and(|f| !f.is_null())) {
+        return Ok(list);
+    }
+    Ok(ids.iter().take(MOST_ONE_BY_ONE).map_while(|id| character_record(client, id).ok()).collect())
+}
 
 /// A book's other covers and who first appears in it, for a book matched to a Comic Vine issue.
-/// Looking for first appearances takes one request per character the first time (each kept two
-/// months, and shared with character pages); it stops early, keeping what it has, if Comic Vine's
-/// hourly allowance runs low.
 pub fn book_extras(client: &Client, conn: &Connection, comic_id: i64) -> Result<BookExtras> {
     let issue_id: Option<String> = conn
         .query_row("SELECT json_extract(data, '$.cv_id') FROM meta_layer WHERE comic_id=?1 AND source='cv'", [comic_id], |r| r.get(0))
         .optional()?
         .flatten();
     let Some(issue_id) = issue_id else { return Ok(BookExtras::default()) };
-    let body = client.get(
-        &format!("issue/4000-{issue_id}"),
-        &[("field_list", "id,image,associated_images,character_credits".into())],
-        KEEP_DAYS,
-        false,
-    )?;
+    // The answer its details came from has all this too.
+    let path = format!("issue/4000-{issue_id}");
+    let body = match client.kept(&path, &crate::cv::details_query(), KEEP) {
+        Some(body) => body,
+        None => client.get(&path, &[("field_list", "id,image,associated_images,character_credits".into())], KEEP, Ask::Now)?,
+    };
     let r = body.get("results").cloned().unwrap_or(Value::Null);
     let mut urls: Vec<String> = Vec::new();
     if let Some(u) = r.get("image").and_then(|i| s(i, "original_url")) {
@@ -425,15 +451,21 @@ pub fn book_extras(client: &Client, conn: &Connection, comic_id: i64) -> Result<
     } else {
         Vec::new()
     };
-    let mut firsts = Vec::new();
-    for c in r.get("character_credits").and_then(|c| c.as_array()).into_iter().flatten().take(MOST_CHARACTERS) {
-        let Some(id) = s(c, "id") else { continue };
-        let Ok(ch) = character_record(client, &id) else { break };
-        let first = ch.get("first_appeared_in_issue").and_then(|f| s(f, "id"));
-        if first.as_deref() == Some(issue_id.as_str()) {
-            firsts.push(Face { name: s(&ch, "name").unwrap_or_default(), image: picture(&ch) });
-        }
-    }
+    let ids: Vec<String> =
+        r.get("character_credits").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
+    // The covers are worth showing even when this fails.
+    let found = if ids.is_empty() { Vec::new() } else { characters(client, &ids).unwrap_or_default() };
+    let mut firsts: Vec<(usize, Face)> = found
+        .iter()
+        .filter(|ch| ch.get("first_appeared_in_issue").and_then(|f| s(f, "id")).as_deref() == Some(issue_id.as_str()))
+        .map(|ch| {
+            let at = s(ch, "id").and_then(|id| ids.iter().position(|x| *x == id)).unwrap_or(usize::MAX);
+            (at, Face { name: s(ch, "name").unwrap_or_default(), image: picture(ch) })
+        })
+        .collect();
+    // In the order the issue credits them.
+    firsts.sort_by_key(|(at, _)| *at);
+    let firsts = firsts.into_iter().map(|(_, face)| face).collect();
     Ok(BookExtras { covers, firsts })
 }
 
