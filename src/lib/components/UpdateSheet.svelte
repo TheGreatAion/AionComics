@@ -3,6 +3,7 @@
   // the one just installed, shown once on its first start.
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
+  import { api } from "$lib/api";
   import { install, loadNotesFor, noteSections, notesFor, shortVersion, updates } from "$lib/updates.svelte";
 
   const after = $derived(updates.sheet === "after");
@@ -39,7 +40,11 @@
       <h3>{s.title}</h3>
       <ul>
         {#each s.items as it, i (i)}
-          <li>{#if it.lead}<b>{it.lead}</b>{" "}{/if}{it.rest}</li>
+          <li class:text={it.kind !== "bullet"}>
+            {#if it.url}
+              <button type="button" class="url" title="Open in your browser" onclick={() => api.openProjectPage(it.url!)}>{it.rest}</button>
+            {:else}{#if it.lead}<b>{it.lead}</b>{" "}{/if}{it.rest}{/if}
+          </li>
         {/each}
       </ul>
     {:else}
@@ -116,6 +121,19 @@
     width: 5px;
     height: 5px;
     background: var(--text-3);
+  }
+  li.text {
+    padding-left: 0;
+  }
+  li.text::before {
+    content: none;
+  }
+  .url {
+    padding: 0;
+    color: var(--text);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
   }
   li b {
     color: var(--text);
