@@ -26,11 +26,22 @@ pub const ML_PANELS_VERSION: i64 = 1002;
 pub const SETTING: &str = "enhanced_panels";
 
 const WORKER: &str = if cfg!(windows) { "aion-panels.exe" } else { "aion-panels" };
-const MODEL_FILE: &str = "kilo89.onnx";
-const ORT_DLL: &str = "onnxruntime.dll";
+const BINARIES: [&str; 3] = [WORKER, "onnxruntime.dll", "DirectML.dll"];
 /// What the installer puts in the `panels` folder beside AionComics.exe (gathered and checked by
 /// `scripts/build-panels-worker.mjs`). The portable copy is one file, so it does without.
-const FILES: [&str; 4] = [WORKER, MODEL_FILE, ORT_DLL, "DirectML.dll"];
+const MODEL_FILE: &str = "kilo89.pack";
+
+#[cfg(panel_lock)]
+mod lock {
+    include!(env!("PANEL_LOCK"));
+}
+/// The part that opens the model isn't in the repository, so a build from there does without both.
+#[cfg(not(panel_lock))]
+mod lock {
+    pub fn first_words(_: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+        anyhow::bail!("built without the model")
+    }
+}
 
 /// Stop the helper after this long without a page, to give the memory back.
 const IDLE_UNLOAD: Duration = Duration::from_secs(60);
@@ -274,9 +285,17 @@ impl PanelModel {
 
     fn start(&self) -> Result<Pipes> {
         let dir = self.dir.as_ref().context("no panels folder")?;
+        let first_words = match lock::first_words(dir) {
+            Ok(words) => words,
+            // Checked before there is a process, so `fault` never hears of it.
+            Err(e) => {
+                eprintln!("panel helper: {e:#}");
+                self.give_up("Its files are damaged or can't be read, so pages use Standard Guided View. Turn it off and on to try again, or reinstall AionComics.");
+                return Err(e);
+            }
+        };
         let exe = dir.join(WORKER);
         let mut cmd = Command::new(&exe);
-        cmd.arg("--model").arg(dir.join(MODEL_FILE)).arg("--ort").arg(dir.join(ORT_DLL));
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if self.on_cpu.load(Ordering::Acquire) {
             cmd.arg("--cpu");
@@ -291,15 +310,18 @@ impl PanelModel {
             Ok(child) => child,
             // Not a crash, and it won't get better by trying (blocked by an antivirus, say).
             Err(e) => {
-                self.give_up("Windows didn't let it start, so pages use standard Guided View. Turn it off and on to try again.");
+                self.give_up("Windows didn't let it start, so pages use Standard Guided View. Turn it off and on to try again.");
                 return Err(e).with_context(|| format!("couldn't start {}", exe.display()));
             }
         };
-        let stdin = child.stdin.take().context("no stdin")?;
+        let mut stdin = child.stdin.take().context("no stdin")?;
         let mut stdout = BufReader::new(child.stdout.take().context("no stdout")?);
         *self.process.lock().unwrap() = Some(child);
 
-        let msg: ReadyMsg = self.within(START_LIMIT, || read_reply(&mut stdout))?;
+        let msg: ReadyMsg = self.within(START_LIMIT, || {
+            stdin.write_all(&first_words)?;
+            read_reply(&mut stdout)
+        })?;
         ensure!(msg.ready, "{}", msg.error.unwrap_or_else(|| "didn't start".into()));
         let cpu = msg.provider.as_deref() != Some("directml");
         let fast = !cpu && msg.ms.is_some_and(|ms| ms <= FAST_MS);
@@ -320,7 +342,7 @@ impl PanelModel {
         if !self.on_cpu.swap(true, Ordering::AcqRel) {
             return true;
         }
-        self.give_up("It stopped working, so pages use standard Guided View. Turn it off and on to try again.");
+        self.give_up("It stopped working, so pages use Standard Guided View. Turn it off and on to try again.");
         false
     }
 
@@ -502,15 +524,31 @@ fn on_battery() -> bool {
 /// The `panels` folder: beside AionComics.exe, or in the project for tests and `cargo tauri dev`.
 /// None when anything is missing from it.
 pub fn folder() -> Option<PathBuf> {
+    if !cfg!(panel_lock) {
+        return None;
+    }
     let beside = std::env::current_exe().ok().and_then(|p| Some(p.parent()?.join("panels")));
-    let dev = cfg!(any(debug_assertions, test)).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("gen").join("panels"));
-    let named = std::env::var_os("AION_PANELS_DIR").map(PathBuf::from);
-    named.into_iter().chain(beside).chain(dev).find(|d| FILES.iter().all(|f| d.join(f).is_file()))
+    let dev = cfg!(any(debug_assertions, test)).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("gen/panels/bundle"));
+    let named = if cfg!(any(debug_assertions, test)) { std::env::var_os("AION_PANELS_DIR").map(PathBuf::from) } else { None };
+    named.into_iter().chain(beside).chain(dev).find(|d| d.join(MODEL_FILE).is_file() && BINARIES.iter().all(|f| d.join(f).is_file()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_files_are_reported_and_not_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in BINARIES.iter().chain([&MODEL_FILE]) {
+            std::fs::write(dir.path().join(name), "damaged").unwrap();
+        }
+        let pm = PanelModel::new(Some(dir.path().into()), true);
+        assert!(pm.detect(&[], For::Ahead).is_none());
+        assert!(!pm.active() && pm.status().error.is_some_and(|e| e.contains("damaged")));
+        pm.set_enabled(true);
+        assert!(pm.active() && pm.status().error.is_none());
+    }
 
     fn panel(x: f32, y: f32, w: f32, h: f32, poly: Option<Vec<[f32; 2]>>) -> Panel {
         Panel { x, y, w, h, poly }

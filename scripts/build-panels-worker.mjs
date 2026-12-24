@@ -1,12 +1,10 @@
-// Everything Advanced Guided View needs, gathered in src-tauri/gen/panels for the installer: the
-// helper program, built here, and the model with its runtime. Those are too big for the repository:
-// they are put in that folder once, or copied from the folder named in AION_PANELS_PACK. Without
-// them the app builds and runs, with standard Guided View only.
+// Gathers what the installer puts beside AionComics.exe for Advanced Guided View. The model, and the
+// part that opens it (gen/panels/lock), aren't in the repository: without them it is left out.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** The SHA-256 of each: the runtime is a program AionComics runs, so only these exact files go in. */
 const PACK = {
@@ -18,7 +16,8 @@ const PACK = {
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const tauriDir = path.join(root, "src-tauri");
-const outDir = path.join(tauriDir, "gen", "panels");
+const inputs = path.join(tauriDir, "gen", "panels");
+const outDir = path.join(inputs, "bundle");
 
 mkdirSync(outDir, { recursive: true });
 
@@ -27,20 +26,29 @@ if (process.platform !== "win32") {
 }
 
 const missing = [];
+const files = new Map();
 for (const [name, sha] of Object.entries(PACK)) {
-  const file = path.join(outDir, name);
-  if (!existsSync(file) && process.env.AION_PANELS_PACK) copyFileSync(path.join(process.env.AION_PANELS_PACK, name), file);
-  if (!existsSync(file)) missing.push(name);
-  else if (createHash("sha256").update(readFileSync(file)).digest("hex") !== sha) {
-    console.error(`${file} isn't the released file.`);
-    process.exit(1);
+  const file = path.join(process.env.AION_PANELS_PACK || inputs, name);
+  if (!existsSync(file)) {
+    missing.push(name);
+    continue;
   }
+  const bytes = readFileSync(file);
+  if (createHash("sha256").update(bytes).digest("hex") !== sha) throw new Error(`Unexpected file: ${file}`);
+  files.set(name, bytes);
 }
+const lockFile = path.join(inputs, "lock", "seal.mjs");
+if (!existsSync(lockFile)) missing.push("lock");
 if (missing.length) {
-  console.warn(`\nWARNING: building without Advanced Guided View. Missing from ${outDir}: ${missing.join(", ")}\n`);
+  if (existsSync(path.join(outDir, "kilo89.pack"))) throw new Error("Missing inputs for an existing panel bundle.");
+  console.warn(`\nWARNING: building without Advanced Guided View. Missing inputs: ${missing.join(", ")}\n`);
   // A signed build is one that goes out to people.
   if (process.env.TAURI_SIGNING_PRIVATE_KEY || process.env.TAURI_SIGNING_PRIVATE_KEY_PATH) process.exit(1);
+  process.exit(0);
 }
+
+const lock = await import(pathToFileURL(lockFile).href);
+lock.prepare();
 
 const debug = process.argv.includes("--debug") || process.env.TAURI_ENV_DEBUG === "true";
 const triple = process.env.TAURI_ENV_TARGET_TRIPLE;
@@ -53,4 +61,13 @@ execFileSync("cargo", args, { cwd: root, stdio: "inherit" });
 
 const profile = debug ? "debug" : "release";
 const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(root, process.env.CARGO_TARGET_DIR) : path.join(tauriDir, "target");
-copyFileSync(path.join(targetDir, triple ?? "", profile, "aion-panels.exe"), path.join(outDir, "aion-panels.exe"));
+files.set("aion-panels.exe", readFileSync(path.join(targetDir, triple ?? "", profile, "aion-panels.exe")));
+
+files.set("KILO89-LICENSE.txt", readFileSync(path.join(root, "KILO89-LICENSE.txt")));
+files.set("kilo89.pack", lock.seal(files));
+files.delete("kilo89.onnx");
+for (const [name, bytes] of files) {
+  const file = path.join(outDir, name);
+  // Left alone when it is the same, so nothing is built again for it.
+  if (!existsSync(file) || !readFileSync(file).equals(bytes)) writeFileSync(file, bytes);
+}

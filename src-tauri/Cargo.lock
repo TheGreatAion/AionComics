@@ -128,9 +128,11 @@ dependencies = [
  "fast_image_resize",
  "image",
  "ort",
+ "ring",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+ "zeroize",
  "zune-core",
  "zune-jpeg",
 ]

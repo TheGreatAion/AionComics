@@ -256,7 +256,7 @@ Guided View steps through a page one panel at a time.
 
 When a page comes out wrong, press **E** to fix it: drag boxes to move or resize them, drag on the art to add one, cut a panel in two (S), merge the picked ones (M), right-click or Delete to remove one, and use *Set reading order* to renumber. Your fixes are saved per page and always win over what was found; *Start over* goes back to the panels AionComics found.
 
-With **Advanced Guided View** on, [Kilo 89](docs/advanced-guided-view.md) finds the panels on your PC. The Windows installer includes it. You can turn it on in *Settings › Guided View*.
+With **Advanced Guided View** on, [Kilo 89](docs/advanced-guided-view.md) finds the panels on your PC. The Windows installer includes it. You can turn it on in *Settings › Guided View*. The [model terms](KILO89-LICENSE.txt) allow use within AionComics only.
 
 Standard Guided View looks for panels in three passes.
 
@@ -316,7 +316,7 @@ npm run tauri dev      # development
 npm run tauri build    # the app, and an installer at src-tauri/target/release/bundle/nsis
 ```
 
-Advanced Guided View's model and its runtime are too big for the repository, so a build from here has standard Guided View only.
+Builds from this repository use Standard Guided View. The MIT license covers the application code. Kilo 89 and its weights have [separate terms](KILO89-LICENSE.txt). The model and the code that opens it are excluded from the repository.
 
 <details>
 <summary><b>Tests</b></summary>

@@ -1,0 +1,13 @@
+Kilo 89 model terms
+
+You may run Kilo 89 as part of AionComics to use Advanced Guided View.
+You may install, update and back up AionComics with the bundled model.
+
+I do not grant permission to extract, modify, redistribute, sublicense
+or sell the model or its weights, or to use them in another application,
+service or model. Any such use requires my prior written permission.
+
+These terms cover only Kilo 89 and its weights, including the compressed
+version bundled with AionComics. The MIT license for the application code
+does not apply to the model. Third-party components retain their own
+licenses. These terms do not limit rights you have under applicable law.
