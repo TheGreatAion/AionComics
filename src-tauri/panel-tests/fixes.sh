@@ -4,4 +4,4 @@
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 export PATH="${PATH//\"/}"
-cargo test --release --lib hand_fixes -- --ignored --nocapture 2>/dev/null | grep '^{'
+cargo test --profile trial --lib hand_fixes -- --ignored --nocapture 2>/dev/null | grep '^{'
