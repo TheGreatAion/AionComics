@@ -182,59 +182,42 @@ pub fn parse(xml: &str) -> Meta {
     m
 }
 
-/// Books whose file hasn't been checked for a ComicInfo.xml since it last changed.
-fn pending(conn: &Connection, limit: i64) -> Result<Vec<(i64, String, i64, i64)>> {
-    // ZIPs answer in a couple of reads; big RARs take a lot of seeking, so try non-RARs first
-    // in primary-key order without sorting the whole table every batch.
-    let mut fast = conn.prepare_cached(
+/// A book to check: its id, where it is in the comics folder, and its file's size and time.
+pub type Unchecked = (i64, String, i64, i64);
+
+/// Books whose file hasn't been checked for a ComicInfo.xml since it last changed, all of them at
+/// once: finding them goes through every book, so it isn't done again for each few.
+pub fn pending(conn: &Connection) -> Result<Vec<Unchecked>> {
+    // ZIPs answer in a couple of reads; big RARs take a lot of seeking, so they come last.
+    let mut st = conn.prepare(
         "SELECT c.id, c.rel_path, COALESCE(c.size, 0), COALESCE(c.mtime, 0) FROM comics c
          LEFT JOIN comicinfo_seen s ON s.comic_id=c.id
-         WHERE (s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0))
-           AND lower(c.rel_path) NOT LIKE '%.cbr' AND lower(c.rel_path) NOT LIKE '%.rar'
-         ORDER BY c.id
-         LIMIT ?1",
+         WHERE s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0)
+         ORDER BY (lower(c.rel_path) LIKE '%.cbr' OR lower(c.rel_path) LIKE '%.rar'), c.id",
     )?;
-    let mut out: Vec<(i64, String, i64, i64)> = fast
-        .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    if (out.len() as i64) < limit {
-        let rem = limit - out.len() as i64;
-        let mut slow = conn.prepare_cached(
-            "SELECT c.id, c.rel_path, COALESCE(c.size, 0), COALESCE(c.mtime, 0) FROM comics c
-             LEFT JOIN comicinfo_seen s ON s.comic_id=c.id
-             WHERE (s.comic_id IS NULL OR s.size!=COALESCE(c.size, 0) OR s.mtime!=COALESCE(c.mtime, 0))
-               AND (lower(c.rel_path) LIKE '%.cbr' OR lower(c.rel_path) LIKE '%.rar')
-             ORDER BY c.id
-             LIMIT ?1",
-        )?;
-        let more: Vec<(i64, String, i64, i64)> = slow
-            .query_map([rem], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        out.extend(more);
-    }
+    let out = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
     Ok(out)
 }
 
-/// Check up to `batch` books; returns the ids whose details changed, or None when all are done.
-/// The file reading happens without the database lock held.
-pub fn step(conn: &std::sync::Mutex<Connection>, root: &Path, batch: i64) -> Result<Option<Vec<i64>>> {
-    let todo = pending(&conn.lock().unwrap(), batch)?;
-    if todo.is_empty() {
-        return Ok(None);
-    }
-    let found: Vec<(i64, i64, i64, Option<Meta>)> = todo
-        .into_iter()
-        .map(|(id, rel, size, mtime)| {
+/// Check these books; returns the ids whose details changed. The file reading happens without the
+/// database lock held.
+pub fn step(conn: &std::sync::Mutex<Connection>, root: &Path, todo: &[Unchecked]) -> Result<Vec<i64>> {
+    let found: Vec<(&Unchecked, Option<Meta>)> = todo
+        .iter()
+        .map(|book| {
             // Unreadable or odd files count as checked; a change to the file retries them.
-            let meta = read(&root.join(&rel)).ok().flatten().map(|x| parse(&x)).filter(|m| !m.is_empty());
-            (id, size, mtime, meta)
+            (book, read(&root.join(&book.1)).ok().flatten().map(|x| parse(&x)).filter(|m| !m.is_empty()))
         })
         .collect();
     let c = conn.lock().unwrap();
     let tx = c.unchecked_transaction()?;
     let now = crate::scan::now();
     let mut changed = Vec::new();
-    for (id, size, mtime, meta) in found {
+    for (&(id, ref rel, size, mtime), meta) in found {
+        // Moved or deleted since it was listed: left for the next list.
+        if !tx.prepare_cached("SELECT 1 FROM comics WHERE id=?1 AND rel_path=?2")?.exists(params![id, rel])? {
+            continue;
+        }
         let had: bool = tx.query_row("SELECT COUNT(*) FROM meta_layer WHERE comic_id=?1 AND source='file'", [id], |r| r.get::<_, i64>(0))? > 0;
         if meta.is_some() || had {
             db::write_layer(&tx, id, "file", &meta.unwrap_or_default(), now)?;
@@ -249,7 +232,7 @@ pub fn step(conn: &std::sync::Mutex<Connection>, root: &Path, batch: i64) -> Res
         db::apply_meta(&tx, Some(&changed))?;
     }
     tx.commit()?;
-    Ok(Some(changed))
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -288,5 +271,42 @@ mod tests {
             let m = parse(&format!("<ComicInfo><Title>{junk}</Title><Number>3</Number></ComicInfo>"));
             assert!(!m.contains_key("title"), "{junk}");
         }
+    }
+
+    #[test]
+    fn every_unchecked_book_is_listed_once() {
+        let dir = std::env::temp_dir().join(format!("aion-info-queue-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let conn = db::open(&dir.join("library.db")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO collections(id, name) VALUES(1, 'Image');
+             INSERT INTO series(id, collection_id, name, rel_path) VALUES(1, 1, 'Saga', 'Image/Saga');",
+        )
+        .unwrap();
+        for (id, name) in [(1, "Saga 001.CBR"), (2, "Saga 002.cbz"), (3, "Saga 003.rar"), (4, "Saga 004.cb7"), (5, "Saga 005.cbz")] {
+            conn.execute(
+                "INSERT INTO comics(id, series_id, rel_path, file_name, size, mtime, added_at) VALUES(?1, 1, ?2, ?3, 10, 20, 0)",
+                params![id, format!("Image/Saga/{name}"), name],
+            )
+            .unwrap();
+        }
+        let ids = |c: &Connection| pending(c).unwrap().iter().map(|b| b.0).collect::<Vec<_>>();
+        assert_eq!(ids(&conn), [2, 4, 5, 1, 3], "RARs last");
+
+        let todo = pending(&conn).unwrap();
+        // While the list is worked through, one book moves and one goes.
+        conn.execute("UPDATE comics SET rel_path='Image/Saga/Extras/Saga 004.cb7' WHERE id=4", []).unwrap();
+        conn.execute("DELETE FROM comics WHERE id=5", []).unwrap();
+        let conn = std::sync::Mutex::new(conn);
+        for some in todo.chunks(2) {
+            assert!(step(&conn, &dir, some).unwrap().is_empty());
+        }
+        let conn = conn.into_inner().unwrap();
+        assert_eq!(ids(&conn), [4], "only the one that moved is left");
+        conn.execute("UPDATE comics SET mtime=21 WHERE id=2", []).unwrap();
+        assert_eq!(ids(&conn), [2, 4], "and one whose file changed");
+        drop(conn);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
