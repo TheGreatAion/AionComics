@@ -2,6 +2,18 @@
 
 I spent a lot of time trying to perfect Standard Guided View in AionComics. Whenever I came across a page where it got the panels wrong, I'd go back and either tweak one of the existing rules or write a new one.
 
+## How does Standard Guided View work?
+
+Say you have six panels on a page, all separated by white space. That space is called the gutter. If you took the paint bucket tool and clicked on the white margin, you'd fill in the space around all six panels in one click.
+
+That's essentially how Standard Guided View starts. It checks the edges of the page to see whether the gutters are light or dark, follows them inward and treats each enclosed area as a potential panel.
+
+Now, what happens if a speech balloon extends from one panel into the next? As far as that first rule is concerned, you have one big panel. So I added a rule to look for borders on either side of the gutter. If enough of the gutter is still visible, Standard Guided View can separate the two panels even if the gutter runs diagonally.
+
+Then you have pages where the artwork goes all the way to the edge. If there's no gutter to follow from the outside, Standard Guided View looks for straight lines of white or black separating the panels.
+
+And if the artist draws two smaller panels on top of a larger scene, where exactly is the gap between the three? There isn't one. So if neither of the first two approaches works, Standard Guided View looks for the frames the artist drew around the panels themselves.
+
 Eventually, I hit a plateau. I kept adding rules, but I was stuck at 66.5% accuracy. Out of 433 pages from my comic and manga library, Standard Guided View got 288 right.
 
 So what do you do in that situation?
@@ -37,7 +49,7 @@ The last column covers the 365 pages from the main set where I checked both the 
 
 ## What did the models miss?
 
-Take a look at page 27. The artist drew two smaller panels right on top of a larger scene.
+Page 27 is an example of the layout I mentioned earlier, with two smaller panels drawn right on top of a larger scene.
 
 ![Reference and predicted panel layouts. Kilo finds all five panels on page 27 and misses one on page 100. RF-DETR misses one on page 27 and finds all six on page 100.](images/panel-examples.png)
 
@@ -46,18 +58,6 @@ What's interesting to me about page 27 is that the panel RF-DETR missed is by fa
 Now look at the bottom of page 100. Kilo grouped the last two panels together. In this case, RF-DETR was the only one to get the page right.
 
 Of the 433 pages, there were 61 that Kilo got right and RF-DETR got wrong, and 11 where the reverse was true. You can look up both examples in the [page-by-page results](panel-results.csv). I used the actual panel coordinates to draw the diagrams and left out the artwork.
-
-## How does Standard Guided View work?
-
-Say you have six panels on a page, all separated by white space. That space is called the gutter. If you took the paint bucket tool and clicked on the white margin, you'd fill in the space around all six panels in one click.
-
-That's essentially how Standard Guided View starts. It checks the edges of the page to see whether the gutters are light or dark, follows them inward and treats each enclosed area as a potential panel.
-
-Now, what happens if a speech balloon extends from one panel into the next? As far as that first rule is concerned, you have one big panel. That's why I also check for borders on either side of the gutter. If enough of it is still visible, Standard Guided View can separate the two panels even if the gutter runs diagonally.
-
-Then you have pages where the artwork goes all the way to the edge. If there's no gutter to follow from the outside, Standard Guided View looks for straight lines of white or black separating the panels.
-
-And on a page like page 27, where exactly is the gap between those two smaller panels and the scene behind them? There isn't one. If the first two approaches fail, Standard Guided View looks for the frames the artist drew around the panels themselves.
 
 ## How does Advanced Guided View work?
 
