@@ -146,8 +146,8 @@ pub struct AppState {
     open_request: Mutex<Option<String>>,
     /// The book and page the reader asked for last: background work goes on around it.
     reading: Mutex<Option<(i64, usize)>>,
-    /// The book whose page previews are being made, and the flag that stops it (see warm.rs).
-    warming: Mutex<Option<(i64, Arc<AtomicBool>)>>,
+    /// The book whose page previews are being made (see warm.rs).
+    warming: Mutex<Option<warm::Warming>>,
     /// The library check (see health.rs).
     health: health::Check,
     /// Panels found in books opened from outside the library, by book and page, for this session
@@ -842,6 +842,7 @@ fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec
             let n: usize = n.parse()?;
             let (path, _) = state.comic_path(id)?;
             let thumb = state.archives.thumb_page(id, &path, n)?;
+            warm::all_ram_thumbs(state, id);
             Ok((thumb, "image/jpeg", false))
         })(),
         // A page shown whole on a screen `h` pixels tall: rendered/resized on the fly with SIMD
