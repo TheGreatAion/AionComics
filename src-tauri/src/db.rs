@@ -64,6 +64,8 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.busy_timeout(std::time::Duration::from_secs(10))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // A big scan can grow the log to tens of MB, which it otherwise keeps for good.
+    conn.pragma_update(None, "journal_size_limit", 4_194_304i64)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "cache_size", -32000)?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
