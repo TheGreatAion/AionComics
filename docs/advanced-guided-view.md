@@ -1,16 +1,18 @@
 # Kilo 89 and Advanced Guided View
 
-If I'm reading a comic one panel at a time and Guided View skips a panel, how am I supposed to know it skipped a panel?
+I spent a lot of time trying to perfect the original Guided View in AionComics. Whenever I came across a page where it got the panels wrong, I'd go back and either tweak one of the existing rules or write a new one.
 
-I could always zoom out and look at the entire page, but if I have to do that on every page to make sure I didn't miss anything, what exactly is the point of having Guided View?
+Eventually, I hit a plateau. I kept adding rules, but I was stuck at 66.5% accuracy. Out of 433 pages from my comic and manga library, Guided View got 288 right.
 
-When I first implemented Guided View in AionComics, I wrote a set of rules to find panels based on the gaps, lines and borders separating them. Now, say an artist draws a scene that takes up half the page and superimposes two smaller panels on it. Where exactly is the gap between the three?
+So what do you do in that situation?
 
-So I built and trained my own panel detection model, Kilo 89. When you turn on Advanced Guided View, Kilo replaces the old rule set for finding panels.
+Well, I built and trained my own neural network to find the panels on a page. I called it Kilo 89.
+
+When you turn on Advanced Guided View, Kilo replaces the rule set I spent all that time trying to perfect.
 
 ## How much of a difference did it make?
 
-I ran both versions of Guided View on the same 433 pages from my comic and manga library. Standard Guided View got 288 of them right (66.5%). Kilo got 405 right (93.5%).
+On those same 433 pages, Kilo got 405 right (93.5%). That's 117 more pages than standard Guided View.
 
 Now, what do I mean by getting a page right? If there are six panels on a page and the model finds five of them, as far as I'm concerned it got the page wrong. The same applies if it finds all six and decides that a seventh panel exists somewhere in the artwork.
 
@@ -35,7 +37,7 @@ The last column covers the 365 pages from the main set where I checked both the 
 
 ## What did the models miss?
 
-Take a look at page 27. This is the layout I was referring to earlier.
+Take a look at page 27. Standard Guided View looks for gaps, lines and borders separating the panels. On this page, the artist drew two smaller panels right on top of a larger scene. Where exactly is the gap between the three?
 
 ![Reference and predicted panel layouts. Kilo finds all five panels on page 27 and misses one on page 100. RF-DETR misses one on page 27 and finds all six on page 100.](images/panel-examples.png)
 
