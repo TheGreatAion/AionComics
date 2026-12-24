@@ -1,8 +1,8 @@
 # Kilo 89 and Advanced Guided View
 
-I spent a lot of time trying to perfect the original Guided View in AionComics. Whenever I came across a page where it got the panels wrong, I'd go back and either tweak one of the existing rules or write a new one.
+I spent a lot of time trying to perfect Standard Guided View in AionComics. Whenever I came across a page where it got the panels wrong, I'd go back and either tweak one of the existing rules or write a new one.
 
-Eventually, I hit a plateau. I kept adding rules, but I was stuck at 66.5% accuracy. Out of 433 pages from my comic and manga library, Guided View got 288 right.
+Eventually, I hit a plateau. I kept adding rules, but I was stuck at 66.5% accuracy. Out of 433 pages from my comic and manga library, Standard Guided View got 288 right.
 
 So what do you do in that situation?
 
@@ -12,11 +12,11 @@ When you turn on Advanced Guided View, Kilo replaces the rule set I spent all th
 
 ## How much of a difference did it make?
 
-On those same 433 pages, Kilo got 405 right (93.5%). That's 117 more pages than standard Guided View.
+On those same 433 pages, Advanced Guided View got 405 right (93.5%). That's 117 more pages than Standard Guided View.
 
 Now, what do I mean by getting a page right? If there are six panels on a page and the model finds five of them, as far as I'm concerned it got the page wrong. The same applies if it finds all six and decides that a seventh panel exists somewhere in the artwork.
 
-Put another way, standard Guided View made at least one mistake on 145 pages. Kilo made a mistake on 28.
+Put another way, Standard Guided View made at least one mistake on 145 pages. Advanced Guided View made a mistake on 28.
 
 ## Where does Kilo rank?
 
@@ -37,7 +37,7 @@ The last column covers the 365 pages from the main set where I checked both the 
 
 ## What did the models miss?
 
-Take a look at page 27. Standard Guided View looks for gaps, lines and borders separating the panels. On this page, the artist drew two smaller panels right on top of a larger scene. Where exactly is the gap between the three?
+Take a look at page 27. The artist drew two smaller panels right on top of a larger scene.
 
 ![Reference and predicted panel layouts. Kilo finds all five panels on page 27 and misses one on page 100. RF-DETR misses one on page 27 and finds all six on page 100.](images/panel-examples.png)
 
@@ -47,9 +47,21 @@ Now look at the bottom of page 100. Kilo grouped the last two panels together. I
 
 Of the 433 pages, there were 61 that Kilo got right and RF-DETR got wrong, and 11 where the reverse was true. You can look up both examples in the [page-by-page results](panel-results.csv). I used the actual panel coordinates to draw the diagrams and left out the artwork.
 
+## How does Standard Guided View work?
+
+Say you have six panels on a page, all separated by white space. That space is called the gutter. If you took the paint bucket tool and clicked on the white margin, you'd fill in the space around all six panels in one click.
+
+That's essentially how Standard Guided View starts. It checks the edges of the page to see whether the gutters are light or dark, follows them inward and treats each enclosed area as a potential panel.
+
+Now, what happens if a speech balloon extends from one panel into the next? As far as that first rule is concerned, you have one big panel. That's why I also check for borders on either side of the gutter. If enough of it is still visible, Standard Guided View can separate the two panels even if the gutter runs diagonally.
+
+Then you have pages where the artwork goes all the way to the edge. If there's no gutter to follow from the outside, Standard Guided View looks for straight lines of white or black separating the panels.
+
+And on a page like page 27, where exactly is the gap between those two smaller panels and the scene behind them? There isn't one. If the first two approaches fail, Standard Guided View looks for the frames the artist drew around the panels themselves.
+
 ## How does Advanced Guided View work?
 
-Kilo's job is to figure out where the panels are. What order you read them in is a separate issue.
+For Advanced Guided View, I trained Kilo on examples of comic and manga pages with the panels marked out. On page 27, it picked out the two smaller panels and the larger scene behind them, even though there's no gap between the three.
 
 ```mermaid
 flowchart LR
@@ -58,7 +70,7 @@ flowchart LR
     C --> D[Guided View frames each panel]
 ```
 
-AionComics takes the boxes Kilo gives it and puts them in reading order, going left to right or right to left depending on how you're reading the book. If a panel is slanted and the original detector finds a matching outline, AionComics can still use that outline to dim the artwork around the panel.
+Both versions use the same rules to put the panels in reading order, going left to right or right to left depending on how you're reading the book. If a panel is slanted and Standard Guided View finds a matching outline, Advanced Guided View can still use that outline to dim the artwork around the panel.
 
 Kilo can mistake a line in the artwork for a panel border, miss a smaller panel inside a larger one, or group two panels together when there's no border separating them. Very tall strips are also an issue since the entire strip has to be scaled down to fit the model.
 
@@ -127,9 +139,9 @@ The original model was about 160 MiB. I got it down to 29.45 MiB by packing the 
 
 ## How do I use it?
 
-If you installed AionComics using the Windows installer, go to Settings › Guided View and turn on Advanced Guided View. It's off by default. Open a book and press V. The portable version uses standard Guided View.
+If you installed AionComics using the Windows installer, go to Settings › Guided View and turn on Advanced Guided View. It's off by default. Open a book and press V. The portable version uses Standard Guided View.
 
-Everything runs offline on your PC. The [reader](../src-tauri/src/panelmodel.rs) runs Kilo in a separate process, saves the results locally and closes that process after a minute of inactivity. If Kilo is still starting up or taking too long, standard Guided View can handle the page you're on while Kilo works ahead.
+Everything runs offline on your PC. The [reader](../src-tauri/src/panelmodel.rs) runs Kilo in a separate process, saves the results locally and closes that process after a minute of inactivity. If Kilo is still starting up or taking too long, Standard Guided View can handle the page you're on while Kilo works ahead.
 
 On an NVIDIA GeForce RTX 2080 SUPER, the median time it took AionComics to return the panels for a page was 352 ms across the 433 pages in the main set. I used ONNX Runtime with DirectML at 1,536 pixels on the long side for the scores above. If AionComics falls back to the CPU, it uses 1,280 pixels and can take longer.
 
