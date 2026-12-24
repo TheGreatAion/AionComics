@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -128,6 +129,35 @@ pub fn note(window: &Window) {
         if at.x > -30000 && size.width > 0 && size.height > 0 {
             t.fresh = Some((Instant::now(), at.x, at.y, size.width, size.height));
         }
+    }
+}
+
+/// Whether the page has been told it's out of sight (see `rest`).
+static RESTING: AtomicBool = AtomicBool::new(false);
+
+/// Minimized, the page is told it can't be seen, so it stops drawing, and WebView2 gives back the
+/// memory held for what was on screen. Both are undone as the window comes back. Not while a clip
+/// is being recorded for a report: a page out of sight can't have its picture taken.
+pub fn rest(window: &Window) {
+    let minimized = window.is_minimized().unwrap_or(false) && !crate::reports::recording();
+    if RESTING.swap(minimized, Ordering::SeqCst) == minimized {
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(page) = tauri::Manager::get_webview_window(window, window.label()) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+        };
+        use windows::core::Interface;
+        let _ = page.with_webview(move |view| unsafe {
+            let controller = view.controller();
+            let _ = controller.SetIsVisible(!minimized);
+            // Not in older versions of WebView2, where only the drawing stops.
+            if let Ok(web) = controller.CoreWebView2().and_then(|w| w.cast::<ICoreWebView2_19>()) {
+                let level = if minimized { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let _ = web.SetMemoryUsageTargetLevel(level);
+            }
+        });
     }
 }
 
