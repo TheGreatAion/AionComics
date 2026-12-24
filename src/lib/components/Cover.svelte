@@ -40,6 +40,13 @@
   const book = $derived(pages !== undefined);
   const edge = $derived(book ? `clamp(2px, ${(((pages ?? 60) / 55 / 150) * 100).toFixed(3)}%, 16px)` : null);
 
+  // A cover loaded ahead of scrolling to it is just there when you arrive: fading in covers nobody
+  // can see was a good part of the work of scrolling a library.
+  function unseen(el: HTMLElement) {
+    const r = el.getBoundingClientRect();
+    return r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth;
+  }
+
   // An image can be complete before its load listener is attached.
   $effect.pre(() => {
     if (img?.complete && img.naturalWidth > 0 && id != null) {
@@ -71,6 +78,7 @@
           class:instant
           onload={() => {
             markDecoded(url);
+            if (img && unseen(img)) instantId = id;
             loadedId = id;
           }}
         />
