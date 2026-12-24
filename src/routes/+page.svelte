@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { saveBackupPreferences } from "$lib/backupPreferences";
   import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
@@ -132,11 +132,11 @@
               : "";
             lib.noticeLabel = kept ? "Some books missing" : "";
           }
-          lib.version++;
+          if (!holding()) lib.version++;
         }),
         // Comic Vine details arrive one book at a time; refresh the screen at most every few seconds.
         listen("metadata-changed", () => {
-          if (refreshTimer) return;
+          if (refreshTimer || holding()) return;
           refreshTimer = setTimeout(() => {
             refreshTimer = undefined;
             lib.version++;
@@ -172,6 +172,23 @@
       timers.forEach((t) => clearTimeout(t));
       subs.forEach((p) => p.then((un) => un()));
     };
+  });
+
+  // Scans and arriving details refresh the library. Under an open book nobody sees it, so it waits
+  // for the book to close, which refreshes it anyway: `held` is the version that was out of date, to
+  // tell whether that has happened since.
+  let held = -1;
+  function holding() {
+    if (reader.id === null) return false;
+    held = lib.version;
+    return true;
+  }
+  $effect(() => {
+    if (reader.id !== null) return;
+    untrack(() => {
+      if (held === lib.version) lib.version++;
+      held = -1;
+    });
   });
 
   // The libraries, for Home and the side panel. If they don't come (a phone's Wi-Fi drops a
