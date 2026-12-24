@@ -108,6 +108,14 @@ opt-level = "z"
 [profile.release.package.aion-panels]
 opt-level = 3
 
+# For trying a change: as optimized as a release, without the whole-program pass at the end, and
+# rebuilding only what changed. Never for an installer. `npm run build:trial`.
+[profile.trial]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
 # Image decoding, zip and unrar are painfully slow unoptimised; optimise deps even in dev.
 [profile.dev.package."*"]
 opt-level = 2

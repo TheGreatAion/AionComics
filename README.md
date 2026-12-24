@@ -313,8 +313,11 @@ Built with Tauri 2 (Rust core), SvelteKit 5 and SQLite.
 ```sh
 npm install
 npm run tauri dev      # development
+npm run build:trial    # the app alone, for trying a change: src-tauri/target/trial/AionComics.exe
 npm run tauri build    # the app, and an installer at src-tauri/target/release/bundle/nsis
 ```
+
+The trial build skips the slowest optimizing steps and only rebuilds what changed. It runs a little slower than the installed app, so don't use it to measure speed.
 
 Builds from this repository use Standard Guided View. The MIT license covers the application code. Kilo 89 and its weights have [separate terms](KILO89-LICENSE.txt). The model and the code that opens it are excluded from the repository.
 

@@ -5,4 +5,4 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/.."
 export PATH="${PATH//\"/}"
-AION_PANELS_KEY="${1:-$here/key.jsonl}" cargo test --release --lib score_panels -- --ignored --nocapture 2>&1 | grep -v "^\(running\|test \|$\)" | grep -v "Compiling\|Finished\|Running\|warning"
+AION_PANELS_KEY="${1:-$here/key.jsonl}" cargo test --profile trial --lib score_panels -- --ignored --nocapture 2>&1 | grep -v "^\(running\|test \|$\)" | grep -v "Compiling\|Finished\|Running\|warning"
