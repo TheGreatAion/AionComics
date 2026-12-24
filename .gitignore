@@ -9,11 +9,8 @@ node_modules
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# Prototype snapshot of the private library (real pages and data)
-/design/prototype/pages
-/design/prototype/library.js
+# Mockups and screenshots
+/design/
 
-# Screenshots of real comic pages from testing (the library stays private)
-/design/*.png
-/design/*.jpg
+# Comic page saved by a test
 /src-tauri/saved-page.jpg
