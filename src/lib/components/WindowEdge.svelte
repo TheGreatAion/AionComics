@@ -45,12 +45,13 @@
     inset: 0;
     z-index: calc(var(--z-top) + 5);
     pointer-events: none;
-    /* As round as the window is cut, and thin enough for the app's line to cover it. */
-    border: 1px solid rgb(255 255 255 / 0.42);
+    /* As round and as wide as the app's own line, which covers it. A shadow, as a border can't be a
+       fraction of a pixel wide. */
+    box-shadow: inset 0 0 0 1.6px rgb(255 255 255 / 0.42);
     border-radius: 34px;
   }
   :global(:root[data-theme="light"]) .window-line:not(.reading) {
-    border: 2px solid #fff;
+    box-shadow: inset 0 0 0 2.6px #fff;
   }
   .window-edge {
     --w: 1.6px;

@@ -7,7 +7,8 @@
 //! maximized, the page draws the light falling inward itself (WindowEdge.svelte).
 //!
 //! Windows moves only the app's own window as it's minimized, restored or maximized, so the thin
-//! windows stay away until it has landed. The page draws a plain line that travels with it meanwhile.
+//! windows stay away until it has landed. The page draws a plain line that travels with it meanwhile;
+//! theirs starts out as the same line, and the light comes up from there.
 
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::OnceLock;
@@ -23,6 +24,9 @@ use windows::core::{PCWSTR, s, w};
 
 // All in pixels at 100% scaling.
 const RADIUS: f32 = 34.0;
+/// The window is cut half a pixel inside its outline: as little as the line can cover, so that the
+/// page's own line isn't lost with it.
+const CUT: f32 = -0.5;
 /// How far the shadow reaches past the window.
 const OUT: f32 = 44.0;
 /// How far in the light can reach along the top and bottom.
@@ -33,6 +37,8 @@ struct Look {
     /// The gray of the page under the line.
     base: f32,
     line: f32,
+    /// How strong the page's own line is (WindowEdge.svelte), as wide as this one and right under it.
+    under: f32,
     /// How lit the line is along the top and along the bottom, in the middle and at the ends.
     top: (f32, f32),
     bottom: (f32, f32),
@@ -49,6 +55,7 @@ struct Look {
 static DARK: Look = Look {
     base: 20.0,
     line: 1.6,
+    under: 0.42,
     top: (0.62, 0.46),
     bottom: (0.5, 0.38),
     dim: 0.28,
@@ -62,6 +69,7 @@ static DARK: Look = Look {
 static PAPER: Look = Look {
     base: 229.0,
     line: 2.6,
+    under: 1.0,
     top: (1.0, 1.0),
     bottom: (1.0, 1.0),
     dim: 0.8,
@@ -109,7 +117,7 @@ struct Edge {
     /// timer says when it's over.
     waiting: bool,
     timed: bool,
-    /// The strips' pictures while they fade in, and since when.
+    /// The strips' pictures while their glow fades in, and since when.
     rising: Option<(Instant, Vec<Picture>)>,
     /// The place and scale last drawn for.
     at: RECT,
@@ -188,11 +196,12 @@ unsafe extern "system" fn main_proc(main: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             WM_TIMER if wp.0 == FADE => {
                 let edge = &mut *edge;
                 let mut done = true;
-                if let Some((since, pictures)) = &edge.rising {
+                if let Some((since, pictures)) = &mut edge.rising {
                     let t = since.elapsed().as_secs_f32() / RISE.as_secs_f32();
                     done = t >= 1.0;
                     for (strip, picture) in edge.strips.iter().zip(pictures) {
-                        picture.show(*strip, None, (t.min(1.0) * 255.0) as u8);
+                        picture.glow(t.min(1.0));
+                        picture.show(*strip, None);
                     }
                 }
                 if done {
@@ -352,7 +361,7 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
             let mut outer = RECT::default();
             let _ = GetWindowRect(main, &mut outer);
             let (x, y) = (r.left - outer.left, r.top - outer.top);
-            let rows = rounded(w, h, RADIUS * s, -0.8);
+            let rows = rounded(w, h, RADIUS * s, CUT);
             SetWindowRgn(main, Some(region(rows.map(|(top, bottom, cut)| RECT { left: x + cut, top: y + top, right: x + w - cut, bottom: y + bottom }))), true);
         }
         if edge.waiting {
@@ -372,12 +381,16 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
         ];
         if resized || redraw || !edge.shown {
             let light = Light::new(w, h, s, look);
-            // Fading in, they start from nothing. Drawn again partway, they're simply there.
+            // Fading in, they start from the page's plain line. Drawn again partway, they're simply there.
             let start = edge.rising.take().filter(|(_, pictures)| pictures.is_empty());
+            let plain = start.as_ref().map(|_| Light::new(w, h, s, look).plain());
             let mut pictures = Vec::new();
             for (strip, at) in edge.strips.iter().zip(&place) {
-                let Some(picture) = light.picture(at) else { continue };
-                picture.show(*strip, Some(POINT { x: r.left + at.left, y: r.top + at.top }), if start.is_some() { 0 } else { 255 });
+                let Some(mut picture) = light.picture(at) else { continue };
+                if let Some(plain) = &plain {
+                    picture.dim(plain, at);
+                }
+                picture.show(*strip, Some(POINT { x: r.left + at.left, y: r.top + at.top }));
                 pictures.push(picture);
             }
             edge.rising = start.filter(|_| pictures.len() == place.len()).map(|(since, _)| (since, pictures));
@@ -493,16 +506,49 @@ struct Picture {
     old: HGDIOBJ,
     bitmap: HBITMAP,
     size: SIZE,
+    bits: *mut u32,
+    /// For the fade: the plain line, and the whole drawing.
+    ends: Option<(Vec<u32>, Vec<u32>)>,
 }
 
 impl Picture {
+    fn dots(&mut self) -> &mut [u32] {
+        unsafe {
+            let _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, (self.size.cx * self.size.cy) as usize)
+        }
+    }
+
+    /// Back to the plain line, for the light to come up from.
+    fn dim(&mut self, plain: &Light, at: &RECT) {
+        let dots = self.dots();
+        let whole = dots.to_vec();
+        plain.fill(dots, at);
+        self.ends = Some((dots.to_vec(), whole));
+    }
+
+    /// As much of the light as `t`, from none (0) to all of it (1).
+    fn glow(&mut self, t: f32) {
+        let Some((plain, whole)) = self.ends.take() else { return };
+        for (dot, (a, b)) in self.dots().iter_mut().zip(plain.iter().zip(&whole)) {
+            *dot = mix(*a, *b, (t * 256.0) as u32);
+        }
+        self.ends = Some((plain, whole));
+    }
+
     /// `to` moves the strip there as well; without it, it stays where it is.
-    unsafe fn show(&self, strip: HWND, to: Option<POINT>, strength: u8) {
-        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: strength, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+    unsafe fn show(&self, strip: HWND, to: Option<POINT>) {
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
         unsafe {
             let _ = UpdateLayeredWindow(strip, None, to.as_ref().map(|p| p as *const _), Some(&self.size), Some(self.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
         }
     }
+}
+
+/// Between two colors, `t` of 256 of the way, two channels at a time.
+fn mix(a: u32, b: u32, t: u32) -> u32 {
+    let two = |a: u32, b: u32| (((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t) >> 8) & 0xff00ff;
+    two(a >> 8, b >> 8) << 8 | two(a, b)
 }
 
 impl Drop for Picture {
@@ -522,6 +568,7 @@ struct Light {
     half: (f32, f32),
     s: f32,
     look: &'static Look,
+    even: bool,
     /// By distance from the edge: the glow outside and its shadow, and the light inside and its shade.
     outside: Vec<(f32, f32)>,
     inside: Vec<(f32, f32)>,
@@ -560,7 +607,15 @@ impl Light {
                 (together(look.inner, d) * end, together(look.shade, d) * end)
             })
             .collect();
-        Self { half: (w as f32 / 2.0, h as f32 / 2.0), s, look, outside, inside }
+        Self { half: (w as f32 / 2.0, h as f32 / 2.0), s, look, even: false, outside, inside }
+    }
+
+    /// The page's own line: as bright all round, without the glow, shade and shadow.
+    fn plain(mut self) -> Self {
+        self.even = true;
+        self.outside.clear();
+        self.inside.clear();
+        self
     }
 
     /// One pixel, `x` and `y` from the window's middle: how bright (already times how solid), and how solid.
@@ -584,9 +639,10 @@ impl Light {
         let (glow, shade) = (glow * fade, shade * fade);
         // Brightest in the middle of the top, a little less along the bottom.
         let (mid, end) = if y < 0.0 { look.top } else { look.bottom };
-        let lit = (mid + (end - mid) * (x.abs() / self.half.0).min(1.0)) * fade;
+        let lit = if self.even { look.under } else { (mid + (end - mid) * (x.abs() / self.half.0).min(1.0)) * fade };
         let line = (d + look.line * self.s + 0.5).clamp(0.0, 1.0);
-        let bright = look.base + (255.0 - look.base) * lit;
+        // Where the line is only part of a pixel, what shows of the page's line is taken off it.
+        let bright = (look.base + (255.0 - look.base) * (lit - look.under * (1.0 - line))).max(0.0);
         let inner = glow * 255.0 + shade * (1.0 - glow) * INK;
         let page = (inner * (1.0 - line) + bright * line, over(glow, shade) * (1.0 - line) + line);
         (page.0 * within + out.0 * (1.0 - within), page.1 * within + out.1 * (1.0 - within))
@@ -658,7 +714,7 @@ impl Light {
             self.fill(dots, at);
             let dc = CreateCompatibleDC(None);
             let old = SelectObject(dc, bitmap.into());
-            Some(Picture { dc, old, bitmap, size })
+            Some(Picture { dc, old, bitmap, size, bits: bits as *mut u32, ends: None })
         }
     }
 }
@@ -678,7 +734,7 @@ mod tests {
                     let d = distance(x, y, light.half, r);
                     let solid = light.pixel(x, y).1;
                     // The pixels just inside the outline that the cut takes away are the line's, fully solid.
-                    if d > -0.8 && d < -0.5 {
+                    if d > CUT - 0.3 && d <= CUT {
                         assert!(solid > 0.99, "{s}: {col},{row} is {solid}");
                     }
                     // Well past the outline there's only the glow and shadow.
@@ -688,6 +744,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_pages_own_line_adds_nothing() {
+        for look in [&DARK, &PAPER] {
+            // With the glow, shade and shadow away, only the line is left to compare.
+            let mut light = Light::new(1400, 900, 1.0, look);
+            light.inside.clear();
+            let plain = Light::new(1400, 900, 1.0, look).plain();
+            for (x, y, lit) in [(0.0, -450.0, look.top.0), (0.0, 450.0, look.bottom.0), (-700.0, 0.0, look.bottom.1 * look.dim)] {
+                for deep in [0.5, 1.5, 2.5, 3.5] {
+                    let (x, y) = if x < 0.0 { (x + deep, y) } else { (x, y - f32::signum(y) * deep) };
+                    let part = (look.line + 0.5 - deep).clamp(0.0, 1.0);
+                    let page = |lit: f32| look.base + (255.0 - look.base) * lit * part;
+                    for (light, lit) in [(&light, lit), (&plain, look.under)] {
+                        let (v, a) = light.pixel(x, y);
+                        let seen = v + page(look.under) * (1.0 - a);
+                        assert!((seen - page(lit)).abs() < 1.5, "{x},{y}: {seen}, not {}", page(lit));
+                    }
+                }
+            }
+            assert_eq!(plain.pixel(0.0, -455.0), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn a_mix_goes_from_one_color_to_the_other() {
+        let (a, b) = (0x80402010, 0xff80c0ff);
+        assert_eq!((mix(a, b, 0), mix(a, b, 256), mix(a, b, 128)), (a, b, 0xbf607087));
     }
 
     #[test]
