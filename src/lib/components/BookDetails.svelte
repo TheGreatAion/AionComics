@@ -2,12 +2,11 @@
   // A book's details, in a bar along the bottom of the window on the series page, so the covers
   // stay where they are: its number and title, the blurb, who made it, your rating and Read. "More"
   // grows the bar upward for the rest: the title on one line, then the whole blurb, its people and
-  // its cast side by side, then its chapters and covers. It's in one deep shade of the book's cover.
+  // its cast side by side, then its chapters and covers.
   import { cubicOut } from "svelte/easing";
   import { fly } from "svelte/transition";
   import { untrack } from "svelte";
   import { STAR_WORDS, api, arcName, calmCaps, chapterList, otherSize, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
-  import { hue, rgb } from "$lib/color";
   import { motionMs } from "$lib/look.svelte";
   import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -171,17 +170,6 @@
   );
   const bare = $derived(!!f && !synopsis && !more && !credits.length);
 
-  // The bar's color: the cover's, deep enough for light text, and deeper under the title line. A gray
-  // cover, or one that would come out teal, leaves it charcoal (as in the header, see InkPrint).
-  // Deep yellow is mud, so golds go to rust and limes to green.
-  const shade = $derived.by(() => {
-    const h = hue(book.coverColor);
-    const inky = !!h && h.chroma > 0.12 && !(h.h >= 150 && h.h <= 200);
-    const at = !h ? 0 : h.h > 24 && h.h < 58 ? 20 : h.h >= 58 && h.h < 85 ? 92 : h.h;
-    const css = (l: number) => (inky ? `rgb(${rgb(at, 0.46, l).map((v) => Math.round(v * 255)).join(" ")})` : `hsl(220 5% ${l * 90}%)`);
-    return { top: css(0.24), rest: css(0.175) };
-  });
-
   // A new book starts with the bar folded.
   let about = -1;
   $effect.pre(() => {
@@ -233,12 +221,10 @@
 <div class="hold">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section
-    class="bookbar inked"
+    class="bookbar"
     class:open
     class:narrow
     class:phone
-    style:--top={shade.top}
-    style:--rest={shade.rest}
     aria-label="Details of {book.label}"
     bind:this={bar}
     bind:clientWidth={width}
@@ -362,6 +348,10 @@
     display: contents;
   }
   .bookbar {
+    /* The title line and empty portraits, a step up from the bar; caption boxes and the Read button. */
+    --top: #34373b;
+    --box: var(--paper);
+    --box-ink: var(--paper-ink);
     position: fixed;
     /* Under the top bar and the side panel. */
     z-index: calc(var(--z-bar) - 1);
@@ -373,15 +363,16 @@
     overflow: hidden;
     padding-top: 4px;
     border-radius: 30px 30px 0 0;
-    background: var(--rest);
+    background: var(--menu);
     box-shadow: 0 -14px 34px rgb(0 0 0 / 0.34);
     /* With the page it belongs to (see main in +page.svelte). */
     animation: fade var(--page-fade) var(--ease) both;
-    transition:
-      left var(--slow) var(--ease),
-      background-color var(--slow);
+    transition: left var(--slow) var(--ease);
   }
   :global(:root[data-theme="light"]) .bookbar {
+    --top: #e7e0d2;
+    --box: var(--text);
+    --box-ink: var(--menu);
     box-shadow: 0 -10px 26px rgb(26 24 21 / 0.16);
   }
   /* How far you are, along the top edge: a border, so it thins out round the corners. */
@@ -395,12 +386,8 @@
   }
   .done i {
     top: -4px;
-    border-color: var(--paper);
+    border-color: var(--panel-line);
     transition: clip-path var(--normal) var(--ease);
-  }
-  /* Cream would be lost against the light page. */
-  :global(:root[data-theme="light"]) .done i {
-    border-color: var(--ink);
   }
   .in {
     display: grid;
@@ -430,7 +417,6 @@
     top: 0;
     z-index: 1;
     background: var(--top);
-    transition: background-color var(--slow);
   }
   .open .who {
     display: flex;
@@ -462,8 +448,8 @@
     max-width: 100%;
     margin-bottom: 6px;
     padding: 3px 8px 1px;
-    background: var(--paper);
-    color: var(--paper-ink);
+    background: var(--box);
+    color: var(--box-ink);
     font: 400 var(--t-cap) / 1 var(--display);
     letter-spacing: 0.015em;
     overflow: hidden;
@@ -745,7 +731,7 @@
     border-radius: 50%;
     overflow: hidden;
     background: var(--top);
-    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.16);
+    box-shadow: 0 0 0 2px rgb(var(--fg) / 0.16);
     font: 400 26px / 1 var(--display);
     color: var(--text-2);
     transition: box-shadow var(--quick);
@@ -755,7 +741,7 @@
   }
   .face:hover .pic,
   .face.debut .pic {
-    box-shadow: 0 0 0 2px var(--paper);
+    box-shadow: 0 0 0 2px var(--box);
   }
   .pic img {
     width: 58px;
@@ -777,8 +763,8 @@
     position: relative;
     margin: -17px 0 -5px;
     padding: 2px 6px 0;
-    background: var(--paper);
-    color: var(--paper-ink);
+    background: var(--box);
+    color: var(--box-ink);
     font: 400 14px / 1 var(--display);
     letter-spacing: 0.03em;
   }
@@ -804,7 +790,7 @@
     min-width: 2ch;
     text-align: right;
     font: 400 20px / 1.1 var(--display);
-    color: var(--paper);
+    color: var(--text);
   }
   .chapters .t {
     overflow: hidden;
@@ -867,14 +853,14 @@
     padding-left: 0;
     padding-right: 0;
     white-space: nowrap;
-    background: var(--paper);
-    border-color: var(--paper);
-    color: var(--paper-ink);
+    background: var(--box);
+    border-color: var(--box);
+    color: var(--box-ink);
   }
   .play:hover {
-    background: #fff;
-    border-color: #fff;
-    color: var(--paper-ink);
+    background: var(--strong);
+    border-color: var(--strong);
+    color: var(--bg);
   }
   .where {
     grid-row: 2;
