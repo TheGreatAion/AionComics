@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
@@ -27,9 +27,6 @@
 
   let s = $state<Settings | null>(null);
   let cv = $state<CvStatus | null>(null);
-  let cvKey = $state("");
-  let cvBusy = $state(false);
-  let cvError = $state("");
   let error = $state<string | null>(null);
   let backups = $state<Backup[]>([]);
   let backupBusy = $state(false);
@@ -211,7 +208,7 @@
     { id: "guided", icon: "guided", name: "Guided View" },
     { id: "keys", icon: "keyboard", name: "Keyboard" },
     { id: "library", icon: "folder", name: "Library" },
-    { id: "details", icon: "fetch", name: "Comic Vine" },
+    { id: "details", icon: "tag", name: "Book details" },
     { id: "updates", icon: "update", name: "Updates" },
     { id: "remote", icon: "phone", name: "Other devices" },
     { id: "backups", icon: "undo", name: "Backups" },
@@ -334,37 +331,25 @@
   }
 
   // ---------- details ----------
-  async function saveKey(key: string) {
-    cvBusy = true;
-    cvError = "";
-    try {
-      await api.cvSetKey(key);
-      cvKey = "";
-      cv = await api.cvStatus();
-    } catch (e) {
-      cvError = String(e);
-    } finally {
-      cvBusy = false;
-    }
-  }
-
   let metron = $state<{ hasKey: boolean; refused: boolean } | null>(null);
-  let metronKey = $state("");
-  let metronBusy = $state(false);
-  let metronError = $state("");
-  async function saveMetronKey(key: string) {
-    metronBusy = true;
-    metronError = "";
+  /** The box for each online source's key: what's typed, whether it's being checked, what went wrong. */
+  type KeyBox = { typed: string; busy: boolean; error: string };
+  const cvBox = $state<KeyBox>({ typed: "", busy: false, error: "" });
+  const metronBox = $state<KeyBox>({ typed: "", busy: false, error: "" });
+  async function keep(box: KeyBox, save: () => Promise<unknown>) {
+    box.busy = true;
+    box.error = "";
     try {
-      await api.metronSetKey(key);
-      metronKey = "";
-      metron = await api.metronStatus();
+      await save();
+      box.typed = "";
     } catch (e) {
-      metronError = String(e);
+      box.error = String(e);
     } finally {
-      metronBusy = false;
+      box.busy = false;
     }
   }
+  const saveCvKey = (key: string) => keep(cvBox, async () => (await api.cvSetKey(key), (cv = await api.cvStatus())));
+  const saveMetronKey = (key: string) => keep(metronBox, async () => (await api.metronSetKey(key), (metron = await api.metronStatus())));
 
   // ---------- backups ----------
   $effect(() => {
@@ -452,6 +437,53 @@
       <button class:on={value === o.key} role="radio" aria-checked={value === o.key} onclick={() => pick(o.key)}>{o.label}</button>
     {/each}
   </div>
+{/snippet}
+
+<!-- An online source of book details: what it adds, where its key comes from, and the key. -->
+{#snippet source(name: string, adds: string, site: string, open: () => void, box: KeyBox, saved: boolean, problem: string, save: (key: string) => void, more?: Snippet)}
+  <form class="row source" onsubmit={(e) => (e.preventDefault(), box.typed.trim() && save(box.typed))}>
+    <div class="lbl">
+      {name}
+      <small>{adds}</small>
+      <small class="fine">Free key at <button type="button" class="url" title="Open in your browser" onclick={open}>{site}</button></small>
+      {@render more?.()}
+      {#if box.error || problem}<p class="err" role="alert"><Icon name="alert" size={14} />{box.error || problem}</p>{/if}
+    </div>
+    <div class="ctl">
+      <span class="keyfield findbar" class:on={saved && !problem}>
+        <Icon name="key" size={16} />
+        <input
+          class="code"
+          type="password"
+          bind:value={box.typed}
+          placeholder={saved ? "••••••••  saved" : "API key"}
+          aria-label="{name} key"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </span>
+      {#if box.typed.trim()}
+        <button class="ico" title="Check and save" aria-label="Save {name} key" disabled={box.busy}>
+          <span class:spin={box.busy}><Icon name={box.busy ? "rescan" : "check"} size={17} /></span>
+        </button>
+      {:else if saved}
+        <button type="button" class="ico" title="Remove key" aria-label="Remove {name} key" disabled={box.busy} onclick={() => save("")}>
+          <Icon name="close" size={16} />
+        </button>
+      {:else}
+        <span class="ico-gap"></span>
+      {/if}
+    </div>
+  </form>
+{/snippet}
+
+{#snippet matched()}
+  {#if cv?.books}
+    <small class="fine matched">
+      {cv.matched.toLocaleString()} of {cv.books.toLocaleString()} books matched{#if cv.queued}{" · "}<span class="spin inline"><Icon name="rescan" size={11} /></span> {cv.queued.toLocaleString()} on the way{/if}
+    </small>
+    {#if cv.lastError}<small class="fine" title="Last problem"><Icon name="alert" size={11} /> {cv.lastError}</small>{/if}
+  {/if}
 {/snippet}
 
 {#snippet mini(paint: { bg: string; side: string; text: string })}
@@ -764,80 +796,14 @@
           </section>
 
           <section class:shown={shown === "details"}>
-            <h2 class="section-title">Comic Vine</h2>
-            <form class="row" onsubmit={(e) => (e.preventDefault(), cvKey.trim() && saveKey(cvKey))}>
-              <div class="lbl">
-                Your key
-                <small class="fine">free key at <button type="button" class="url" title="Open in your browser" onclick={() => api.cvOpenSite()}>comicvine.gamespot.com/api</button></small>
-              </div>
-              <div class="ctl">
-                <span class="keyfield findbar" class:on={cv?.hasKey}>
-                  <Icon name="key" size={16} />
-                  <input
-                    class="code"
-                    type="password"
-                    bind:value={cvKey}
-                    placeholder={cv?.hasKey ? "••••••••  saved" : "API key"}
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                </span>
-                {#if cvKey.trim()}
-                  <button class="ico" title="Check and save" aria-label="Save key" disabled={cvBusy}>
-                    <span class:spin={cvBusy}><Icon name={cvBusy ? "rescan" : "check"} size={17} /></span>
-                  </button>
-                {:else if cv?.hasKey}
-                  <button type="button" class="ico" title="Remove key" aria-label="Remove key" disabled={cvBusy} onclick={() => saveKey("")}>
-                    <Icon name="close" size={16} />
-                  </button>
-                {/if}
-              </div>
-            </form>
-            {#if cvError}<p class="err"><Icon name="alert" size={14} />{cvError}</p>{/if}
-            {#if cv?.books}
-              <div class="meter">
-                <div class="bar"><i style:width="{(cv.matched / cv.books) * 100}%"></i></div>
-                <span class="fine">
-                  {cv.matched.toLocaleString()} of {cv.books.toLocaleString()} books matched{#if cv.queued} · <span class="spin inline"><Icon name="rescan" size={11} /></span> {cv.queued.toLocaleString()} on the way{/if}
-                </span>
-                {#if cv.lastError}<span class="fine" title="Last problem"><Icon name="alert" size={11} /> {cv.lastError}</span>{/if}
-              </div>
-            {/if}
-            <form class="row" onsubmit={(e) => (e.preventDefault(), metronKey.trim() && saveMetronKey(metronKey))}>
-              <div class="lbl">
-                Metron key
-                <small>Adds alternate covers and credits Comic Vine doesn't have. Comics only.</small>
-                <small class="fine">free key at <button type="button" class="url" title="Open in your browser" onclick={() => api.metronOpenSite()}>metron.cloud</button></small>
-              </div>
-              <div class="ctl">
-                <span class="keyfield findbar" class:on={metron?.hasKey && !metron.refused}>
-                  <Icon name="key" size={16} />
-                  <input
-                    class="code"
-                    type="password"
-                    bind:value={metronKey}
-                    placeholder={metron?.hasKey ? "••••••••  saved" : "API key"}
-                    aria-label="Metron key"
-                    autocomplete="off"
-                    spellcheck="false"
-                  />
-                </span>
-                {#if metronKey.trim()}
-                  <button class="ico" title="Check and save" aria-label="Save Metron key" disabled={metronBusy}>
-                    <span class:spin={metronBusy}><Icon name={metronBusy ? "rescan" : "check"} size={17} /></span>
-                  </button>
-                {:else if metron?.hasKey}
-                  <button type="button" class="ico" title="Remove key" aria-label="Remove Metron key" disabled={metronBusy} onclick={() => saveMetronKey("")}>
-                    <Icon name="close" size={16} />
-                  </button>
-                {/if}
-              </div>
-            </form>
-            {#if metronError || metron?.refused}<p class="err"><Icon name="alert" size={14} />{metronError || "Metron didn't accept the saved key. Paste a new one."}</p>{/if}
-            <div class="row">
-              <div class="lbl">Read details stored in the files<small>Writers, artists and dates inside each comic</small></div>
+            <h2 class="section-title">Book details</h2>
+            <p class="lead fine">Where credits, stories, characters and covers come from. Your own edits always win.</p>
+            <div class="row source">
+              <div class="lbl">Inside your files<small>Writers, artists and dates saved in each comic</small></div>
               {@render toggle(s.options.readFileDetails, () => setOption("readFileDetails", !s!.options.readFileDetails), "Read details stored in the files")}
             </div>
+            {@render source("Comic Vine", "Stories, credits, characters, story arcs and covers, for comics and manga", "comicvine.gamespot.com/api", () => api.cvOpenSite(), cvBox, !!cv?.hasKey, "", saveCvKey, matched)}
+            {@render source("Metron", "Missing credits and alternate covers, for comics already matched on Comic Vine", "metron.cloud", () => api.metronOpenSite(), metronBox, !!metron?.hasKey, metron?.refused ? "Metron didn't accept the saved key. Paste a new one." : "", saveMetronKey)}
           </section>
 
           <!-- Reading progress, bookmarks, panel edits and metadata, copied once a day. -->
@@ -1223,7 +1189,7 @@
 
   .tog {
     flex: none;
-    width: 34px;
+    width: 32px;
     height: 19px;
     border-radius: var(--r-full);
     background: rgb(var(--fg) / 0.16);
@@ -1415,31 +1381,22 @@
     font-size: var(--u-fine);
   }
 
-  /* Bar: Comic Vine's matching progress. */
-  .meter {
-    display: grid;
-    gap: 10px;
+  /* Where book details come from: every source laid out alike. */
+  .lead {
+    margin-bottom: 8px;
+    color: var(--text-2);
+  }
+  .row.source {
     padding: 16px 0;
-    border-bottom: 1px solid var(--line);
   }
-  .meter > span {
-    font-size: 12px;
-    color: var(--text-3);
-    display: flex;
-    align-items: center;
-    gap: 4px;
+  .ico-gap {
+    width: 32px;
   }
-  .bar {
-    height: 8px;
-    border-radius: var(--r-sm);
-    background: rgb(var(--fg) / 0.1);
-    overflow: hidden;
-    display: flex;
-  }
-  .bar i {
-    display: block;
-    height: 100%;
-    background: var(--text);
+  @media (max-width: 900px) {
+    form.source {
+      flex-wrap: wrap;
+      gap: 10px;
+    }
   }
 
   .keyfield {
