@@ -9,7 +9,7 @@ list="${2:-$here/pages.txt}"
 mkdir -p "$here/out"
 cd "$here/.."
 export PATH="${PATH//\"/}" # a stray quote in this machine's PATH breaks cargo's helpers
-AION_PANELS_LIST="$list" cargo test --release --lib sample_panels -- --ignored --nocapture > "$here/out/$1.txt" 2>&1 || { tail -20 "$here/out/$1.txt"; exit 1; }
+AION_PANELS_LIST="$list" cargo test --profile trial --lib sample_panels -- --ignored --nocapture > "$here/out/$1.txt" 2>&1 || { tail -20 "$here/out/$1.txt"; exit 1; }
 rm -rf "$here/out/$1-sheets"
 mv "${TEMP:-/tmp}/aion-panels-sample" "$here/out/$1-sheets"
 rm -rf "$here/out/$1-sheets/listings" "$here/out/$1-sheets/pages"
