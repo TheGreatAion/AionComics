@@ -29,6 +29,7 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 
 | Test | What it checks |
 | --- | --- |
+| `welcome` | Setting up for the first time: dropping a folder in, setting which way a library and one series read, going back a step, each setting being kept, a key that's turned down or taken, and a fresh start |
 | `folders` | Reading loose pages, previewing and applying a per-folder rule, and filtering by group |
 | `adding` | The review before adding (name clashes, names Windows won't take, already there), adding, Change to another series, deleting with Undo, the Files page (drive, missing books, file log) reached from Settings, Move to, the Recycle Bin size check, a drive that stops answering, closing in the middle of a copy |
 | `archives` | Adding `.rar`, solid `.rar`, `.7z`, archives of page folders and a single `.cbr`; every book opens with all its pages |
