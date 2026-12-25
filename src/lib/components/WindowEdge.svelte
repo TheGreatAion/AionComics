@@ -5,8 +5,8 @@
 
 <script lang="ts">
   // The light on the window's edge while it fills the screen. Otherwise the app draws it around the
-  // page instead (src-tauri/src/edge.rs, where these strengths come from). There's no room outside
-  // here, so it's only the line and the light falling inward, and none over an open book.
+  // page instead (src-tauri/src/edge.rs, with the same line). There's no room outside
+  // here, so the light only falls inward, a little further than it does there. None over an open book.
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { fade } from "svelte/transition";
@@ -34,10 +34,11 @@
     --w: 1.6px;
     --top: rgb(255 255 255 / 0.46), rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.46);
     --bottom: rgb(255 255 255 / 0.38), rgb(255 255 255 / 0.5), rgb(255 255 255 / 0.38);
-    --dim: rgb(0 0 0 / 0.28);
+    --dim: rgb(0 0 0 / 0.35);
     --light:
-      rgb(255 255 255 / 0.176) 0, rgb(255 255 255 / 0.114) 1px, rgb(255 255 255 / 0.074) 2px, rgb(255 255 255 / 0.041) 4px,
-      rgb(255 255 255 / 0.023) 7px, rgb(255 255 255 / 0.01) 12px, rgb(255 255 255 / 0.004) 20px, transparent 30px;
+      rgb(255 255 255 / 0.19) 0, rgb(255 255 255 / 0.151) 1px, rgb(255 255 255 / 0.123) 2px, rgb(255 255 255 / 0.085) 4px,
+      rgb(255 255 255 / 0.055) 7px, rgb(255 255 255 / 0.032) 12px, rgb(255 255 255 / 0.015) 20px, rgb(255 255 255 / 0.006) 30px,
+      rgb(255 255 255 / 0.002) 40px, rgb(255 255 255 / 0.001) 50px, rgb(255 255 255 / 0) 60px;
     --shade: transparent, transparent;
     position: fixed;
     inset: 0;
@@ -52,11 +53,13 @@
     --bottom: #fff, #fff;
     --dim: rgb(0 0 0 / 0.8);
     --light:
-      rgb(255 255 255 / 0.755) 0, rgb(255 255 255 / 0.534) 2px, rgb(255 255 255 / 0.344) 4px, rgb(255 255 255 / 0.213) 6px,
-      rgb(255 255 255 / 0.103) 9px, rgb(255 255 255 / 0.041) 13px, rgb(255 255 255 / 0.009) 20px, rgb(255 255 255 / 0) 30px;
+      rgb(255 255 255 / 0.78) 0, rgb(255 255 255 / 0.641) 1px, rgb(255 255 255 / 0.528) 2px, rgb(255 255 255 / 0.359) 4px,
+      rgb(255 255 255 / 0.204) 7px, rgb(255 255 255 / 0.082) 12px, rgb(255 255 255 / 0.02) 20px, rgb(255 255 255 / 0.004) 30px,
+      rgb(255 255 255 / 0.001) 40px, rgb(255 255 255 / 0) 50px, rgb(255 255 255 / 0) 60px;
     --shade:
-      rgb(24 24 24 / 0.17) 0, rgb(24 24 24 / 0.12) 10px, rgb(24 24 24 / 0.078) 20px, rgb(24 24 24 / 0.047) 30px,
-      rgb(24 24 24 / 0.028) 40px, rgb(24 24 24 / 0.016) 50px, rgb(24 24 24 / 0) 60px;
+      rgb(24 24 24 / 0.18) 0, rgb(24 24 24 / 0.17) 1px, rgb(24 24 24 / 0.16) 2px, rgb(24 24 24 / 0.142) 4px,
+      rgb(24 24 24 / 0.119) 7px, rgb(24 24 24 / 0.087) 12px, rgb(24 24 24 / 0.052) 20px, rgb(24 24 24 / 0.026) 30px,
+      rgb(24 24 24 / 0.011) 40px, rgb(24 24 24 / 0.004) 50px, rgb(24 24 24 / 0) 60px;
   }
   /* Four thin strips rather than one box over the whole page, which would be drawn again with every
      step of a scroll. They meet at a slant in the corners. */
