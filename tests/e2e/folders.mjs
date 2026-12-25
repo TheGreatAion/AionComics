@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { connect, wait } from "./cdp.mjs";
 import { HOME, WORK, mine } from "./env.mjs";
 
-const c = await connect(WORK + "shots/folders/", Number(process.env.AION_FOLDER_TEST_PORT) || 9333);
+const c = await connect(WORK + "shots/folders/");
 const inv = (name, args = {}) => c.ev("window.__TAURI_INTERNALS__.invoke(" + JSON.stringify(name) + "," + JSON.stringify(args) + ")");
 async function until(test) {
   for (let i = 0; i < 150; ++i) {
