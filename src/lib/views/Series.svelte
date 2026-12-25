@@ -225,8 +225,8 @@
      counts (single issues, or a manga's volumes). A switch hides them. */
   let cvMiss = $state<CvSeriesMissing | null>(null);
   let cvMissFor = $state<number | null>(null);
+  // Asked again when the series itself has been fetched again, which every library change does.
   $effect(() => {
-    void lib.version;
     const [sid, vol] = [id, data?.cvVolumeId];
     if (untrack(() => cvMissFor) !== sid) cvMiss = null;
     if (!vol || data?.id !== sid) return;
@@ -583,7 +583,6 @@
   // regulars before the walk-ons.
   let cast = $state(new Map<string, number>());
   $effect(() => {
-    void lib.version;
     const sid = id;
     const ids = all.slice(0, 200).map((c) => c.id);
     if (!ids.length) return;

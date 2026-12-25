@@ -211,6 +211,8 @@
 
   // Gently pre-warm the first few publisher tabs (fitting inside MAX_PINNED) once the window has
   // settled so tabbing between publishers renders headers on frame 0 without evicting earlier picks.
+  // While refreshes keep coming, as when details arrive every few seconds, wait for them to stop:
+  // each one puts what was warmed out of date. Pointing at a tab still warms it at once.
   $effect(() => {
     if (remote || !lib.collectionsLoaded || !lib.collections.length) return;
     const version = lib.version;
@@ -227,7 +229,7 @@
       warmCollection(ids[idx++], version, "low");
       timer = setTimeout(step, 140);
     };
-    timer = setTimeout(step, 1600);
+    timer = setTimeout(step, version === 0 ? 1600 : 10_000);
     return () => clearTimeout(timer);
   });
 
