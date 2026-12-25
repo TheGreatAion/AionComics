@@ -146,8 +146,8 @@ pub struct AppState {
     open_request: Mutex<Option<String>>,
     /// The book and page the reader asked for last: background work goes on around it.
     reading: Mutex<Option<(i64, usize)>>,
-    /// The book whose page previews are being made, and the flag that stops it (see warm.rs).
-    warming: Mutex<Option<(i64, Arc<AtomicBool>)>>,
+    /// The book whose page previews are being made (see warm.rs).
+    warming: Mutex<Option<warm::Warming>>,
     /// The library check (see health.rs).
     health: health::Check,
     /// Panels found in books opened from outside the library, by book and page, for this session
@@ -583,6 +583,9 @@ fn start_scan(app: &AppHandle, state: &Shared) {
         state.scanning.store(false, Ordering::SeqCst);
         return;
     };
+    // What the folder watcher has seen up to here is found by this scan, so it needn't start one more:
+    // adding or deleting a book is both a file job, which ends in a scan, and a change in the folder.
+    let seen = state.changes.take();
     let (app, state) = (app.clone(), state.clone());
     let _ = app.emit("scan-started", ());
     std::thread::spawn(move || {
@@ -599,6 +602,10 @@ fn start_scan(app: &AppHandle, state: &Shared) {
                 after_scan(app, state, c, root);
             }
             Err(e) => {
+                // Those changes weren't found after all.
+                if seen {
+                    state.changes.touch();
+                }
                 let _ = app.emit("scan-failed", e.to_string());
             }
         }
@@ -849,6 +856,7 @@ fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec
             let n: usize = n.parse()?;
             let (path, _) = state.comic_path(id)?;
             let thumb = state.archives.thumb_page(id, &path, n)?;
+            warm::all_ram_thumbs(state, id);
             Ok((thumb, "image/jpeg", false))
         })(),
         // A page shown whole on a screen `h` pixels tall: rendered/resized on the fly with SIMD
