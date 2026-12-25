@@ -912,6 +912,7 @@ export const api = {
   /** `refused`: Metron turned the saved key down. */
   metronStatus: () => call<{ hasKey: boolean; refused: boolean }>("metron_status"),
   metronOpenSite: () => call<void>("metron_open_site"),
+  metronOpenLicense: () => call<void>("metron_open_license"),
   metronSetKey: (key: string) => call<void>("metron_set_key", { key }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),
