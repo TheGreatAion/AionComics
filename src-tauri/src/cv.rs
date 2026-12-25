@@ -1110,7 +1110,7 @@ fn names(v: &Value, k: &str) -> Option<String> {
 }
 
 /// One issue's credits, characters, teams, locations and story arc, and its covers: the same answer
-/// then does for the book's details and its extras (see `cvextra::book_extras`).
+/// then does for the book's details, its covers and its first appearances (see `cvextra`).
 pub fn details_query() -> [(&'static str, String); 1] {
     [(
         "field_list",
@@ -2108,7 +2108,9 @@ mod tests {
                         log.lock().unwrap().push(url.clone());
                         std::thread::sleep(delay);
                         let mut body = answer(&url);
-                        body["status_code"] = json!(1);
+                        if body.get("status_code").is_none() {
+                            body["status_code"] = json!(1);
+                        }
                         let body = body.to_string();
                         let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
                     }
@@ -2211,14 +2213,49 @@ mod tests {
         assert!(details_now(&client, &conn, 2, 10).unwrap());
         assert_eq!(queued(&conn), [(3, "1009".to_string())]);
         assert_eq!(db::read_layer(&conn, 2, "cv").unwrap()["writer"], "Scott Snyder");
-        let extras = crate::cvextra::book_extras(&client, &conn, 2).unwrap();
-        assert_eq!(extras.covers.len(), 2);
-        assert_eq!(extras.firsts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Character 3", "Character 30"]);
+        assert_eq!(crate::cvextra::book_covers(&client, &conn, 2).unwrap().len(), 2);
+        // The covers cost nothing more; only the first appearances have to be asked about.
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let firsts = crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
+        assert_eq!(firsts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Character 3", "Character 30"]);
         assert_eq!(seen.lock().unwrap().len(), 2);
         // Open it again: it has its details, and the rest was kept.
         assert!(!details_now(&client, &conn, 2, 11).unwrap());
-        crate::cvextra::book_extras(&client, &conn, 2).unwrap();
+        crate::cvextra::book_covers(&client, &conn, 2).unwrap();
+        crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_issue_without_other_covers_is_asked_about_again_after_a_week() {
+        let (conn, _) = library("coverless");
+        let count = Mutex::new(0);
+        let (client, seen) = stand_in("coverless", Duration::from_millis(5), Duration::ZERO, move |_| {
+            let mut n = count.lock().unwrap();
+            *n += 1;
+            match *n {
+                1 => json!({ "results": { "id": 1002, "image": { "original_url": "https://x/a/uploads/original/1.jpg" }, "associated_images": [] } }),
+                // Comic Vine out of reach, as far as the client can tell.
+                2 => json!({ "status_code": 107 }),
+                _ => issue_answer(0),
+            }
+        });
+        db::merge_cv(&conn, 2, &Meta::from_iter([("cv_id".to_string(), json!("1002"))]), 5).unwrap();
+        let covers = || crate::cvextra::book_covers(&client, &conn, 2).unwrap().len();
+        let age = |days: u32| {
+            let file = std::fs::File::options().write(true).open(client.cache_path("issue/4000-1002", &details_query())).unwrap();
+            file.set_modified(std::time::SystemTime::now() - DAY * days).unwrap();
+        };
+        assert_eq!(covers(), 0);
+        age(6);
+        assert_eq!((covers(), seen.lock().unwrap().len()), (0, 1));
+        // Asked again, without an answer: what was known still stands.
+        age(8);
+        assert_eq!((covers(), seen.lock().unwrap().len()), (0, 2));
+        assert_eq!((covers(), seen.lock().unwrap().len()), (2, 3));
+        // Once there are some, they're kept as long as the rest.
+        age(30);
+        assert_eq!((covers(), seen.lock().unwrap().len()), (2, 3));
     }
 
     #[test]
@@ -2231,8 +2268,8 @@ mod tests {
             _ => json!({ "results": [{ "id": 1, "name": "Character 1" }, { "id": 99, "name": "Character 99", "first_appeared_in_issue": { "id": 1002 } }] }),
         });
         db::merge_cv(&conn, 2, &Meta::from_iter([("cv_id".to_string(), json!("1002"))]), 5).unwrap();
-        let extras = crate::cvextra::book_extras(&client, &conn, 2).unwrap();
-        assert!(extras.firsts.iter().all(|f| f.name == "Character 2") && !extras.firsts.is_empty());
+        let firsts = crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
+        assert!(firsts.iter().all(|f| f.name == "Character 2") && !firsts.is_empty());
         assert_eq!(seen.lock().unwrap().len(), 1 + 1 + 3);
     }
 

@@ -37,7 +37,7 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 | `drop` | A second drop while the review is open joins it |
 | `comicvine` | After adding: "Add a key" without a Comic Vine key, "Find on Comic Vine" per series with one |
 | `matcher` | The matcher's last step, for one book and for a whole series |
-| `details` | Comic Vine details arriving: an opened book's credits come first, its covers stay up while other books' details come in, and a character's page fills in as its answers come |
+| `details` | Comic Vine details arriving: an opened book's credits come first, covers that fail are asked for again and don't wait for first appearances, they stay up while other books' details come in, the bar the details are in (unfolding, Esc, Tab), and a character's page fills in as its answers come |
 | `picking` | Picking books on a series page with the mouse alone (Pick books, clicking covers, the circle on a hovered cover) and the trash button going straight to the Recycle Bin check |
 | `motion` | Covers flying into a series and back, closing up after a filter, dropping in when added, the check stamped on, the next book stepping forward; nothing left behind after any of them, and none with animations off |
 | `versions` | New versions of books you have (another name, the same number): paired on the review, and replacing carries your place, rating, read mark, bookmark and Want to read over to the new file |

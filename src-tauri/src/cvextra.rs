@@ -383,15 +383,6 @@ pub struct Face {
     pub image: Option<String>,
 }
 
-#[derive(Serialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct BookExtras {
-    /// The issue's covers, its main one first; empty unless there are others too.
-    pub covers: Vec<Cover>,
-    /// Characters whose first appearance this issue is.
-    pub firsts: Vec<Face>,
-}
-
 /// One of Comic Vine's picture addresses at another of its sizes ("scale_medium", "original").
 fn sized(url: &str, size: &str) -> String {
     static UPLOADS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"/uploads/[a-z_]+/").unwrap());
@@ -422,40 +413,64 @@ fn characters(client: &Client, ids: &[String]) -> Result<Vec<Value>> {
     Ok(ids.iter().take(MOST_ONE_BY_ONE).map_while(|id| character_record(client, id).ok()).collect())
 }
 
-/// A book's other covers and who first appears in it, for a book matched to a Comic Vine issue.
-pub fn book_extras(client: &Client, conn: &Connection, comic_id: i64) -> Result<BookExtras> {
-    let issue_id: Option<String> = conn
-        .query_row("SELECT json_extract(data, '$.cv_id') FROM meta_layer WHERE comic_id=?1 AND source='cv'", [comic_id], |r| r.get(0))
-        .optional()?
-        .flatten();
-    let Some(issue_id) = issue_id else { return Ok(BookExtras::default()) };
-    // The answer its details came from has all this too.
-    let path = format!("issue/4000-{issue_id}");
-    let body = match client.kept(&path, &crate::cv::details_query(), KEEP) {
-        Some(body) => body,
-        None => client.get(&path, &[("field_list", "id,image,associated_images,character_credits".into())], KEEP, Ask::Now)?,
-    };
-    let r = body.get("results").cloned().unwrap_or(Value::Null);
+/// How long "this issue has no other covers" is believed: they're often added in the weeks after an
+/// issue comes out.
+const KEEP_NONE: Duration = Duration::from_secs(7 * DAY.as_secs());
+
+/// The addresses of an issue's covers, its main one first.
+fn cover_urls(answer: &Value) -> Vec<String> {
+    let r = answer.get("results").unwrap_or(&Value::Null);
+    let others = r.get("associated_images").and_then(|a| a.as_array()).into_iter().flatten();
     let mut urls: Vec<String> = Vec::new();
-    if let Some(u) = r.get("image").and_then(|i| s(i, "original_url")) {
-        urls.push(u);
-    }
-    for a in r.get("associated_images").and_then(|a| a.as_array()).into_iter().flatten() {
-        if let Some(u) = s(a, "original_url")
-            && !urls.contains(&u) {
+    for u in r.get("image").into_iter().chain(others).filter_map(|i| s(i, "original_url")) {
+        if !urls.contains(&u) {
             urls.push(u);
         }
     }
-    let covers = if urls.len() > 1 {
-        urls.iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large") }).collect()
-    } else {
-        Vec::new()
-    };
-    let ids: Vec<String> =
-        r.get("character_credits").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
-    // The covers are worth showing even when this fails.
-    let found = if ids.is_empty() { Vec::new() } else { characters(client, &ids).unwrap_or_default() };
-    let mut firsts: Vec<(usize, Face)> = found
+    urls
+}
+
+/// The Comic Vine issue a book is matched to, and what Comic Vine says about it: the same answer its
+/// details came from.
+fn issue(client: &Client, conn: &Connection, comic_id: i64) -> Result<Option<(String, Value)>> {
+    let id: Option<String> = conn
+        .query_row("SELECT json_extract(data, '$.cv_id') FROM meta_layer WHERE comic_id=?1 AND source='cv'", [comic_id], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let Some(id) = id else { return Ok(None) };
+    let path = format!("issue/4000-{id}");
+    let query = crate::cv::details_query();
+    let kept = client.kept(&path, &query, KEEP);
+    if let Some(answer) = kept.as_ref().filter(|a| cover_urls(a).len() > 1) {
+        return Ok(Some((id, answer.clone())));
+    }
+    match (client.get(&path, &query, KEEP_NONE, Ask::Now), kept) {
+        (Ok(answer), _) | (Err(_), Some(answer)) => Ok(Some((id, answer))),
+        (Err(e), None) => Err(e),
+    }
+}
+
+/// A book's covers, its main one first, for a book matched to a Comic Vine issue; empty unless there
+/// are others too.
+pub fn book_covers(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Cover>> {
+    let Some((_, answer)) = issue(client, conn, comic_id)? else { return Ok(Vec::new()) };
+    let urls = cover_urls(&answer);
+    if urls.len() < 2 {
+        return Ok(Vec::new());
+    }
+    Ok(urls.iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large") }).collect())
+}
+
+/// The characters who first appear in a book, for a book matched to a Comic Vine issue. Asked for
+/// after its covers, which needn't wait for every character to be looked up.
+pub fn book_firsts(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
+    let Some((issue_id, answer)) = issue(client, conn, comic_id)? else { return Ok(Vec::new()) };
+    let credits = answer.get("results").and_then(|r| r.get("character_credits")).and_then(|c| c.as_array());
+    let ids: Vec<String> = credits.into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut firsts: Vec<(usize, Face)> = characters(client, &ids)?
         .iter()
         .filter(|ch| ch.get("first_appeared_in_issue").and_then(|f| s(f, "id")).as_deref() == Some(issue_id.as_str()))
         .map(|ch| {
@@ -465,8 +480,7 @@ pub fn book_extras(client: &Client, conn: &Connection, comic_id: i64) -> Result<
         .collect();
     // In the order the issue credits them.
     firsts.sort_by_key(|(at, _)| *at);
-    let firsts = firsts.into_iter().map(|(_, face)| face).collect();
-    Ok(BookExtras { covers, firsts })
+    Ok(firsts.into_iter().map(|(_, face)| face).collect())
 }
 
 #[cfg(test)]

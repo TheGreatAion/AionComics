@@ -476,10 +476,22 @@ export interface CvAbout {
   site: string | null;
 }
 
-/** A book's other covers, and the characters who first appear in it. */
-export interface CvBookExtras {
-  covers: { small: string; large: string }[];
-  firsts: { name: string; image: string | null }[];
+/** One of a book's covers on Comic Vine, in two sizes. Now and then one of the sizes is missing there. */
+export interface CvCover {
+  small: string;
+  large: string;
+}
+
+/** For a picture that didn't load: tries its other size, once. */
+export function otherSize(e: Event, url: string) {
+  const img = e.currentTarget as HTMLImageElement;
+  if (img.src !== url) img.src = url;
+}
+
+/** A character who first appears in a book. */
+export interface CvFace {
+  name: string;
+  image: string | null;
 }
 
 /** A book a series' own Comic Vine match leaves out (an annual, a special, a trade), with what was found for it. */
@@ -886,7 +898,9 @@ export const api = {
   cvAbout: (kind: "character" | "creator", name: string, whole = true) => call<CvAbout | null>("cv_about", { kind, name, whole }),
   /** A book's credits and characters, ahead of the others still waiting for theirs. Whether they came. */
   cvDetailsNow: (id: number) => call<boolean>("cv_details_now", { id }),
-  cvBookExtras: (id: number) => call<CvBookExtras>("cv_book_extras", { id }),
+  /** A book's covers, when there are others than its main one. */
+  cvBookCovers: (id: number) => call<CvCover[]>("cv_book_covers", { id }),
+  cvBookFirsts: (id: number) => call<CvFace[]>("cv_book_firsts", { id }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),
   cvApply: (seriesId: number, volumeId: string, pairs: { comicId: number; issueId: string | null }[]) =>
@@ -1112,7 +1126,7 @@ export interface Chapter {
   title: string;
 }
 const CHAPTER_ITEM =
-  /^(?:chapter|ch\.?|episode|ep\.?|file|act|lesson|part|night|round|story|stage|level|quest|#)\s*:?\s*(\d+(?:\.\d+)?)\s*(?:[:.\-–—]\s*)?(.*)$/i;
+  /^(?:chapter|chap\.?|ch\.?|episode|ep\.?|file|act|lesson|part|night|round|story|stage|level|quest|#)\s*:?\s*(\d+(?:\.\d+)?)\s*(?:[:.\-–—]\s*)?(.*)$/i;
 
 /** The chapters a volume holds (or the stories and issues a comic collects), from the list under
  *  its description's "Chapter Titles" (or "Contents", "Collects", "Chapter List"…) heading, as
@@ -1130,7 +1144,7 @@ export function chapterList(html: string | null): Chapter[] {
     .map((li) => {
       const t = (li.textContent ?? "").replace(/\s+/g, " ").trim();
       const m = CHAPTER_ITEM.exec(t);
-      return m ? { n: m[1], title: m[2] || t } : { n: null, title: t };
+      return m ? { n: m[1].replace(/^0+(?=\d)/, ""), title: m[2] || t } : { n: null, title: t };
     })
     .filter((c) => c.title);
 }

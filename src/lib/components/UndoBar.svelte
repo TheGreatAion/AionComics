@@ -24,7 +24,7 @@
   .undo {
     position: fixed;
     z-index: var(--z-undo);
-    bottom: 28px;
+    bottom: calc(28px + var(--below));
     left: calc(50% + var(--side-now) / 2);
     translate: -50% 0;
     max-width: min(620px, calc(100vw - var(--side-now) - 48px));

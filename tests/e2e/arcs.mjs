@@ -130,14 +130,19 @@ ok("the bar", /2 of 5 issues · 3 not in your library, from Comic Vine/.test(bar
 const order = await q(`[...document.querySelectorAll("nav.gallery .card .cap")].map((x) => (x.closest(".ghost") ? "g" : "") + x.firstChild.textContent.trim()).join(" ")`);
 ok("each in its place by number", order === "g#0 #1 #2 g#3 g#4", order);
 ok("ghosts aren't books (no picking, no reading)", !(await q(`!!document.querySelector(".card.ghost[data-book], .card.ghost[data-nav]")`)));
-// The details open under the right row with the ghosts in it.
+// The details open along the bottom, and no cover moves for them.
 // (The page opens on #2, the next to read, with its details already open.)
 await q(`(() => { const k = document.querySelector('[data-book="${sb[1].id}"]'); if (!k.classList.contains("open")) k.click(); return 1; })()`);
-await until(() => q(`!!document.querySelector(".drawer")`), 5000);
+ok("the details open", !!(await until(() => q(`!!document.querySelector(".bookbar")`), 5000)));
+const spots = `JSON.stringify([...document.querySelectorAll("nav.gallery .card")].map((x) => x.offsetTop + "," + x.offsetLeft))`;
 await wait(500);
-// Right after the last cover in #2's row (ghosts count), and nothing of that row after it.
-const drawerAt = await q(`(() => { const d = document.querySelector(".drawer"); const row = document.querySelector('[data-book="${sb[1].id}"]').getBoundingClientRect().top; const prev = d.previousElementSibling, next = d.nextElementSibling; return [Math.abs(prev.getBoundingClientRect().top - row) < 30 ? 0 : Math.round(prev.getBoundingClientRect().top - row), next ? next.getBoundingClientRect().top > row + 30 : true].join(" "); })()`);
-ok("details after the whole row", drawerAt === "0 true", drawerAt);
+const withBar = await q(spots);
+await q(`document.querySelector('.bookbar [aria-label="Close the details"]').click()`);
+ok("they close", !!(await until(() => q(`!document.querySelector(".bookbar")`), 3000)));
+ok("the covers stay put", withBar === (await q(spots)));
+await q(`document.querySelector('[data-book="${sb[1].id}"]').click()`);
+await until(() => q(`!!document.querySelector(".bookbar")`), 5000);
+await wait(500);
 await away();
 await c.check("A3 details with ghosts");
 // The series' story arcs: bracketed under the run, a heading where each starts among the covers.

@@ -129,7 +129,7 @@
     position: fixed;
     z-index: calc(var(--z-panel) - 1);
     left: 50%;
-    bottom: 28px;
+    bottom: calc(28px + var(--below));
     transform: translateX(-50%);
     display: flex;
     align-items: center;
