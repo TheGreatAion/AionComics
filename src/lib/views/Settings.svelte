@@ -94,6 +94,7 @@
     void lib.version;
     void lib.scanning;
     api.cvStatus().then((v) => (cv = v));
+    api.metronStatus().then((v) => (metron = v));
   });
   $effect(() => {
     if (shown !== "backups") return;
@@ -344,6 +345,24 @@
       cvError = String(e);
     } finally {
       cvBusy = false;
+    }
+  }
+
+  let metron = $state<{ hasKey: boolean; refused: boolean } | null>(null);
+  let metronKey = $state("");
+  let metronBusy = $state(false);
+  let metronError = $state("");
+  async function saveMetronKey(key: string) {
+    metronBusy = true;
+    metronError = "";
+    try {
+      await api.metronSetKey(key);
+      metronKey = "";
+      metron = await api.metronStatus();
+    } catch (e) {
+      metronError = String(e);
+    } finally {
+      metronBusy = false;
     }
   }
 
@@ -784,6 +803,37 @@
                 {#if cv.lastError}<span class="fine" title="Last problem"><Icon name="alert" size={11} /> {cv.lastError}</span>{/if}
               </div>
             {/if}
+            <form class="row" onsubmit={(e) => (e.preventDefault(), metronKey.trim() && saveMetronKey(metronKey))}>
+              <div class="lbl">
+                Metron key
+                <small>Adds alternate covers and credits Comic Vine doesn't have. Comics only.</small>
+                <small class="fine">free key at <button type="button" class="url" title="Open in your browser" onclick={() => api.metronOpenSite()}>metron.cloud</button></small>
+              </div>
+              <div class="ctl">
+                <span class="keyfield findbar" class:on={metron?.hasKey && !metron.refused}>
+                  <Icon name="key" size={16} />
+                  <input
+                    class="code"
+                    type="password"
+                    bind:value={metronKey}
+                    placeholder={metron?.hasKey ? "••••••••  saved" : "API key"}
+                    aria-label="Metron key"
+                    autocomplete="off"
+                    spellcheck="false"
+                  />
+                </span>
+                {#if metronKey.trim()}
+                  <button class="ico" title="Check and save" aria-label="Save Metron key" disabled={metronBusy}>
+                    <span class:spin={metronBusy}><Icon name={metronBusy ? "rescan" : "check"} size={17} /></span>
+                  </button>
+                {:else if metron?.hasKey}
+                  <button type="button" class="ico" title="Remove key" aria-label="Remove Metron key" disabled={metronBusy} onclick={() => saveMetronKey("")}>
+                    <Icon name="close" size={16} />
+                  </button>
+                {/if}
+              </div>
+            </form>
+            {#if metronError || metron?.refused}<p class="err"><Icon name="alert" size={14} />{metronError || "Metron didn't accept the saved key. Paste a new one."}</p>{/if}
             <div class="row">
               <div class="lbl">Read details stored in the files<small>Writers, artists and dates inside each comic</small></div>
               {@render toggle(s.options.readFileDetails, () => setOption("readFileDetails", !s!.options.readFileDetails), "Read details stored in the files")}

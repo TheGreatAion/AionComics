@@ -11,6 +11,7 @@ mod frames;
 mod health;
 mod intake;
 mod jobs;
+mod metron;
 mod missing;
 mod pagecache;
 mod panelmodel;
@@ -134,6 +135,7 @@ pub struct AppState {
     /// Files and folders opened from outside the library this session. Book id `-(i + 1)` is entry `i`.
     external: Mutex<Vec<PathBuf>>,
     comicvine: cv::Client,
+    metron: metron::Client,
     /// Changes seen in the comics folder, rescanned once they settle.
     changes: Arc<intake::Changes>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
@@ -1063,6 +1065,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         scanning: AtomicBool::new(false),
         external: Mutex::new(Vec::new()),
         comicvine: cv::Client::new(&cache_dir, None),
+        metron: metron::Client::new(&cache_dir),
         changes: intake::Changes::new(),
         watcher: Mutex::new(None),
         reading_info: AtomicBool::new(false),
@@ -1103,6 +1106,9 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         };
         if key.is_some() {
             warm.comicvine.set_key(key);
+        }
+        if let Some(key) = secrets::key(&warm.data_dir, secrets::METRON) {
+            warm.metron.set_key(Some(key));
         }
     });
     Ok(state)
@@ -1430,6 +1436,10 @@ pub fn run() {
             commands::comicvine::cv_details_now,
             commands::comicvine::cv_book_covers,
             commands::comicvine::cv_book_faces,
+            commands::comicvine::metron_fill,
+            commands::comicvine::metron_status,
+            commands::comicvine::metron_open_site,
+            commands::comicvine::metron_set_key,
             commands::comicvine::cv_plan,
             commands::comicvine::cv_apply,
             commands::comicvine::cv_apply_book,

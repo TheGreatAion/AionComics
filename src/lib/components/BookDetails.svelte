@@ -33,7 +33,7 @@
     seriesName: string;
     /** How many of the series' books each character or team is in. */
     cast: Map<string, number>;
-    /** From Comic Vine: the issue's covers, and its characters' pictures. */
+    /** The issue's covers (Comic Vine's, or Metron's), and its characters' pictures from Comic Vine. */
     covers: CvCover[];
     coversAre: "looking" | "failed" | "done";
     faces: CvFace[];
@@ -309,7 +309,7 @@
             <h3>Covers</h3>
             <div class="covers">
               {#each covers.slice(0, COVERS) as c, i (c.small)}
-                <button title="Cover {i + 1} of {covers.length}" aria-label="Cover {i + 1} of {covers.length}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => otherSize(e, c.large)} /></button>
+                <button title={c.name ?? `Cover ${i + 1} of ${covers.length}`} aria-label="Cover {i + 1} of {covers.length}{c.name ? `: ${c.name}` : ''}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => otherSize(e, c.large)} /></button>
               {/each}
               {#if covers.length > COVERS}<button class="link" onclick={() => onviewcover(COVERS)}>+{covers.length - COVERS}</button>{/if}
             </div>

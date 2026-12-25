@@ -374,6 +374,8 @@ pub struct Cover {
     pub small: String,
     /// For looking at one.
     pub large: String,
+    /// What it's called ("Cover B Jock Variant"), when that's known.
+    pub name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -425,7 +427,8 @@ fn cover_urls(answer: &Value) -> Vec<String> {
     let others = r.get("associated_images").and_then(|a| a.as_array()).into_iter().flatten();
     let mut urls: Vec<String> = Vec::new();
     for u in r.get("image").into_iter().chain(others).filter_map(|i| s(i, "original_url")) {
-        if !urls.contains(&u) {
+        // Its stand-in for a missing cover is a picture of the word "blank".
+        if !urls.contains(&u) && !u.ends_with("-blank.png") {
             urls.push(u);
         }
     }
@@ -452,15 +455,10 @@ fn issue(client: &Client, conn: &Connection, comic_id: i64) -> Result<Option<(St
     }
 }
 
-/// A book's covers, its main one first, for a book matched to a Comic Vine issue; empty unless there
-/// are others too.
+/// A book's covers on Comic Vine, its main one first, for a book matched to an issue there.
 pub fn book_covers(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Cover>> {
     let Some((_, answer)) = issue(client, conn, comic_id)? else { return Ok(Vec::new()) };
-    let urls = cover_urls(&answer);
-    if urls.len() < 2 {
-        return Ok(Vec::new());
-    }
-    Ok(urls.iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large") }).collect())
+    Ok(cover_urls(&answer).iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large"), name: None }).collect())
 }
 
 /// The characters in a book with their pictures, and which of them first appear in it, for a book

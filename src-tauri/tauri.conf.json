@@ -17,7 +17,7 @@
         "default-src": "'self'",
         "script-src": "'self'",
         "style-src": "'self' 'unsafe-inline'",
-        "img-src": "'self' data: blob: aion: http://aion.localhost https://comicvine.gamespot.com",
+        "img-src": "'self' data: blob: aion: http://aion.localhost https://comicvine.gamespot.com https://static.metron.cloud",
         "font-src": "'self' data:",
         "connect-src": "'self' ipc: http://ipc.localhost aion: http://aion.localhost",
         "object-src": "'none'",

@@ -32,7 +32,7 @@
     <img class="big" src={covers[k].large} alt="Cover {k + 1}" onerror={(e) => otherSize(e, covers[k].small)} />
     <button class="ico turn" title="Next" aria-label="Next cover" onclick={() => go(1)}><Icon name="arrowRight" size={22} /></button>
   </div>
-  <div class="cap fine">{title} · cover {k + 1} of {covers.length}</div>
+  <div class="cap fine">{title} · cover {k + 1} of {covers.length}{covers[k].name ? ` · ${covers[k].name}` : ""}</div>
   <div class="strip">
     {#each covers as c, i (c.small)}
       <button class:on={i === k} onclick={() => (k = i)} aria-label="Cover {i + 1}"><img src={c.small} alt="" loading="lazy" onerror={(e) => otherSize(e, c.large)} /></button>

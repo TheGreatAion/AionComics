@@ -2247,12 +2247,13 @@ mod tests {
             let file = std::fs::File::options().write(true).open(client.cache_path("issue/4000-1002", &details_query())).unwrap();
             file.set_modified(std::time::SystemTime::now() - DAY * days).unwrap();
         };
-        assert_eq!(covers(), 0);
+        // Its main one alone.
+        assert_eq!(covers(), 1);
         age(6);
-        assert_eq!((covers(), seen.lock().unwrap().len()), (0, 1));
+        assert_eq!((covers(), seen.lock().unwrap().len()), (1, 1));
         // Asked again, without an answer: what was known still stands.
         age(8);
-        assert_eq!((covers(), seen.lock().unwrap().len()), (0, 2));
+        assert_eq!((covers(), seen.lock().unwrap().len()), (1, 2));
         assert_eq!((covers(), seen.lock().unwrap().len()), (2, 3));
         // Once there are some, they're kept as long as the rest.
         age(30);

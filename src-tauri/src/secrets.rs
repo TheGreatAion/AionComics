@@ -46,8 +46,17 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn set_key(dir: &Path, key: &str) -> Result<()> {
-    let path = dir.join("comicvine.dpapi");
+/// Where each site's key is kept, in the app's data folder.
+pub const COMIC_VINE: &str = "comicvine.dpapi";
+pub const METRON: &str = "metron.dpapi";
+
+/// A kept key, if there is one this Windows account can open.
+pub fn key(dir: &Path, file: &str) -> Option<String> {
+    String::from_utf8(open(&std::fs::read(dir.join(file)).ok()?).ok()?).ok()
+}
+
+pub fn set_key(dir: &Path, file: &str, key: &str) -> Result<()> {
+    let path = dir.join(file);
     if key.is_empty() {
         if path.try_exists()? {
             std::fs::remove_file(path)?;
@@ -58,7 +67,7 @@ pub fn set_key(dir: &Path, key: &str) -> Result<()> {
 }
 
 pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Result<Option<String>> {
-    let path = dir.join("comicvine.dpapi");
+    let path = dir.join(COMIC_VINE);
     let already_migrated = !restored
         && crate::db::get_setting(conn, "secrets_migrated")?.as_deref() == Some("1");
     if !already_migrated {
@@ -66,7 +75,7 @@ pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Resul
             && !path.try_exists()?
             && let Some(key) = crate::db::get_setting(conn, "cv_api_key")?
         {
-            set_key(dir, &key)?;
+            set_key(dir, COMIC_VINE, &key)?;
         }
         conn.execute(
             "DELETE FROM settings WHERE key IN ('cv_api_key','remote_on','remote_keys','remote_code')",
@@ -80,11 +89,8 @@ pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Resul
         )?;
         crate::db::set_setting(conn, "secrets_migrated", "1")?;
     }
-    if !path.try_exists()? {
-        return Ok(None);
-    }
     // A different Windows account can restore the library without inheriting this account's key.
-    Ok(open(&std::fs::read(path)?).ok().and_then(|b| String::from_utf8(b).ok()))
+    Ok(key(dir, COMIC_VINE))
 }
 
 #[cfg(all(test, windows))]
@@ -97,11 +103,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let conn = crate::db::open(&dir.join("test.db")).unwrap();
-        set_key(&dir, "").unwrap();
+        set_key(&dir, COMIC_VINE, "").unwrap();
         crate::db::set_setting(&conn, "cv_api_key", "private-marker").unwrap();
         assert_eq!(migrate(&conn, &dir, false).unwrap().as_deref(), Some("private-marker"));
         assert!(crate::db::get_setting(&conn, "cv_api_key").unwrap().is_none());
-        set_key(&dir, "").unwrap();
+        set_key(&dir, COMIC_VINE, "").unwrap();
         for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code"] {
             crate::db::set_setting(&conn, k, "old").unwrap();
         }
