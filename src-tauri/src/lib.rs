@@ -546,12 +546,22 @@ fn read_comic_info(app: &AppHandle, state: &Shared, conn: Connection, root: &Pat
         return;
     }
     let conn = Mutex::new(conn);
+    let mut todo = Vec::new();
     loop {
         // Reading comes first: wait until no page has been asked for in a few seconds.
         while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
             std::thread::sleep(std::time::Duration::from_secs(1));
         }
-        let Ok(Some(changed)) = comicinfo::step(&conn, root, 10) else { break };
+        // Listed again at the end, for books that came or moved meanwhile.
+        if todo.is_empty() {
+            let Ok(all) = comicinfo::pending(&conn.lock().unwrap()) else { break };
+            todo = all;
+        }
+        let some: Vec<_> = todo.drain(..todo.len().min(10)).collect();
+        if some.is_empty() {
+            break;
+        }
+        let Ok(changed) = comicinfo::step(&conn, root, &some) else { break };
         if !changed.is_empty() {
             let _ = app.emit("metadata-changed", serde_json::json!({ "comicId": null, "left": 0 }));
             // A ComicInfo.xml may name the book's Comic Vine issue.
