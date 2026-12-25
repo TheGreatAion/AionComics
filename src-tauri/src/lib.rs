@@ -5,6 +5,8 @@ mod comicinfo;
 mod cv;
 mod cvextra;
 mod db;
+#[cfg(windows)]
+mod edge;
 mod editions;
 mod files;
 mod frames;
@@ -1251,6 +1253,10 @@ pub fn run() {
             if let Some(ref p) = initial {
                 window::settle_physical(&main_win, p);
             }
+            #[cfg(windows)]
+            if let Ok(h) = main_win.hwnd() {
+                edge::attach(h);
+            }
             // Start all non-UI background work off the main thread so the event loop and initial
             // IPC/paint start immediately.
             let (app_bg, state_bg, legacy_pages, legacy_thumb_pages) = (
@@ -1356,6 +1362,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::settings::get_settings,
+            commands::settings::set_edge,
             commands::settings::set_library_root,
             commands::settings::rescan,
             commands::settings::backups,

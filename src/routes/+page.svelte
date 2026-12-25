@@ -16,6 +16,7 @@
   import { removing } from "$lib/manage.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { warmCollection } from "$lib/preload";
+  import { theme } from "$lib/theme.svelte";
   import { startUpdates, updates } from "$lib/updates.svelte";
   import { noteErrorEarly, openBugReport, reportShell } from "$lib/report/boot.svelte";
 
@@ -289,6 +290,12 @@
   });
 
   // New page starts at the top; views restore the old position on Back once they've loaded.
+  // The light round the window's edge is drawn outside the page.
+  $effect(() => {
+    const light = theme.current === "light";
+    if (!remote) api.setEdge(light).catch(() => {});
+  });
+
   $effect(() => {
     void route;
     window.scrollTo(0, 0);

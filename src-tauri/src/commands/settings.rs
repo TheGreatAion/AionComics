@@ -30,6 +30,17 @@ pub(crate) struct YacStatus {
     last_sent: Option<yacsync::Sent>,
 }
 
+/// The window's edge is drawn outside the page, in the theme the page is in.
+#[tauri::command]
+pub(crate) fn set_edge(window: tauri::WebviewWindow, light: bool) {
+    #[cfg(windows)]
+    if let Ok(h) = window.hwnd() {
+        crate::edge::set_light(h, light);
+    }
+    #[cfg(not(windows))]
+    let _ = (window, light);
+}
+
 #[tauri::command(async)]
 pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
     let conn = state.read();
