@@ -212,6 +212,8 @@
   /* The side panel's width, and how much of it is taking room now (0 when it's hidden). */
   --side: 248px;
   --side-now: 0px;
+  /* How much of the window's bottom a book's details are taking now (see BookDetails). */
+  --below: 0px;
 }
 
 * {

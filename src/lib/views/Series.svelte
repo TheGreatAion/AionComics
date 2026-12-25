@@ -1,13 +1,12 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { slide } from "svelte/transition";
   import { addMenu } from "$lib/add.svelte";
   import CvKeyBox from "$lib/components/CvKeyBox.svelte";
   import BookDetails from "$lib/components/BookDetails.svelte";
   import Stars from "$lib/components/Stars.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
-  import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvBookExtras, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
+  import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvCover, type CvFace, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
   import { beta, lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { rep, startReport } from "$lib/report/report.svelte";
@@ -686,7 +685,7 @@
       "separator",
       { label: "Edit details…", icon: "edit", quick: true, short: "Edit", action: () => (sheets.editing = c.id) },
       ...(beta.storyArcs ? [{ label: "Story arc…", icon: "arc" as const, action: () => askArc([c], name) }] : []),
-      { label: "Find on Comic Vine…", icon: "fetch", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count: data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0) }) },
+      { label: "Find on Comic Vine…", icon: "fetch", action: () => findOne(c) },
       { label: "Show in Explorer", icon: "folder", action: () => api.reveal(c.id) },
       { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove([c], name) },
       { label: "Remove…", icon: "bin", quick: true, short: "Remove", action: () => askRemove([c], name) },
@@ -696,6 +695,12 @@
       "separator",
       { label: "Report a bug with this book…", icon: "alert", action: () => reportBook(c, name) },
     ]);
+  }
+
+  function findOne(c: ComicCard) {
+    if (!data) return;
+    const count = data.editions.find((x) => x.kind === c.edition)?.sections.reduce((n, s) => n + s.comics.length, 0);
+    sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, comicId: c.id, label: c.label, count };
   }
 
   /** A report about this book: it's what the report is about, and its name goes with it if you like. */
@@ -859,7 +864,8 @@
     special: "Special",
   };
 
-  /* ---- Every book as a big cover, a row at a time; the chosen one's details open under its row. */
+  /* ---- Every book as a big cover, a row at a time; the chosen one's details are in a bar along
+     the window's bottom. */
   let gallery = $state<HTMLElement>();
   let shut = $state(false);
   $effect(() => {
@@ -867,44 +873,71 @@
     shut = false;
   });
   const drawer = $derived(!!book && !shut);
+  /** How tall the details' bar is, folded. */
+  const BAR = 152;
+
+  /** "More" in the details. */
+  let unfolded = $state(false);
 
   // From Comic Vine, for a book matched to an issue: its other covers, and the characters who
-  // first appear in it. Asked for once the details have been open a moment, and nothing shows until
-  // they're here. A book just matched may still be waiting for its credits and characters: those come
-  // first, ahead of the other books'.
-  let extras = $state<CvBookExtras | null>(null);
+  // first appear in it. Asked for once the details have been open a moment. A book just matched may
+  // still be waiting for its credits and characters: those come first, ahead of the other books'.
+  // Covers that don't come are asked for again by themselves, a few times.
+  const AGAIN = [3000, 12_000, 45_000];
+  let covers = $state.raw<CvCover[]>([]);
+  let coversAre = $state<"looking" | "failed" | "done">("done");
+  let firsts = $state.raw<CvFace[]>([]);
   let extrasFor = -1;
+  let retried = $state(0);
   let viewing = $state<number | null>(null);
   const openId = $derived(drawer ? (book?.id ?? null) : null);
   $effect(() => {
     // Looked at again when something changes (it may have been matched since), but what's here for
     // this book stays up meanwhile.
     void lib.version;
+    void retried;
     const id = openId;
-    if (extrasFor !== id) {
-      extras = null;
+    if (extrasFor !== (id ?? -1)) {
+      covers = [];
+      firsts = [];
       viewing = null;
+      coversAre = id ? "looking" : "done";
     }
     extrasFor = id ?? -1;
     if (!id) return;
-    const t = setTimeout(async () => {
-      if (!remote && (await api.cvDetailsNow(id).catch(() => false))) {
+    let left = false;
+    let t = 0;
+    const ask = async (tries: number) => {
+      if (!tries && !remote && (await api.cvDetailsNow(id).catch(() => false))) {
         // This runs again with the new details.
         lib.version++;
         return;
       }
-      const x = await api.cvBookExtras(id).catch(() => null);
-      if (x && openId === id) extras = x;
-    }, 300);
-    return () => clearTimeout(t);
+      const found = await api.cvBookCovers(id).catch(() => null);
+      if (left) return;
+      if (found) {
+        covers = found;
+        coversAre = "done";
+      } else if (tries < AGAIN.length) {
+        t = window.setTimeout(ask, AGAIN[tries], tries + 1);
+        return;
+      } else coversAre = untrack(() => covers.length) ? "done" : "failed";
+      const who = await api.cvBookFirsts(id).catch(() => null);
+      if (who && !left) firsts = who;
+    };
+    t = window.setTimeout(ask, 300, 0);
+    return () => {
+      left = true;
+      clearTimeout(t);
+    };
   });
   async function pick(c: ComicCard) {
     picked = c.id;
     anchor = c.id;
     await tick();
-    const card = gallery?.querySelector<HTMLElement>(`[data-book="${c.id}"]`);
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    cardOf(c)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
+  const cardOf = (c: ComicCard) => gallery?.querySelector<HTMLElement>(`[data-book="${c.id}"]`);
 
   // How big the covers are: Ctrl + the mouse wheel, remembered.
   const SIZE_KEY = "aion.cover-size";
@@ -973,34 +1006,6 @@
 
   // A book's place in a list. By id: a format's lists and the whole series' are separate copies.
   const at = (books: { id: number | string }[], c: ComicCard | undefined) => (c ? books.findIndex((b) => b.id === c.id) : -1);
-  // Where the details go in a section: after the last cover in the chosen book's row.
-  // Where each item sits: an arc's heading takes a row of its own, covers fill rows of `cols`.
-  function places(items: Slot[]) {
-    let row = 0;
-    let col = 0;
-    return items.map((it) => {
-      if (it.h) {
-        if (col) row++;
-        col = 0;
-        return { row: row++, col: 0 };
-      }
-      const p = { row, col };
-      if (++col === cols) {
-        col = 0;
-        row++;
-      }
-      return p;
-    });
-  }
-  const drawerPlace = (items: Slot[]) => {
-    const i = at(items, book);
-    if (i < 0) return { end: -1, notch: 0 };
-    const ps = places(items);
-    let end = i;
-    while (end + 1 < items.length && ps[end + 1].row === ps[i].row) end++;
-    const notch = (ps[i]?.col ?? 0) * (trackW + GAP) + trackW / 2;
-    return { end, notch };
-  };
 
   // Precompute story titles and per-section slot lists once per view change instead of inside template loops.
   const subById = $derived.by(() => {
@@ -1020,8 +1025,7 @@
     showing.map((s, si) => {
       const list = withHeads(si === ghostAt && ghosts.length ? slots(s.comics, ghosts) : s.comics.map((c): Slot => ({ id: c.id, c })));
       const titled = s.comics.some((c) => !!subById.get(c.id));
-      const place = drawer ? drawerPlace(list) : { end: -1, notch: 0 };
-      return { s, list, titled, place, usual: usualShape(s.comics) };
+      return { s, list, titled, usual: usualShape(s.comics) };
     }),
   );
 
@@ -1033,7 +1037,7 @@
     const fresh = !nav.stack[nav.stack.length - 1].scroll;
     tick().then(() => {
       const card = gallery?.querySelector<HTMLElement>(`[data-book="${book!.id}"]`);
-      if (fresh && card && card.getBoundingClientRect().bottom > window.innerHeight) card.scrollIntoView({ block: "center" });
+      if (fresh && card && card.getBoundingClientRect().bottom > window.innerHeight - BAR) card.scrollIntoView({ block: "center" });
     });
   });
 
@@ -1088,10 +1092,17 @@
     if (e.key === "Escape" && (choosing || drawer)) {
       e.preventDefault();
       if (choosing) endPicks();
+      else if (unfolded) unfolded = false;
       else shut = true;
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    // Tab from the book on show goes on to its details.
+    if (e.key === "Tab" && drawer && book && e.target === cardOf(book)) {
+      e.preventDefault();
+      document.querySelector<HTMLElement>(".bookbar button")?.focus();
+      return;
+    }
     if ((e.target as HTMLElement)?.closest?.("input, textarea, select, [contenteditable]")) return;
     // Enter with nothing picked, or on a cover (after clicking it), reads the book on show.
     if (book && (bareEnter(e) || (e.key === "Enter" && (e.target as HTMLElement)?.closest?.(".card")))) {
@@ -1366,7 +1377,7 @@
           {/if}
         </div>
       {/if}
-      {#each sectionViews as { s, list, titled, place, usual }, si (si)}
+      {#each sectionViews as { s, list, titled, usual }, si (si)}
         {#if s.name}<div class="gname">{s.name}</div>{/if}
         <div class="grid" class:tight={trackW < 150} style:grid-template-columns="repeat({cols}, minmax(0, 1fr))" style:column-gap="{GAP}px">
           {#each list as it, j (it.id)}
@@ -1434,12 +1445,6 @@
               {#if titled}<span class="name">{sub ?? ""}</span>{/if}
             </button>
             {/if}
-            {#if j === place.end && book}
-              <section class="drawer" style:--notch="{place.notch}px" in:slide={{ duration: motionMs(200, 320) }} out:slide={{ duration: motionMs(160, 260) }}>
-                <button class="ico close" title="Close (Esc)" aria-label="Close the details" onclick={() => (shut = true)}><Icon name="close" size={16} /></button>
-                <BookDetails {book} seriesName={data.name} {cast} {extras} onread={open} onmenu={(e) => bookMenu(e, book!)} onrate={(n) => rateBook(book!, n)} onviewcover={(at) => (viewing = at)} />
-              </section>
-            {/if}
           {/each}
         </div>
       {/each}
@@ -1471,8 +1476,28 @@
   </Sheet>
 {/if}
 
-{#if viewing !== null && extras?.covers.length && book && data}
-  <CoverViewer covers={extras.covers} at={viewing} title="{printed(data.name)} {book.label}" onclose={() => (viewing = null)} />
+{#if drawer && book && data}
+  <BookDetails
+    {book}
+    seriesName={data.name}
+    {cast}
+    {covers}
+    {coversAre}
+    {firsts}
+    bind:open={unfolded}
+    onread={open}
+    onmenu={(e) => bookMenu(e, book!)}
+    onrate={(n) => rateBook(book!, n)}
+    onfind={() => findOne(book!)}
+    onviewcover={(at) => (viewing = at)}
+    onretry={() => ((coversAre = "looking"), retried++)}
+    onback={() => cardOf(book!)?.focus()}
+    onclose={() => (shut = true)}
+  />
+{/if}
+
+{#if viewing !== null && covers.length && book && data}
+  <CoverViewer {covers} at={viewing} title="{printed(data.name)} {book.label}" onclose={() => (viewing = null)} />
 {/if}
 
 <style>
@@ -1480,7 +1505,7 @@
     position: relative;
     isolation: isolate;
     min-height: 100vh;
-    padding-bottom: 80px;
+    padding-bottom: calc(80px + var(--below));
   }
   /* The headline's panel (see LetterHeadline and InkPrint), as on collection pages. It grows with a
      name on several lines, and keeps a height of its own for a short one. The room at the top keeps
@@ -1734,6 +1759,8 @@
     content-visibility: auto;
     contain-intrinsic-size: auto 310px;
     overflow-clip-margin: 48px;
+    /* Clear of the top bar and of the details along the bottom, which may still be on their way in. */
+    scroll-margin: 84px 0 calc(max(var(--below), 152px) + 20px);
   }
   .art {
     position: relative;
@@ -2232,34 +2259,5 @@
     margin-left: 12px;
     vertical-align: -2px;
     color: var(--text-2);
-  }
-  /* The chosen book's details, the width of the page under its row, a notch pointing up at it. */
-  .drawer {
-    grid-column: 1 / -1;
-    position: relative;
-    margin-top: -8px;
-    padding: 30px 36px 32px;
-    background: rgba(0, 0, 0, 0.3);
-    border-top: 1px solid rgb(var(--fg) / 0.08);
-  }
-  .drawer::before {
-    content: "";
-    position: absolute;
-    top: -12px;
-    left: calc(var(--notch) - 12px);
-    border: 12px solid transparent;
-    border-top: 0;
-    border-bottom-color: rgba(0, 0, 0, 0.3);
-  }
-  :global(:root[data-theme="light"]) .drawer {
-    background: rgb(var(--fg) / 0.05);
-  }
-  :global(:root[data-theme="light"]) .drawer::before {
-    border-bottom-color: rgb(var(--fg) / 0.05);
-  }
-  .close {
-    position: absolute;
-    top: 14px;
-    right: 14px;
   }
 </style>

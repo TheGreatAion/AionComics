@@ -26,11 +26,15 @@ const cover = (n) => ({ small: `http://aion.localhost/cover/${books[n].id}?v=1`,
 const asked = [];
 const about = { name: "Alana", image: cover(0).small, deck: "A soldier from Landfall who deserts for love.", description: null, realName: null, aliases: [], origin: "Alien", publisher: "Image", issues: 60, first: null, more: true, creators: [], country: null, hometown: null, born: null, died: null, site: null };
 let queued = true;
+// The covers fail to come twice, and one of them has no small picture.
+let failing = 2;
+const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large };
 await c.intercept(async (cmd, args) => {
   if (!cmd.startsWith("cv_") && cmd !== "comic_meta") return null;
   asked.push({ cmd, at: Date.now(), whole: args.whole });
   if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
-  if (cmd === "cv_book_extras") return { ok: true, body: { covers: [cover(0), cover(1)], firsts: [{ name: "Alana", image: cover(0).small }] } };
+  if (cmd === "cv_book_covers") return failing-- > 0 ? { ok: false, body: "Couldn't reach Comic Vine." } : { ok: true, body: [cover(0), broken] };
+  if (cmd === "cv_book_firsts") { await wait(800); return { ok: true, body: [{ name: "Alana", image: cover(0).small }] }; }
   if (cmd === "cv_about") {
     if (args.whole) await wait(1500);
     return { ok: true, body: args.whole ? { ...about, more: false, first: { label: "Saga #1", date: "2012-03-14", comicId: null, seriesId: null } } : about };
@@ -41,14 +45,27 @@ const names = (re) => asked.filter((a) => re.test(a.cmd)).map((a) => a.cmd);
 
 // A book still waiting for its credits.
 await q(`window.__aionNav.nav.go({ name: "series", id: ${series.id} }); 1`);
-ok("covers and first appearances show", !!(await until(() => q(`document.querySelectorAll(".extra .covers img").length === 2 && !!document.querySelector(".extra .face")`))));
-const order = names(/details_now|book_extras/);
-ok("its credits are asked for before the rest", order.join() === "cv_details_now,cv_details_now,cv_book_extras", order.join());
+const more = `.bookbar .more`;
+const height = () => q(`document.querySelector(".bookbar").offsetHeight`);
+await until(() => q(`!!document.querySelector(".bookbar")`));
+ok("folded, the bar shows no covers", !(await q(`!!document.querySelector(".bookbar .covers")`)));
+const folded = await height();
+ok("covers that didn't come are asked for again", !!(await until(() => names(/book_covers/).length === 3)));
+await until(() => q(`!!document.querySelector("${more}")`));
+await q(`document.querySelector("${more}").click()`);
+ok("covers show without waiting for first appearances", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
+ok("then the first appearances", !!(await until(() => q(`!!document.querySelector(".bookbar .face")`))));
+ok("a cover without a small picture shows its large one", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .covers img")].every((i) => i.complete && i.naturalWidth > 0)`), 4000)));
+const order = names(/details_now|book_covers|book_firsts/);
+ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_firsts/.test(order.join()), order.join());
+await wait(500);
+ok("the bar grew, within the window", (await height()) > folded && (await height()) < (await q(`innerHeight * 0.7`)), `${folded} to ${await height()}`);
+ok("notices sit above it", (await q(`getComputedStyle(document.documentElement).getPropertyValue("--below").trim()`)) === `${await height()}px`);
 await c.check("V1 book details");
 
 // Other books' details come in: the first refresh is quick, the next waits, and nothing here blinks.
 await wait(4000);
-await q(`(() => { const e = document.querySelector(".extra .covers"); window.__gone = 0; new MutationObserver(() => { if (!e.isConnected) window.__gone++; }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
+await q(`(() => { const e = document.querySelector(".bookbar .covers"); window.__gone = 0; new MutationObserver(() => { if (!e.isConnected) window.__gone++; }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
 const tell = async () => { const t = Date.now(); await inv("plugin:event|emit", { event: "metadata-changed", payload: { comicId: books[1].id, left: 5 } }); return t; };
 const refreshed = async (since) => (await until(() => asked.find((a) => a.cmd === "comic_meta" && a.at >= since), 7000))?.at - since;
 const first = await refreshed(await tell());
@@ -59,7 +76,22 @@ await tell();
 const second = await refreshed(again);
 ok("more of them wait a few seconds", second > 2500 && second < 5000, `${second} ms`);
 await wait(1000);
-ok("the covers never left the screen", (await q(`window.__gone`)) === 0 && (await q(`document.querySelectorAll(".extra .covers img").length`)) === 2);
+ok("the covers never left the screen", (await q(`window.__gone`)) === 0 && (await q(`document.querySelectorAll(".bookbar .covers img").length`)) === 2);
+
+// Esc folds it, then closes it; another book opens folded.
+const key = (k) => q(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true })); 1`);
+await key("Escape");
+ok("Esc folds the bar", !!(await until(() => q(`!!document.querySelector(".bookbar:not(.open)")`), 2000)));
+await key("Escape");
+ok("Esc again closes it", !!(await until(() => q(`!document.querySelector(".bookbar")`), 2000)) && (await q(`document.documentElement.style.getPropertyValue("--below")`)) === "");
+// By keyboard: from the cover to its details and back.
+await q(`document.querySelector('[data-book="${books[0].id}"]').click()`);
+await until(() => q(`!!document.querySelector(".bookbar")`));
+await q(`document.querySelector('[data-book="${books[0].id}"]').focus()`);
+await q(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); 1`);
+ok("Tab goes from the cover to its details", await q(`!!document.activeElement.closest(".bookbar")`));
+await q(`document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })); 1`);
+ok("and Shift+Tab back", await q(`document.activeElement.dataset.book === "${books[0].id}"`));
 
 // A character's page.
 await q(`window.__aionNav.nav.go({ name: "people", kind: "character", value: "Alana" }); 1`);

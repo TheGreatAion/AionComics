@@ -1,10 +1,11 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { modal } from "$lib/modal";
+  import { otherSize, type CvCover } from "$lib/api";
 
   // An issue's covers, one at a time and big, with all of them in a row under it: ← and → or a
   // click on one move between them, Esc or a click beside it closes.
-  let { covers, at = 0, title, onclose }: { covers: { small: string; large: string }[]; at?: number; title: string; onclose: () => void } = $props();
+  let { covers, at = 0, title, onclose }: { covers: CvCover[]; at?: number; title: string; onclose: () => void } = $props();
   let k = $state(0);
   $effect.pre(() => {
     k = at;
@@ -28,13 +29,13 @@
   <button class="ico close" title="Close (Esc)" aria-label="Close" onclick={onclose}><Icon name="close" size={18} /></button>
   <div class="stage">
     <button class="ico turn" title="Previous" aria-label="Previous cover" onclick={() => go(-1)}><Icon name="arrowLeft" size={22} /></button>
-    <img class="big" src={covers[k].large} alt="Cover {k + 1}" />
+    <img class="big" src={covers[k].large} alt="Cover {k + 1}" onerror={(e) => otherSize(e, covers[k].small)} />
     <button class="ico turn" title="Next" aria-label="Next cover" onclick={() => go(1)}><Icon name="arrowRight" size={22} /></button>
   </div>
   <div class="cap fine">{title} · cover {k + 1} of {covers.length}</div>
   <div class="strip">
     {#each covers as c, i (c.small)}
-      <button class:on={i === k} onclick={() => (k = i)} aria-label="Cover {i + 1}"><img src={c.small} alt="" loading="lazy" /></button>
+      <button class:on={i === k} onclick={() => (k = i)} aria-label="Cover {i + 1}"><img src={c.small} alt="" loading="lazy" onerror={(e) => otherSize(e, c.large)} /></button>
     {/each}
   </div>
 </div>

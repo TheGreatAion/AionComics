@@ -17,7 +17,7 @@ await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") })
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
 const refused = [];
 await c.intercept((cmd) => {
-  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_extras", "cv_other_count", "cv_book_query"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
+  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_covers", "cv_book_firsts", "cv_other_count", "cv_book_query"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 });
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
