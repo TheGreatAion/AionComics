@@ -882,7 +882,8 @@
   // From Comic Vine, for a book matched to an issue: its other covers, and its characters'
   // pictures. Asked for once the details have been open a moment. A book just matched may
   // still be waiting for its credits and characters: those come first, ahead of the other books'.
-  // Covers that don't come are asked for again by themselves, a few times.
+  // Covers that don't come are asked for again by themselves, a few times. Credits still missing
+  // after that are filled in from Metron, with a key for it.
   const AGAIN = [3000, 12_000, 45_000];
   let covers = $state.raw<CvCover[]>([]);
   let coversAre = $state<"looking" | "failed" | "done">("done");
@@ -922,6 +923,12 @@
         t = window.setTimeout(ask, AGAIN[tries], tries + 1);
         return;
       } else coversAre = untrack(() => covers.length) ? "done" : "failed";
+      if (!remote && (await api.metronFill(id).catch(() => false))) {
+        // As above: this runs again, with the credits in.
+        lib.version++;
+        return;
+      }
+      if (left) return;
       const who = await api.cvBookFaces(id).catch(() => null);
       if (who && !left) faces = who;
     };

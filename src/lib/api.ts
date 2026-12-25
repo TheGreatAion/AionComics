@@ -421,6 +421,8 @@ export interface ComicMeta {
   edited: MetaField[];
   /** Fields that came from AionComics' Comic Vine lookup. */
   fromCv: MetaField[];
+  /** Credits that came from Metron, where Comic Vine had none. */
+  fromMetron: MetaField[];
 }
 
 export interface CvVolume {
@@ -476,10 +478,11 @@ export interface CvAbout {
   site: string | null;
 }
 
-/** One of a book's covers on Comic Vine, in two sizes. Now and then one of the sizes is missing there. */
+/** One of a book's covers, in two sizes, and what it's called when that's known. Now and then one of the sizes is missing. */
 export interface CvCover {
   small: string;
   large: string;
+  name?: string | null;
 }
 
 /** For a picture that didn't load: tries its other size, once. */
@@ -899,9 +902,15 @@ export const api = {
   cvAbout: (kind: "character" | "creator", name: string, whole = true) => call<CvAbout | null>("cv_about", { kind, name, whole }),
   /** A book's credits and characters, ahead of the others still waiting for theirs. Whether they came. */
   cvDetailsNow: (id: number) => call<boolean>("cv_details_now", { id }),
-  /** A book's covers, when there are others than its main one. */
+  /** A book's covers, when there are others than its main one: Comic Vine's, or Metron's when it has none. */
   cvBookCovers: (id: number) => call<CvCover[]>("cv_book_covers", { id }),
   cvBookFaces: (id: number) => call<CvFace[]>("cv_book_faces", { id }),
+  /** Credits Comic Vine doesn't have for a book, from Metron. Whether any came. */
+  metronFill: (id: number) => call<boolean>("metron_fill", { id }),
+  /** `refused`: Metron turned the saved key down. */
+  metronStatus: () => call<{ hasKey: boolean; refused: boolean }>("metron_status"),
+  metronOpenSite: () => call<void>("metron_open_site"),
+  metronSetKey: (key: string) => call<void>("metron_set_key", { key }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),
   cvApply: (seriesId: number, volumeId: string, pairs: { comicId: number; issueId: string | null }[]) =>

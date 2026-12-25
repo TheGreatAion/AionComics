@@ -70,6 +70,7 @@
   const dirty = $derived(Object.keys(changed).length > 0);
   const edited = (k: MetaField) => !!meta?.edited.includes(k) && !reverting.has(k);
   const fromCv = (k: MetaField) => !edited(k) && !!meta?.fromCv.includes(k);
+  const fromMetron = (k: MetaField) => !edited(k) && !!meta?.fromMetron?.includes(k);
 
   function revert(k: MetaField) {
     reverting = new Set([...reverting, k]);
@@ -133,6 +134,8 @@
               <button type="button" class="undo" title="Undo this edit" aria-label="Undo this edit" onclick={() => revert(f.key)}>
                 <Icon name="undo" size={12} />
               </button>
+            {:else if fromMetron(f.key)}
+              <span class="src" title="From Metron"><Icon name="fetch" size={11} /></span>
             {:else if fromCv(f.key)}
               <span class="src" title="From Comic Vine"><Icon name="fetch" size={11} /></span>
             {/if}

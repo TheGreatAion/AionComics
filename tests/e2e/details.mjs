@@ -10,7 +10,7 @@ const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? 
 const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
 const q = (js) => c.ev(js);
 async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(50); } return null; }
-setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 90e3).unref();
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 110e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`), 30000);
 await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
@@ -28,12 +28,23 @@ const about = { name: "Alana", image: cover(0).small, deck: "A soldier from Land
 let queued = true;
 // The covers fail to come twice, and one of them has no small picture.
 let failing = 2;
-const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large };
+const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large, name: "Cover B Jock Variant" };
 // The first book's credits and characters.
 const meta = await inv("comic_meta", { id: books[0].id });
 meta.fields = { ...meta.fields, writer: "Brian K. Vaughan", penciller: "Fiona Staples", cover_artist: "Fiona Staples", characters: "Marko\nAlana\nThe Will" };
+// Metron knows its colorist. Its key is turned down the first time.
+let missing = true;
+const keys = [];
 await c.intercept(async (cmd, args) => {
-  if (!cmd.startsWith("cv_") && cmd !== "comic_meta") return null;
+  if (cmd === "metron_set_key") return keys.push(args.key) === 1 ? { ok: false, body: "Metron didn't accept the key." } : { ok: true, body: null };
+  if (cmd === "metron_status") return { ok: true, body: { hasKey: keys.length > 1, refused: false } };
+  if (cmd === "metron_fill") {
+    asked.push({ cmd, at: Date.now() });
+    const came = missing && args.id === books[0].id;
+    if (came) { missing = false; meta.fields.colorist = "Dave Stewart"; meta.fromMetron = ["colorist"]; }
+    return { ok: true, body: came };
+  }
+  if ((!cmd.startsWith("cv_") && cmd !== "comic_meta") || cmd === "cv_status") return null;
   asked.push({ cmd, at: Date.now(), whole: args.whole });
   if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
   if (cmd === "cv_book_covers") return failing-- > 0 ? { ok: false, body: "Couldn't reach Comic Vine." } : { ok: true, body: [cover(0), broken] };
@@ -54,14 +65,16 @@ const height = () => q(`document.querySelector(".bookbar").offsetHeight`);
 await until(() => q(`!!document.querySelector(".bookbar")`));
 ok("folded, the bar shows no covers", !(await q(`!!document.querySelector(".bookbar .covers")`)));
 const folded = await height();
-ok("covers that didn't come are asked for again", !!(await until(() => names(/book_covers/).length === 3)));
+ok("covers that didn't come are asked for again", !!(await until(() => names(/book_covers/).length >= 3)));
 await until(() => q(`!!document.querySelector("${more}")`));
 await q(`document.querySelector("${more}").click()`);
 ok("covers show without waiting for the characters", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
 ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 3`))));
 ok("whoever first appears in it comes first, and is marked", await q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`));
 const jobs = await q(`[...document.querySelectorAll(".bookbar .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
-ok("credits are listed by job", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples", jobs);
+ok("credits are listed by job, with the one Metron had", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples; colors: Dave Stewart", jobs);
+ok("Metron is asked after Comic Vine, and what it adds isn't asked for again", /^cv_book_covers,.*cv_book_covers,metron_fill,cv_book_covers,metron_fill,cv_book_faces$/.test(names(/book_covers|metron|faces/).join()), names(/book_covers|metron|faces/).join());
+ok("a cover with a name says it", (await q(`document.querySelectorAll(".bookbar .covers button")[1].title`)) === "Cover B Jock Variant");
 ok("a cover without a small picture shows its large one", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .covers img")].every((i) => i.complete && i.naturalWidth > 0)`), 4000)));
 const order = names(/details_now|book_covers|book_faces/);
 ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_faces/.test(order.join()), order.join());
@@ -106,6 +119,19 @@ const line = `document.querySelector(".page header .deck")?.innerText ?? ""`;
 ok("what's known shows first", /deserts for love/.test((await until(() => q(line), 1200)) ?? "") && !(await q(`/Saga #1/.test(document.querySelector(".page header").innerText)`)));
 ok("then where they first appeared", !!(await until(() => q(`/Saga #1/.test(document.querySelector(".page header").innerText)`), 4000)));
 await c.check("V2 character");
+
+// The Metron key in Settings.
+await q(`window.__aionNav.nav.go({ name: "settings" }); 1`);
+await until(() => q(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Comic Vine")`));
+await q(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Comic Vine").click()`);
+const field = `document.querySelector('input[aria-label="Metron key"]')`;
+await until(() => q(`!!${field}?.offsetParent`));
+const save = async (k) => { await q(`(() => { const i = ${field}; i.value = "${k}"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`); await wait(100); await q(`document.querySelector('[aria-label="Save Metron key"]').click()`); };
+await save("wrong");
+ok("a Metron key that's turned down says so", !!(await until(() => q(`/Metron didn't accept the key/.test(document.querySelector("section.shown").innerText)`), 3000)));
+await c.check("V3 Metron key");
+await save("right");
+ok("one that's taken is saved, and can be removed", !!(await until(() => q(`!!document.querySelector('[aria-label="Remove Metron key"]') && /saved/.test(${field}.placeholder)`), 3000)) && keys.join() === "wrong,right", keys.join());
 console.log(fails ? `${fails} FAILED` : "all passed", "· errors:", c.errors.length, c.errors.slice(0, 2));
 c.ws.close();
 process.exit(0);

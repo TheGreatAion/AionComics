@@ -1,4 +1,4 @@
-//! Book details: what's stored, your edits, and Comic Vine.
+//! Book details: what's stored, your edits, Comic Vine, and Metron for what it leaves out.
 
 use crate::*;
 
@@ -48,7 +48,7 @@ pub(crate) async fn cv_set_key(state: State<'_, Shared>, key: String) -> CmdResu
             let probe = cv::Client::new(&std::env::temp_dir(), Some(key.clone()));
             probe.get("search", &[("resources", "volume".into()), ("query", "batman".into()), ("limit", "1".into())], std::time::Duration::ZERO, cv::Ask::Now)?;
         }
-        secrets::set_key(&state.data_dir, &key)?;
+        secrets::set_key(&state.data_dir, secrets::COMIC_VINE, &key)?;
         state.comicvine.set_key(Some(key));
         Ok(())
     })
@@ -118,7 +118,8 @@ pub(crate) async fn cv_details_now(state: State<'_, Shared>, id: i64) -> CmdResu
         .map_err(err)
 }
 
-/// A book's covers from Comic Vine, when there are others than its main one.
+/// A book's covers, when there are others than its main one: Comic Vine's, or Metron's when Comic
+/// Vine has no others.
 #[tauri::command]
 pub(crate) async fn cv_book_covers(state: State<'_, Shared>, id: i64) -> CmdResult<Vec<cvextra::Cover>> {
     let state = state.inner().clone();
@@ -126,7 +127,54 @@ pub(crate) async fn cv_book_covers(state: State<'_, Shared>, id: i64) -> CmdResu
         if !state.comicvine.has_key() || id < 0 {
             return Ok(Vec::new());
         }
-        cvextra::book_covers(&state.comicvine, &db::open(&state.db_path)?, id)
+        let conn = db::open(&state.db_path)?;
+        let covers = cvextra::book_covers(&state.comicvine, &conn, id)?;
+        if covers.len() > 1 {
+            return Ok(covers);
+        }
+        metron::book_covers(&state.metron, &conn, id, covers.into_iter().next())
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// Fill in the credits Comic Vine doesn't have for a book, from Metron. Returns whether any came.
+#[tauri::command]
+pub(crate) async fn metron_fill(state: State<'_, Shared>, id: i64) -> CmdResult<bool> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || metron::fill(&state.metron, &db::open(&state.db_path)?, id, scan::now()))
+        .await
+        .map_err(err)?
+        .map_err(err)
+}
+
+#[tauri::command]
+pub(crate) fn metron_status(state: State<Shared>) -> metron::Status {
+    state.metron.status()
+}
+
+/// Open Metron's site, where a free key is had, in the default browser.
+#[tauri::command]
+pub(crate) fn metron_open_site() -> CmdResult<()> {
+    std::process::Command::new("explorer").arg("https://metron.cloud/").spawn().map_err(err)?;
+    Ok(())
+}
+
+/// Save a Metron key after checking Metron accepts it. An empty key removes it.
+#[tauri::command]
+pub(crate) async fn metron_set_key(state: State<'_, Shared>, key: String) -> CmdResult<()> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<()> {
+        let key = key.trim().to_string();
+        if !key.is_empty() {
+            let probe = metron::Client::new(&std::env::temp_dir());
+            probe.set_key(Some(key.clone()));
+            probe.check()?;
+        }
+        secrets::set_key(&state.data_dir, secrets::METRON, &key)?;
+        state.metron.set_key(Some(key));
+        Ok(())
     })
     .await
     .map_err(err)?

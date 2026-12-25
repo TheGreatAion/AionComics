@@ -179,7 +179,8 @@ fn to_1_4(conn: &Connection) -> Result<()> {
         }
     }
     conn.execute_batch(
-        // Comic Vine data ('cv') and hand edits ('user') for a book: a JSON object of field -> value.
+        // Comic Vine data ('cv'), Metron's credits ('metron') and hand edits ('user') for a book: a
+        // JSON object of field -> value.
         // A hand edit of "" means the field was cleared on purpose.
         "CREATE TABLE IF NOT EXISTS meta_layer(
            comic_id INTEGER NOT NULL,
@@ -2074,8 +2075,52 @@ pub fn write_layer(conn: &Connection, id: i64, source: &str, data: &Meta, now: i
     Ok(())
 }
 
+/// The layer Metron's credits are kept in, with the Comic Vine number they're for.
+pub const METRON: &str = "metron";
+
+/// The fields Metron may fill in.
+const CREDIT_FIELDS: [&str; 6] = ["writer", "penciller", "inker", "colorist", "letterer", "cover_artist"];
+
+fn blank(v: Option<&serde_json::Value>) -> bool {
+    v.and_then(|v| v.as_str()).is_none_or(|s| s.trim().is_empty())
+}
+
+/// A book's credits in effect, without the empty ones.
+pub fn credits(conn: &Connection, id: i64) -> Result<Meta> {
+    let mut m = comic_meta(conn, id)?.fields;
+    m.retain(|k, v| CREDIT_FIELDS.contains(&k.as_str()) && !blank(Some(v)));
+    Ok(m)
+}
+
+/// What a book's details are before Metron's credits and hand edits: the details inside the file,
+/// what the import (`base`) had over them, then Comic Vine's.
+fn beneath(conn: &Connection, id: i64, base: &str) -> Result<Meta> {
+    let mut m = read_layer(conn, id, "file")?;
+    // The details inside the file fill whatever the import left empty.
+    let imported: Meta = serde_json::from_str(base).unwrap_or_default();
+    for (k, v) in imported {
+        if v.as_str().is_none_or(|s| !s.trim().is_empty()) {
+            m.insert(k, v);
+        }
+    }
+    m.extend(read_layer(conn, id, "cv")?);
+    Ok(m)
+}
+
+/// Metron's credits for the fields still empty in `m`, as long as they're for the Comic Vine issue
+/// the book is matched to.
+fn from_metron(conn: &Connection, id: i64, m: &Meta) -> Result<Meta> {
+    let mut metron = read_layer(conn, id, METRON)?;
+    if metron.get("cv_id") != m.get("cv_id") {
+        return Ok(Meta::new());
+    }
+    metron.retain(|k, v| CREDIT_FIELDS.contains(&k.as_str()) && !blank(Some(v)) && blank(m.get(k)));
+    Ok(metron)
+}
+
 /// Recompute the metadata in effect for some books (or every book that has a layer):
-/// the file's own ComicInfo.xml, what the scan imported over it, then Comic Vine, then hand edits.
+/// the file's own ComicInfo.xml, what the scan imported over it, then Comic Vine, then Metron where
+/// a credit is still missing, then hand edits.
 pub fn apply_meta(conn: &Connection, only: Option<&[i64]>) -> Result<usize> {
     let ids: Vec<i64> = match only {
         Some(ids) => ids.to_vec(),
@@ -2118,23 +2163,13 @@ pub fn apply_meta(conn: &Connection, only: Option<&[i64]>) -> Result<usize> {
                 snap
             }
         };
-        // The details inside the file fill whatever the import left empty.
-        let mut m = read_layer(conn, id, "file")?;
-        let imported: Meta = serde_json::from_str(&base).unwrap_or_default();
-        for (k, v) in imported {
-            if v.as_str().is_none_or(|s| !s.trim().is_empty()) {
-                m.insert(k, v);
-            }
-        }
+        let mut m = beneath(conn, id, &base)?;
         let base_label = m.get("label").and_then(|v| v.as_str()).map(str::to_string).unwrap_or(label);
         let cv = read_layer(conn, id, "cv")?;
         let user = read_layer(conn, id, "user")?;
         let numbered = cv.contains_key("number") || user.contains_key("number");
-        for layer in [cv, user] {
-            for (k, v) in layer {
-                m.insert(k, v);
-            }
-        }
+        m.extend(from_metron(conn, id, &m)?);
+        m.extend(user);
         let text = |k: &str| m.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         // A number from Comic Vine or a hand edit relabels the book in the style of its format
         // ("#5", "Ch. 5", "Vol. 5"). A book already called a volume stays one.
@@ -2185,6 +2220,8 @@ pub struct ComicMeta {
     pub edited: Vec<String>,
     /// Fields that came from AionComics' own Comic Vine lookup.
     pub from_cv: Vec<String>,
+    /// Credits that came from Metron, where Comic Vine had none.
+    pub from_metron: Vec<String>,
 }
 
 pub fn comic_meta(conn: &Connection, id: i64) -> Result<ComicMeta> {
@@ -2204,6 +2241,10 @@ pub fn comic_meta(conn: &Connection, id: i64) -> Result<ComicMeta> {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, m))
         },
     )?;
+    let user = read_layer(conn, id, "user")?;
+    let base: Option<String> = conn.query_row("SELECT meta_base FROM comics WHERE id=?1", [id], |r| r.get(0))?;
+    let mut from_metron = from_metron(conn, id, &beneath(conn, id, &base.unwrap_or_default())?)?;
+    from_metron.retain(|k, _| !user.contains_key(k));
     Ok(ComicMeta {
         id,
         series_id,
@@ -2212,8 +2253,9 @@ pub fn comic_meta(conn: &Connection, id: i64) -> Result<ComicMeta> {
         is_manga,
         file_name,
         fields,
-        edited: read_layer(conn, id, "user")?.keys().cloned().collect(),
+        edited: user.keys().cloned().collect(),
         from_cv: read_layer(conn, id, "cv")?.keys().cloned().collect(),
+        from_metron: from_metron.keys().cloned().collect(),
     })
 }
 
