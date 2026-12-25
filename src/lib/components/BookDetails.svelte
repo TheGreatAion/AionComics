@@ -200,6 +200,40 @@
     if (duration && from && from !== to) untrack(() => bar)?.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration, easing: "cubic-bezier(0.2, 0.7, 0, 1)" });
   });
 
+  // The wheel over the bar: down unfolds it and then scrolls through it, up from its top folds it again.
+  let pushed = 0;
+  let pushedAt = 0;
+  let turnedAt = 0;
+  function onwheel(e: WheelEvent) {
+    // Ctrl + the wheel sizes the covers.
+    if (e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const now = performance.now();
+    // The rest of the flick that folded or unfolded it moves nothing else.
+    if (now - turnedAt < 350) return e.preventDefault();
+    const inner = bar?.querySelector<HTMLElement>(".in");
+    if (!inner || (!open && (!more || e.deltaY < 0))) return;
+    if (open && (inner.scrollTop > 0 || e.deltaY > 0)) {
+      // The page behind stays put when there's nothing to scroll here.
+      if (inner.scrollHeight <= inner.clientHeight + 1) e.preventDefault();
+      // Scrolling back up stops at the top: folding takes another turn of the wheel.
+      pushed = 0;
+      pushedAt = now;
+      return;
+    }
+    e.preventDefault();
+    if (now - pushedAt < 250 && !pushed && open) {
+      pushedAt = now;
+      return;
+    }
+    // A touchpad sends many small turns, a mouse one of about 100.
+    pushed = now - pushedAt < 400 ? pushed + Math.abs(e.deltaY) : Math.abs(e.deltaY);
+    pushedAt = now;
+    if (pushed < 60) return;
+    pushed = 0;
+    turnedAt = now;
+    open = !open;
+  }
+
   // The bar is moved out of the page: when the side panel slides, the page glides over as a whole,
   // and would take along anything fixed to the window's bottom.
   function outside(node: HTMLElement) {
@@ -230,6 +264,7 @@
     bind:clientWidth={width}
     {@attach outside}
     onkeydown={onkey}
+    {onwheel}
     transition:fly={{ y: 150, duration: motionMs(200, 320), easing: cubicOut }}
   >
     <div class="done" aria-hidden="true"><i style:clip-path="inset(0 {100 - progress}% 0 0)"></i></div>

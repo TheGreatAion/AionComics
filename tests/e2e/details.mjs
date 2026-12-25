@@ -10,7 +10,7 @@ const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? 
 const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
 const q = (js) => c.ev(js);
 async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(50); } return null; }
-setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 110e3).unref();
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 125e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`), 30000);
 await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
@@ -106,6 +106,32 @@ await key("Escape");
 ok("Esc folds the bar", !!(await until(() => q(`!!document.querySelector(".bookbar:not(.open)")`), 2000)));
 await key("Escape");
 ok("Esc again closes it", !!(await until(() => q(`!document.querySelector(".bookbar")`), 2000)) && (await q(`document.documentElement.style.getPropertyValue("--below")`)) === "");
+// The wheel over the bar, in a window too short for all of it.
+await c.size(1400, 520);
+await q(`document.querySelector('[data-book="${books[0].id}"]').click()`);
+await until(() => q(`!!document.querySelector("${more}")`));
+await wait(500);
+const wheel = async (deltaY) => {
+  const [x, y] = await q(`(() => { const r = document.querySelector(".bookbar").getBoundingClientRect(); return [r.left + r.width / 2, r.top + 30]; })()`);
+  await c.send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+  await wait(600);
+};
+const at = () => q(`(() => { const i = document.querySelector(".bookbar .in"); return { open: !!document.querySelector(".bookbar.open"), top: Math.round(i.scrollTop), page: Math.round(scrollY) }; })()`);
+const start = await at();
+await wheel(100);
+const unfolded = await at();
+ok("the wheel over the bar unfolds it, the page staying put", !start.open && unfolded.open && unfolded.top === 0 && unfolded.page === start.page, JSON.stringify([start, unfolded]));
+await wheel(100);
+const further = await at();
+ok("then scrolls through it", further.open && further.top > 0 && further.page === start.page, JSON.stringify(further));
+await wheel(-600);
+const back = await at();
+await wheel(-100);
+const refolded = await at();
+ok("and folds it from its top", back.open && back.top === 0 && !refolded.open && refolded.page === start.page, JSON.stringify([back, refolded]));
+await c.size(1400, 900);
+await key("Escape");
+await until(() => q(`!document.querySelector(".bookbar")`), 2000);
 // By keyboard: from the cover to its details and back.
 await q(`document.querySelector('[data-book="${books[0].id}"]').click()`);
 await until(() => q(`!!document.querySelector(".bookbar")`));
