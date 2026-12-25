@@ -143,7 +143,9 @@ const FOCUS = `(() => {
   const s = getComputedStyle(e), r = e.getBoundingClientRect();
   const cls = [...e.classList].filter((k) => !k.startsWith("svelte-")).join(".");
   const t = (e.getAttribute("aria-label") || e.innerText || e.title || e.placeholder || "").trim().replace(/\\s+/g, " ").slice(0, 30);
-  const ring = (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none";
+  // A window button wears its outline on the circle inside it.
+  const c = getComputedStyle(e, "::before");
+  const ring = (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none" || (c.content !== "none" && c.outlineStyle !== "none" && parseFloat(c.outlineWidth) > 0 && parseFloat(c.width) > 0);
   const typing = ["INPUT", "TEXTAREA"].includes(e.tagName) || e.isContentEditable;
   const onScreen = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
   return { at: e.tagName.toLowerCase() + (cls ? "." + cls : "") + (t ? ' "' + t + '"' : ""), ring, typing, onScreen, outline: s.outlineWidth + " " + s.outlineStyle, dialog: !!e.closest("[role=dialog]"), behind: !!e.closest(".shell") };

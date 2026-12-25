@@ -198,7 +198,7 @@
     position: absolute;
     top: 0;
     right: 0;
-    height: 40px;
+    height: 100%;
     display: flex;
   }
   /* Tucked in beside the name, closer than the bar's other gaps. */
