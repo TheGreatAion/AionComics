@@ -2228,6 +2228,43 @@ mod tests {
     }
 
     #[test]
+    fn a_book_with_details_from_its_file_gets_pictures_alone() {
+        let (conn, _) = library("filed");
+        let (client, seen) = stand_in("filed", Duration::from_millis(5), Duration::ZERO, |url| {
+            let list = |from: usize, to: usize| -> Vec<Value> {
+                let pic = |i: usize| json!({ "medium_url": format!("https://x/a/uploads/scale_medium/{i}.jpg") });
+                (from..=to).map(|i| json!({ "id": i, "name": format!("Character {i}"), "image": pic(i), "first_appeared_in_issue": { "id": 9 } })).collect()
+            };
+            match url.split(['/', '?']).nth(1) {
+                Some("issue") => {
+                    let mut a = issue_answer(130);
+                    a["results"]["team_credits"] = json!([{ "id": 5, "name": "Justice League" }]);
+                    a
+                }
+                Some("teams") => json!({ "results": [{ "id": 5, "name": "Justice League", "image": { "medium_url": "https://x/a/uploads/scale_medium/t.jpg" } }] }),
+                // As Comic Vine does: a hundred at most, the ones asked for.
+                _ if url.contains("130") => json!({ "results": list(101, 130) }),
+                _ => json!({ "results": list(1, 100) }),
+            }
+        });
+        let before = || conn.query_row("SELECT COUNT(*), (SELECT COALESCE(characters, '') FROM comics WHERE id=2) FROM meta_layer WHERE comic_id=2", [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).unwrap();
+        // Not matched: nothing to ask.
+        conn.execute("UPDATE comics SET cv_id=NULL WHERE id=2", []).unwrap();
+        assert!(crate::cvextra::book_faces(&client, &conn, 2).unwrap().is_empty() && seen.lock().unwrap().is_empty());
+        conn.execute("UPDATE comics SET cv_id='1002', characters='Character 1' WHERE id=2", []).unwrap();
+        let was = before();
+        let faces = crate::cvextra::book_faces(&client, &conn, 2).unwrap();
+        assert_eq!((faces.len(), faces.iter().all(|f| f.image.is_some())), (130, true));
+        let teams = crate::cvextra::book_teams(&client, &conn, 2).unwrap();
+        assert_eq!((teams.len(), teams[0].name.as_str(), teams[0].image.is_some(), teams[0].debut), (1, "Justice League", true, false));
+        // The issue, two lots of characters, and the teams; and all of it kept.
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        crate::cvextra::book_faces(&client, &conn, 2).unwrap();
+        crate::cvextra::book_teams(&client, &conn, 2).unwrap();
+        assert_eq!((seen.lock().unwrap().len(), before()), (4, was));
+    }
+
+    #[test]
     fn an_issue_without_other_covers_is_asked_about_again_after_a_week() {
         let (conn, _) = library("coverless");
         let count = Mutex::new(0);

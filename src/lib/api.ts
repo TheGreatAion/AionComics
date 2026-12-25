@@ -905,6 +905,8 @@ export const api = {
   /** A book's covers, when there are others than its main one: Comic Vine's, or Metron's when it has none. */
   cvBookCovers: (id: number) => call<CvCover[]>("cv_book_covers", { id }),
   cvBookFaces: (id: number) => call<CvFace[]>("cv_book_faces", { id }),
+  /** The teams in a book with their pictures. */
+  cvBookTeams: (id: number) => call<CvFace[]>("cv_book_teams", { id }),
   /** Credits Comic Vine doesn't have for a book, from Metron. Whether any came. */
   metronFill: (id: number) => call<boolean>("metron_fill", { id }),
   /** `refused`: Metron turned the saved key down. */

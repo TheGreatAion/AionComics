@@ -91,7 +91,7 @@ answer = (cmd, args) => {
   // Comic Vine's plan is for the whole series; the matcher keeps the picked two.
   if (cmd === "cv_plan") return { ok: true, body: { issues: vols, proposals: kb.map((b, i) => ({ comicId: b.id, label: b.label, section: "", issueId: vols[i].id, confidence: "sure" })) } };
   if (cmd === "cv_apply_books") { applied = args; return { ok: true, body: args.pairs.length }; }
-  if (cmd.startsWith("cv_") && cmd !== "cv_status" && cmd !== "cv_after_adding" && cmd !== "cv_book_covers" && cmd !== "cv_book_faces") { refused.push(cmd); return { ok: false, body: "refused in test" }; }
+  if (cmd.startsWith("cv_") && cmd !== "cv_status" && cmd !== "cv_after_adding" && cmd !== "cv_book_covers" && cmd !== "cv_book_faces" && cmd !== "cv_book_teams") { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 };
 await c.clickText('[role="menu"] [role="menuitem"]', "Find on Comic Vine");
@@ -140,7 +140,7 @@ answer = (cmd, args) => {
       : { comicId: b.id, label: b.label, kind: "volume", fileName: "Saga vol. 01 - Book One (2012).cbz", query: "Saga Book One", volume: null, issue: null, confidence: "none" }) };
   }
   if (cmd === "cv_apply_others") { appliedOthers = args.pairs; return { ok: true, body: args.pairs.length }; }
-  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_covers", "cv_book_faces", "cv_other_count", "cv_book_query"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
+  if (cmd.startsWith("cv_") && !["cv_status", "cv_after_adding", "cv_book_covers", "cv_book_faces", "cv_book_teams", "cv_other_count", "cv_book_query"].includes(cmd)) { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 };
 const otherCount = await inv("cv_other_count", { seriesId: series.id });
