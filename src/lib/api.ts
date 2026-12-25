@@ -783,6 +783,8 @@ export type FileLogEntry = {
 
 export type MissingBook = { id: number; label: string; series: string; relPath: string; since: number; until: number; reason: "gone" | "deleted" };
 
+/** Square, rounded with the light around it, or maximized (see edge.rs). */
+export type WindowShape = "plain" | "round" | "full";
 export type DriveStatus = { answers: boolean; drive: Drive | null; sameDrive: boolean; elsewhere: Drive | null; folderGone: boolean };
 
 /** The kinds of file that are comics, for file pickers. */
@@ -981,6 +983,7 @@ export const api = {
   reveal: (id: number) => call<void>("reveal", { id }),
   /** The light round the window is drawn outside the page (see edge.rs); it follows the theme. */
   setEdge: (light: boolean) => call<void>("set_edge", { light }),
+  windowShape: () => call<WindowShape>("window_shape"),
   remoteStatus: () => call<RemoteStatus>("remote_status"),
   setRemote: (on: boolean, address: string) => call<RemoteStatus>("set_remote", { on, address }),
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
