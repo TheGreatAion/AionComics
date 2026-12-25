@@ -440,12 +440,12 @@
 {/snippet}
 
 <!-- An online source of book details: what it adds, where its key comes from, and the key. -->
-{#snippet source(name: string, adds: string, site: string, open: () => void, box: KeyBox, saved: boolean, problem: string, save: (key: string) => void, more?: Snippet)}
+{#snippet source(name: string, adds: string, site: string, open: () => void, box: KeyBox, saved: boolean, problem: string, save: (key: string) => void, more?: Snippet, license?: () => void)}
   <form class="row source" onsubmit={(e) => (e.preventDefault(), box.typed.trim() && save(box.typed))}>
     <div class="lbl">
       {name}
       <small>{adds}</small>
-      <small class="fine">Free key at <button type="button" class="url" title="Open in your browser" onclick={open}>{site}</button></small>
+      <small class="fine">Free key at <button type="button" class="url" title="Open in your browser" onclick={open}>{site}</button>{#if license}{" · Data "}<button type="button" class="url" title="Open in your browser" onclick={license}>CC BY-SA 4.0</button>, adapted{/if}</small>
       {@render more?.()}
       {#if box.error || problem}<p class="err" role="alert"><Icon name="alert" size={14} />{box.error || problem}</p>{/if}
     </div>
@@ -803,7 +803,7 @@
               {@render toggle(s.options.readFileDetails, () => setOption("readFileDetails", !s!.options.readFileDetails), "Read details stored in the files")}
             </div>
             {@render source("Comic Vine", "Stories, credits, characters, story arcs and covers, for comics and manga", "comicvine.gamespot.com/api", () => api.cvOpenSite(), cvBox, !!cv?.hasKey, "", saveCvKey, matched)}
-            {@render source("Metron", "Missing credits and alternate covers, for comics already matched on Comic Vine", "metron.cloud", () => api.metronOpenSite(), metronBox, !!metron?.hasKey, metron?.refused ? "Metron didn't accept the saved key. Paste a new one." : "", saveMetronKey)}
+            {@render source("Metron", "Missing credits and alternate covers, for comics already matched on Comic Vine", "metron.cloud", () => api.metronOpenSite(), metronBox, !!metron?.hasKey, metron?.refused ? "Metron didn't accept the saved key. Paste a new one." : "", saveMetronKey, undefined, () => api.metronOpenLicense())}
           </section>
 
           <!-- Reading progress, bookmarks, panel edits and metadata, copied once a day. -->

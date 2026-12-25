@@ -191,7 +191,7 @@ A book's name and number come from its file and folders to start with. More deta
 2. **Comic Vine**, fetched by AionComics. On a series page, *Find on Comic Vine…* in the ⋯ menu searches for the series (best guess first, ranked by name, start year, issue count and publisher), proposes an issue for each book by number and year, and lets you correct any pair before saving. A single book can be matched on its own from its right-click menu. Credits, characters, teams and locations then fill in by themselves in the background. Comic Vine asks apps to stay under about 200 requests an hour per kind of request, so this is throttled (one request a second at most), cached on disk, and picks up again after a restart. Add your own free API key in *Settings › Book details*.
 3. **Your own edits**: right-click any book → *Edit details…*. Edits always win; ↺ next to an edited field brings back the value underneath.
 
-**Metron** fills only what's still blank on a comic matched on Comic Vine: missing credits, and alternate covers when Comic Vine lists none. Add your own free key in *Settings › Book details*. Its data comes from [Metron](https://metron.cloud) under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); covers belong to their publishers.
+**Metron** fills only what's still blank on a comic matched on Comic Vine: missing credits, and alternate covers when Comic Vine lists none. Add your own free key in *Settings › Book details*.
 
 All of this lives in AionComics' database, never in your files, and is reapplied after every scan.
 
@@ -321,7 +321,7 @@ npm run tauri build    # the app, and an installer at src-tauri/target/release/b
 
 The trial build skips the slowest optimizing steps and only rebuilds what changed. It runs a little slower than the installed app, so don't use it to measure speed.
 
-Builds from this repository use Standard Guided View. The MIT license covers the application code. Kilo 89 and its weights have [separate terms](KILO89-LICENSE.txt). The model and the code that opens it are excluded from the repository.
+Builds from this repository use Standard Guided View. The MIT license covers the application code. Kilo 89 and its weights have [separate terms](KILO89-LICENSE.txt). The model and the code that opens it are excluded from the repository. [Metron](https://metron.cloud) data is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), adapted.
 
 <details>
 <summary><b>Tests</b></summary>

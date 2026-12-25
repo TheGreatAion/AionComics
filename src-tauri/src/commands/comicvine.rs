@@ -161,6 +161,13 @@ pub(crate) fn metron_open_site() -> CmdResult<()> {
     Ok(())
 }
 
+/// Open the license Metron shares its data under.
+#[tauri::command]
+pub(crate) fn metron_open_license() -> CmdResult<()> {
+    std::process::Command::new("explorer").arg("https://creativecommons.org/licenses/by-sa/4.0/").spawn().map_err(err)?;
+    Ok(())
+}
+
 /// Save a Metron key after checking Metron accepts it. An empty key removes it.
 #[tauri::command]
 pub(crate) async fn metron_set_key(state: State<'_, Shared>, key: String) -> CmdResult<()> {
