@@ -425,7 +425,7 @@
   .bare {
     position: fixed;
     inset: 0 0 auto 0;
-    height: 40px;
+    height: 64px;
     z-index: var(--z-bar);
     display: flex;
     justify-content: flex-end;
