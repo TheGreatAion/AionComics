@@ -113,7 +113,8 @@
   onMount(() => {
     const off = getCurrentWebview().onDragDropEvent(async (e) => {
       const ev = e.payload;
-      if (reader.id !== null) return;
+      // While setting up, a folder dropped is the comics folder (see Welcome).
+      if (reader.id !== null || lib.hasRoot === false || lib.welcoming) return;
       if (ev.type === "enter") {
         paths = ev.paths;
         aimed = "";
