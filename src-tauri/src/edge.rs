@@ -3,7 +3,8 @@
 //! its glow and the shadow are drawn around it by four thin windows that let the mouse through. An
 //! invisible ring just outside takes over from the window's own border for resizing.
 //!
-//! Maximized, snapped to a side or full screen, it's an ordinary square window with none of this.
+//! Maximized, snapped to a side or full screen, it's an ordinary square window with none of this;
+//! maximized, the page draws the light falling inward itself (WindowEdge.svelte).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -20,21 +21,59 @@ use windows::core::{PCWSTR, s, w};
 const RADIUS: f32 = 34.0;
 /// How far the shadow reaches past the window.
 const OUT: f32 = 44.0;
-/// How far in the light reaches along the top and bottom, and at the sides.
+/// How far in the light can reach along the top and bottom.
 const DEEP: f32 = 60.0;
-const SIDE: f32 = 30.0;
-const LINE: f32 = 1.6;
-/// The light falling inward and spilling out: how soft, and how strong.
-const INNER: [(f32, f32); 3] = [(3.0, 0.22), (10.0, 0.1), (26.0, 0.05)];
-const SPILL: [(f32, f32); 2] = [(10.0, 0.08), (26.0, 0.04)];
-const SHADOW: (f32, f32) = (40.0, 0.5);
-/// What's left of the light down the sides.
-const DIM: f32 = 0.28;
+
+/// How the edge looks on a page. A light is how soft it is, and how strong.
+struct Look {
+    /// The gray of the page under the line.
+    base: f32,
+    line: f32,
+    /// How lit the line is along the top and along the bottom, in the middle and at the ends.
+    top: (f32, f32),
+    bottom: (f32, f32),
+    /// What's left of the light down the sides, and how far in it reaches there.
+    dim: f32,
+    side: f32,
+    /// The light falling inward, the shade under it, and the light spilling out.
+    inner: &'static [(f32, f32)],
+    shade: &'static [(f32, f32)],
+    spill: &'static [(f32, f32)],
+    shadow: (f32, f32),
+}
+
+static DARK: Look = Look {
+    base: 20.0,
+    line: 1.6,
+    top: (0.62, 0.46),
+    bottom: (0.5, 0.38),
+    dim: 0.28,
+    side: 30.0,
+    inner: &[(3.0, 0.22), (10.0, 0.1), (26.0, 0.05)],
+    shade: &[],
+    spill: &[(10.0, 0.08), (26.0, 0.04)],
+    shadow: (40.0, 0.5),
+};
+/// White light hardly shows on cream, so it's stronger there, and the page beside it a little darker.
+static PAPER: Look = Look {
+    base: 229.0,
+    line: 2.6,
+    top: (1.0, 1.0),
+    bottom: (1.0, 1.0),
+    dim: 0.8,
+    side: 60.0,
+    inner: &[(8.0, 1.3), (16.0, 0.6)],
+    shade: &[(56.0, 0.34)],
+    spill: &[(7.0, 0.9), (18.0, 0.4)],
+    shadow: (40.0, 0.6),
+};
+/// The gray of the shade.
+const INK: f32 = 24.0;
 /// How wide the ring for resizing is, and how far from a corner it still pulls both ways.
 const GRIP: f32 = 8.0;
 const CORNER: f32 = 30.0;
 
-/// The page's color under the line, dark or Paper.
+/// Whether the page is Paper rather than dark.
 static LIGHT: AtomicBool = AtomicBool::new(false);
 const REDRAW: u32 = WM_APP + 0x3e1;
 const SHOW: usize = 0x3e2;
@@ -238,7 +277,8 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
             SetTimer(Some(main), SHOW, 220, None);
             return;
         }
-        let (out, side) = ((OUT * s).ceil() as i32, (SIDE * s).ceil() as i32);
+        let look = if LIGHT.load(Ordering::Relaxed) { &PAPER } else { &DARK };
+        let (out, side) = ((OUT * s).ceil() as i32, (look.side * s).ceil() as i32);
         let place = [
             RECT { left: -out, top: -out, right: w + out, bottom: deep },
             RECT { left: -out, top: h - deep, right: w + out, bottom: h + out },
@@ -246,7 +286,7 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
             RECT { left: w - side, top: deep, right: w + out, bottom: h - deep },
         ];
         if resized || redraw || !edge.shown {
-            let light = Light::new(w, h, s);
+            let light = Light::new(w, h, s, look);
             for (strip, at) in edge.strips.iter().zip(&place) {
                 light.paint(*strip, at, &r);
             }
@@ -361,10 +401,10 @@ const FINE: f32 = 8.0;
 struct Light {
     half: (f32, f32),
     s: f32,
-    /// By distance from the edge: the glow outside and its shadow, and the light inside.
+    look: &'static Look,
+    /// By distance from the edge: the glow outside and its shadow, and the light inside and its shade.
     outside: Vec<(f32, f32)>,
-    inside: Vec<f32>,
-    base: f32,
+    inside: Vec<(f32, f32)>,
 }
 
 /// How much of a blurred edge is left this far from it, as a page's box-shadow draws it.
@@ -377,52 +417,58 @@ fn over(a: f32, b: f32) -> f32 {
     a + b * (1.0 - a)
 }
 
+/// Several lights together, this far from the edge.
+fn together(lights: &[(f32, f32)], d: f32) -> f32 {
+    lights.iter().fold(0.0, |a, (blur, k)| over(k * blurred(d, *blur), a))
+}
+
 impl Light {
-    fn new(w: i32, h: i32, s: f32) -> Self {
+    fn new(w: i32, h: i32, s: f32, look: &'static Look) -> Self {
         let steps = |reach: f32| 0..=(reach * s * FINE).ceil() as i32 + 1;
         let outside = steps(OUT * 1.5)
             .map(|i| {
                 let d = i as f32 / FINE / s;
                 // Down to nothing at the strips' own edge.
                 let end = (1.0 - d / OUT).clamp(0.0, 1.0);
-                let spill = SPILL.iter().fold(0.0, |a, (blur, k)| over(k * blurred(d, *blur), a));
-                (spill * end, SHADOW.1 * blurred(d, SHADOW.0) * end)
+                (together(look.spill, d) * end, together(&[look.shadow], d) * end)
             })
             .collect();
-        let inside = steps(SIDE)
+        let inside = steps(look.side)
             .map(|i| {
                 let d = i as f32 / FINE / s;
-                let end = ((SIDE - d) / 8.0).clamp(0.0, 1.0);
-                INNER.iter().fold(0.0, |a, (blur, k)| over(k * blurred(d, *blur), a)) * end
+                let end = ((look.side - d) / 8.0).clamp(0.0, 1.0);
+                (together(look.inner, d) * end, together(look.shade, d) * end)
             })
             .collect();
-        let base = if LIGHT.load(Ordering::Relaxed) { 229.0 } else { 20.0 };
-        Self { half: (w as f32 / 2.0, h as f32 / 2.0), s, outside, inside, base }
+        Self { half: (w as f32 / 2.0, h as f32 / 2.0), s, look, outside, inside }
     }
 
     /// One pixel, `x` and `y` from the window's middle: how bright (already times how solid), and how solid.
     fn pixel(&self, x: f32, y: f32) -> (f32, f32) {
         let r = RADIUS * self.s;
         let d = distance(x, y, self.half, r);
-        let look = |i: f32| (i * FINE) as usize;
+        let look = self.look;
+        let step = |i: f32| (i * FINE) as usize;
         let within = (0.5 - d).clamp(0.0, 1.0);
         let mut out = (0.0, 0.0);
         if within < 1.0 {
-            let (spill, shadow) = self.outside.get(look(d.max(0.0))).copied().unwrap_or_default();
+            let (spill, shadow) = self.outside.get(step(d.max(0.0))).copied().unwrap_or_default();
             out = (spill * 255.0, over(spill, shadow));
         }
         if within == 0.0 {
             return out;
         }
         let near = self.half.1 - y.abs();
-        let fade = 1.0 - (1.0 - DIM) * ((near - r * 0.3) / (r * 1.4)).clamp(0.0, 1.0);
-        let glow = self.inside.get(look((-d).max(0.0))).copied().unwrap_or_default() * fade;
+        let fade = 1.0 - (1.0 - look.dim) * ((near - r * 0.3) / (r * 1.4)).clamp(0.0, 1.0);
+        let (glow, shade) = self.inside.get(step((-d).max(0.0))).copied().unwrap_or_default();
+        let (glow, shade) = (glow * fade, shade * fade);
         // Brightest in the middle of the top, a little less along the bottom.
-        let (mid, end) = if y < 0.0 { (0.62, 0.46) } else { (0.5, 0.38) };
+        let (mid, end) = if y < 0.0 { look.top } else { look.bottom };
         let lit = (mid + (end - mid) * (x.abs() / self.half.0).min(1.0)) * fade;
-        let line = (d + LINE * self.s + 0.5).clamp(0.0, 1.0);
-        let bright = self.base + (255.0 - self.base) * lit;
-        let page = (glow * 255.0 * (1.0 - line) + bright * line, glow * (1.0 - line) + line);
+        let line = (d + look.line * self.s + 0.5).clamp(0.0, 1.0);
+        let bright = look.base + (255.0 - look.base) * lit;
+        let inner = glow * 255.0 + shade * (1.0 - glow) * INK;
+        let page = (inner * (1.0 - line) + bright * line, over(glow, shade) * (1.0 - line) + line);
         (page.0 * within + out.0 * (1.0 - within), page.1 * within + out.1 * (1.0 - within))
     }
 
@@ -452,14 +498,14 @@ impl Light {
             }
             return;
         }
-        let corner = (((OUT + RADIUS) * self.s).ceil() as usize + 1).min(wide / 2);
+        let corner = (((OUT + RADIUS.max(self.look.side)) * self.s).ceil() as usize + 1).min(wide / 2);
         for (row, line) in dots.chunks_exact_mut(wide).enumerate() {
             let y = across(row);
             for col in (0..corner).chain(wide - corner..wide) {
                 line[col] = dot(col, y);
             }
             let d = y.abs() - self.half.1;
-            if d > -(LINE * self.s + 1.0) && d < 0.5 {
+            if d > -(self.look.line * self.s + 1.0) && d < 0.5 {
                 for col in corner..wide - corner {
                     line[col] = dot(col, y);
                 }
@@ -508,8 +554,8 @@ mod tests {
 
     #[test]
     fn the_line_covers_the_cut() {
-        for s in [1.0f32, 1.25, 1.5, 2.0] {
-            let light = Light::new((1400.0 * s) as i32, (900.0 * s) as i32, s);
+        for (s, look) in [1.0f32, 1.25, 1.5, 2.0].into_iter().flat_map(|s| [(s, &DARK), (s, &PAPER)]) {
+            let light = Light::new((1400.0 * s) as i32, (900.0 * s) as i32, s, look);
             let r = RADIUS * s;
             for row in 0..r as i32 {
                 for col in 0..r as i32 {
@@ -522,7 +568,7 @@ mod tests {
                     }
                     // Well past the outline there's only the glow and shadow.
                     if d > 0.5 {
-                        assert!(solid < 0.6, "{s}: {col},{row} is {solid}");
+                        assert!(solid < 0.75, "{s}: {col},{row} is {solid}");
                     }
                 }
             }
@@ -531,9 +577,9 @@ mod tests {
 
     #[test]
     fn a_strip_is_the_same_as_pixel_by_pixel() {
-        for (w, h, s) in [(1500, 940, 1.0f32), (1331, 777, 1.25)] {
-            let light = Light::new(w, h, s);
-            let (out, side, deep) = ((OUT * s).ceil() as i32, (SIDE * s).ceil() as i32, (DEEP * s).ceil() as i32);
+        for (w, h, s, look) in [(1500, 940, 1.0f32, &DARK), (1331, 777, 1.25, &DARK), (1500, 940, 1.0, &PAPER), (1331, 777, 1.25, &PAPER)] {
+            let light = Light::new(w, h, s, look);
+            let (out, side, deep) = ((OUT * s).ceil() as i32, (look.side * s).ceil() as i32, (DEEP * s).ceil() as i32);
             for at in [
                 RECT { left: -out, top: -out, right: w + out, bottom: deep },
                 RECT { left: -out, top: h - deep, right: w + out, bottom: h + out },
@@ -544,8 +590,9 @@ mod tests {
                 light.fill(&mut dots, &at);
                 for (i, dot) in dots.iter().enumerate() {
                     let (x, y) = (at.left + (i % wide) as i32, at.top + (i / wide) as i32);
-                    let (_, a) = light.pixel(x as f32 + 0.5 - light.half.0, y as f32 + 0.5 - light.half.1);
+                    let (v, a) = light.pixel(x as f32 + 0.5 - light.half.0, y as f32 + 0.5 - light.half.1);
                     assert!(((dot >> 24) as f32 - a * 255.0).abs() <= 1.0, "{x},{y} at {s}");
+                    assert!(((dot & 255) as f32 - v).abs() <= 1.0, "{x},{y} at {s}");
                 }
             }
         }
@@ -553,10 +600,12 @@ mod tests {
 
     #[test]
     fn light_and_shadow_end_before_the_strips_do() {
-        let light = Light::new(1400, 900, 1.0);
-        assert!(light.pixel(0.0, -450.0 - OUT + 0.5).1 < 0.01);
-        assert!(light.pixel(-700.0 + SIDE - 0.5, 0.0).1 < 0.01);
-        // Brighter along the top than down the sides.
-        assert!(light.pixel(0.0, -449.5).0 > light.pixel(-699.5, 0.0).0 * 2.0);
+        for look in [&DARK, &PAPER] {
+            let light = Light::new(1400, 900, 1.0, look);
+            assert!(light.pixel(0.0, -450.0 - OUT + 0.5).1 < 0.01);
+            assert!(light.pixel(-700.0 + look.side - 0.5, 0.0).1 < 0.01);
+            // Brighter along the top than down the sides.
+            assert!(light.pixel(0.0, -449.5).0 > light.pixel(-699.5, 0.0).0);
+        }
     }
 }
