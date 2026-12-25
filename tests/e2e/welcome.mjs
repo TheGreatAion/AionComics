@@ -63,6 +63,7 @@ if (way === "fresh") {
   const dir = (of) => q(`document.querySelector('[aria-label="Reading direction of ${of}"] .on')?.getAttribute("aria-label")`);
   const turn = (of, name) => q(`document.querySelector('[aria-label="Reading direction of ${of}"] [aria-label="${name}"]').click(); 1`);
   ok("Manga reads right to left, DC left to right", (await dir("Manga")) === "Right to left" && (await dir("DC")) === "Left to right");
+  ok("the arrows go left, down, right", (await q(`[...document.querySelectorAll('[aria-label="Reading direction of DC"] button')].map((b) => b.getAttribute("aria-label")).join()`)) === "Right to left,Top to bottom,Left to right");
   await c.check("2 Your shelves");
   await turn("DC", "Top to bottom");
   const lib = async (name) => (await inv("nav")).collections.find((x) => x.name === name);
