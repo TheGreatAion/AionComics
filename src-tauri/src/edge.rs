@@ -1,0 +1,562 @@
+//! The window's shape and the light on its edge. Windows rounds a window's corners by one fixed
+//! amount, so the app cuts rounder ones itself. The page stays an ordinary solid one: the lit line,
+//! its glow and the shadow are drawn around it by four thin windows that let the mouse through. An
+//! invisible ring just outside takes over from the window's own border for resizing.
+//!
+//! Maximized, snapped to a side or full screen, it's an ordinary square window with none of this.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, s, w};
+
+// All in pixels at 100% scaling.
+const RADIUS: f32 = 34.0;
+/// How far the shadow reaches past the window.
+const OUT: f32 = 44.0;
+/// How far in the light reaches along the top and bottom, and at the sides.
+const DEEP: f32 = 60.0;
+const SIDE: f32 = 30.0;
+const LINE: f32 = 1.6;
+/// The light falling inward and spilling out: how soft, and how strong.
+const INNER: [(f32, f32); 3] = [(3.0, 0.5), (10.0, 0.24), (26.0, 0.13)];
+const SPILL: [(f32, f32); 2] = [(10.0, 0.2), (26.0, 0.1)];
+const SHADOW: (f32, f32) = (40.0, 0.5);
+/// What's left of the light down the sides.
+const DIM: f32 = 0.28;
+/// How wide the ring for resizing is, and how far from a corner it still pulls both ways.
+const GRIP: f32 = 8.0;
+const CORNER: f32 = 30.0;
+
+/// The page's color under the line, dark or Paper.
+static LIGHT: AtomicBool = AtomicBool::new(false);
+const REDRAW: u32 = WM_APP + 0x3e1;
+const SHOW: usize = 0x3e2;
+const SUBCLASS: usize = 0x3e3;
+
+struct Edge {
+    strips: [HWND; 4],
+    grip: HWND,
+    shown: bool,
+    /// Coming back from minimized: the strips wait for Windows' own animation.
+    waiting: bool,
+    /// The place and scale last drawn for.
+    at: RECT,
+    dpi: u32,
+}
+
+/// Rounds the app's window and lights its edge. On the thread that made the window.
+pub fn attach(main: HWND) {
+    unsafe {
+        let instance = GetModuleHandleW(None).ok().map(|h| h.into());
+        let class = |name: PCWSTR, proc: WNDPROC| {
+            RegisterClassExW(&WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: proc,
+                hInstance: instance.unwrap_or_default(),
+                lpszClassName: name,
+                ..Default::default()
+            });
+        };
+        class(w!("AionEdge"), Some(strip_proc));
+        class(w!("AionGrip"), Some(grip_proc));
+        let make = |name: PCWSTR, ex: WINDOW_EX_STYLE| {
+            CreateWindowExW(ex | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, name, PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, Some(main), None, instance, None)
+        };
+        let mut strips = [HWND::default(); 4];
+        for s in &mut strips {
+            let Ok(h) = make(w!("AionEdge"), WS_EX_LAYERED | WS_EX_TRANSPARENT) else { return };
+            *s = h;
+        }
+        // Nothing to draw, so it holds no picture; the mouse still finds it.
+        let Ok(grip) = make(w!("AionGrip"), WS_EX_NOREDIRECTIONBITMAP) else { return };
+        let edge = Box::new(Edge { strips, grip, shown: false, waiting: false, at: RECT::default(), dpi: 0 });
+        let edge = Box::into_raw(edge);
+        if !SetWindowSubclass(main, Some(main_proc), SUBCLASS, edge as usize).as_bool() {
+            drop(Box::from_raw(edge));
+            return;
+        }
+        update(main, &mut *edge, false);
+    }
+}
+
+/// The page switched between dark and Paper.
+pub fn set_light(main: HWND, light: bool) {
+    if LIGHT.swap(light, Ordering::Relaxed) != light {
+        unsafe {
+            let _ = PostMessageW(Some(main), REDRAW, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+unsafe extern "system" fn main_proc(main: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, data: usize) -> LRESULT {
+    unsafe {
+        let edge = data as *mut Edge;
+        match msg {
+            WM_NCDESTROY => {
+                let done = DefSubclassProc(main, msg, wp, lp);
+                drop(Box::from_raw(edge));
+                return done;
+            }
+            WM_WINDOWPOSCHANGED => {
+                let done = DefSubclassProc(main, msg, wp, lp);
+                update(main, &mut *edge, false);
+                return done;
+            }
+            WM_TIMER if wp.0 == SHOW => {
+                let _ = KillTimer(Some(main), SHOW);
+                (*edge).waiting = false;
+                update(main, &mut *edge, true);
+                return LRESULT(0);
+            }
+            REDRAW => {
+                update(main, &mut *edge, true);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefSubclassProc(main, msg, wp, lp)
+    }
+}
+
+unsafe extern "system" fn strip_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(h, msg, wp, lp) }
+}
+
+/// The ring says which edge the mouse is over, and hands the pull to the window itself.
+unsafe extern "system" fn grip_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_NCHITTEST => {
+                let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+                let mut r = RECT::default();
+                let _ = GetWindowRect(h, &mut r);
+                let near = ((GRIP + CORNER) * GetDpiForWindow(h) as f32 / 96.0) as i32;
+                let (left, right) = (x < r.left + near, x >= r.right - near);
+                let (top, bottom) = (y < r.top + near, y >= r.bottom - near);
+                LRESULT(match (left, right, top, bottom) {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, ..) => HTLEFT,
+                    (_, true, ..) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    _ => HTBOTTOM,
+                } as isize)
+            }
+            WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+                if let Ok(main) = GetWindow(h, GW_OWNER) {
+                    let _ = SetForegroundWindow(main);
+                    let _ = PostMessageW(Some(main), msg, wp, lp);
+                }
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(h, msg, wp, lp),
+        }
+    }
+}
+
+/// Snapped to a side or a corner of the screen. Not in the first versions of Windows 10.
+fn snapped(main: HWND) -> bool {
+    static ASK: OnceLock<Option<unsafe extern "system" fn(HWND) -> i32>> = OnceLock::new();
+    let ask = ASK.get_or_init(|| unsafe {
+        let user32 = GetModuleHandleW(w!("user32.dll")).ok()?;
+        let f = GetProcAddress(user32, s!("IsWindowArranged"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(HWND) -> i32>(f))
+    });
+    ask.is_some_and(|f| unsafe { f(main) != 0 })
+}
+
+/// The visible window on the screen, without the border Windows keeps invisible around it.
+unsafe fn visible(main: HWND) -> RECT {
+    unsafe {
+        let mut r = RECT::default();
+        let _ = GetClientRect(main, &mut r);
+        let mut at = POINT::default();
+        let _ = ClientToScreen(main, &mut at);
+        RECT { left: at.x, top: at.y, right: at.x + r.right, bottom: at.y + r.bottom }
+    }
+}
+
+unsafe fn full_screen(main: HWND, r: &RECT) -> bool {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut m).as_bool()
+            && r.left <= m.rcMonitor.left
+            && r.top <= m.rcMonitor.top
+            && r.right >= m.rcMonitor.right
+            && r.bottom >= m.rcMonitor.bottom
+    }
+}
+
+unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
+    unsafe {
+        let minimized = IsIconic(main).as_bool();
+        if minimized || !IsWindowVisible(main).as_bool() {
+            // The strips go away with the window by themselves; the shape can stay as it is.
+            hide(edge);
+            edge.waiting |= minimized;
+            return;
+        }
+        let r = visible(main);
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        let dpi = GetDpiForWindow(main).max(96);
+        let s = dpi as f32 / 96.0;
+        let deep = (DEEP * s).ceil() as i32;
+        if IsZoomed(main).as_bool() || snapped(main) || full_screen(main, &r) || w < deep * 2 || h < deep * 2 {
+            hide(edge);
+            edge.waiting = false;
+            if edge.dpi != 0 {
+                edge.dpi = 0;
+                SetWindowRgn(main, None, true);
+            }
+            return;
+        }
+        let resized = edge.dpi != dpi || w != edge.at.right - edge.at.left || h != edge.at.bottom - edge.at.top;
+        if !resized && !redraw && edge.shown && r == edge.at {
+            return;
+        }
+        // Kept first: shaping the window comes back here.
+        edge.at = r;
+        edge.dpi = dpi;
+        if resized {
+            let mut outer = RECT::default();
+            let _ = GetWindowRect(main, &mut outer);
+            let (x, y) = (r.left - outer.left, r.top - outer.top);
+            let rows = rounded(w, h, RADIUS * s, -0.8);
+            SetWindowRgn(main, Some(region(rows.map(|(top, bottom, cut)| RECT { left: x + cut, top: y + top, right: x + w - cut, bottom: y + bottom }))), true);
+        }
+        if edge.waiting {
+            SetTimer(Some(main), SHOW, 220, None);
+            return;
+        }
+        let (out, side) = ((OUT * s).ceil() as i32, (SIDE * s).ceil() as i32);
+        let place = [
+            RECT { left: -out, top: -out, right: w + out, bottom: deep },
+            RECT { left: -out, top: h - deep, right: w + out, bottom: h + out },
+            RECT { left: -out, top: deep, right: side, bottom: h - deep },
+            RECT { left: w - side, top: deep, right: w + out, bottom: h - deep },
+        ];
+        if resized || redraw || !edge.shown {
+            let light = Light::new(w, h, s);
+            for (strip, at) in edge.strips.iter().zip(&place) {
+                light.paint(*strip, at, &r);
+            }
+            let grip = (GRIP * s).round() as i32;
+            // A row at a time, the window's own shape left out of the middle.
+            let full = (w + grip * 2, h + grip * 2);
+            let outer: Vec<_> = rounded(full.0, full.1, (RADIUS + GRIP) * s, 0.0).collect();
+            let hole: Vec<_> = rounded(w, h, RADIUS * s, 0.0).map(|(top, bottom, cut)| (top + grip, bottom + grip, cut + grip)).collect();
+            let mut ring = Vec::new();
+            for &(top, bottom, cut) in &outer {
+                let mut at = top;
+                for &(from, to, inner) in &hole {
+                    let (from, to) = (from.max(top), to.min(bottom));
+                    if from >= to {
+                        continue;
+                    }
+                    if from > at {
+                        ring.push(RECT { left: cut, top: at, right: full.0 - cut, bottom: from });
+                    }
+                    ring.push(RECT { left: cut, top: from, right: inner, bottom: to });
+                    ring.push(RECT { left: full.0 - inner, top: from, right: full.0 - cut, bottom: to });
+                    at = to;
+                }
+                if at < bottom {
+                    ring.push(RECT { left: cut, top: at, right: full.0 - cut, bottom });
+                }
+            }
+            SetWindowRgn(edge.grip, Some(region(ring.into_iter())), false);
+        }
+        let grip = (GRIP * s).round() as i32;
+        let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | if edge.shown { SWP_NOREDRAW } else { SWP_SHOWWINDOW };
+        // All in one go, so they keep up with the window as it's dragged.
+        let Ok(mut all) = BeginDeferWindowPos(5) else { return };
+        for (strip, at) in edge.strips.iter().zip(&place) {
+            let Ok(next) = DeferWindowPos(all, *strip, None, r.left + at.left, r.top + at.top, at.right - at.left, at.bottom - at.top, flags) else { return };
+            all = next;
+        }
+        if let Ok(all) = DeferWindowPos(all, edge.grip, None, r.left - grip, r.top - grip, w + grip * 2, h + grip * 2, flags) {
+            let _ = EndDeferWindowPos(all);
+        }
+        edge.shown = true;
+    }
+}
+
+unsafe fn hide(edge: &mut Edge) {
+    if !std::mem::take(&mut edge.shown) {
+        return;
+    }
+    for h in edge.strips.iter().chain([&edge.grip]) {
+        unsafe {
+            let _ = ShowWindow(*h, SW_HIDE);
+        }
+    }
+}
+
+/// How far a point is from the rounded outline: below zero inside it. `half` is half the size.
+fn distance(x: f32, y: f32, half: (f32, f32), r: f32) -> f32 {
+    let (qx, qy) = (x.abs() - half.0 + r, y.abs() - half.1 + r);
+    qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
+}
+
+/// A rounded rectangle as bands from top to bottom: where each starts and ends, and how much is cut
+/// off its sides. `inside` leaves out the pixels nearest the curve, which the lit line covers: a cut
+/// can't be smooth, the line over it is.
+fn rounded(w: i32, h: i32, r: f32, inside: f32) -> impl Iterator<Item = (i32, i32, i32)> {
+    let rows = r.ceil() as i32;
+    let half = (w as f32 / 2.0, h as f32 / 2.0);
+    let cut = move |row: i32| {
+        // The outermost row is half a pixel in where it's straight.
+        let keep = if row == 0 { inside.max(-0.499) } else { inside };
+        (0..rows).find(|c| distance(*c as f32 + 0.5 - half.0, row as f32 + 0.5 - half.1, half, r) <= keep).unwrap_or(rows)
+    };
+    let top = (0..rows).map(move |row| (row, row + 1, cut(row)));
+    let bottom = (0..rows).rev().map(move |row| (h - 1 - row, h - row, cut(row)));
+    top.chain([(rows, h - rows, 0)]).chain(bottom)
+}
+
+/// Windows' own kind of shape, from its pieces.
+unsafe fn region(pieces: impl Iterator<Item = RECT>) -> HRGN {
+    #[repr(C)]
+    struct Head {
+        about: RGNDATAHEADER,
+        first: [RECT; 0],
+    }
+    let pieces: Vec<RECT> = pieces.filter(|p| p.right > p.left && p.bottom > p.top).collect();
+    let bounds = pieces.iter().fold(RECT { left: i32::MAX, top: i32::MAX, right: 0, bottom: 0 }, |a, p| RECT {
+        left: a.left.min(p.left),
+        top: a.top.min(p.top),
+        right: a.right.max(p.right),
+        bottom: a.bottom.max(p.bottom),
+    });
+    let head = size_of::<Head>();
+    let about = RGNDATAHEADER {
+        dwSize: head as u32,
+        iType: RDH_RECTANGLES,
+        nCount: pieces.len() as u32,
+        nRgnSize: size_of_val(&pieces[..]) as u32,
+        rcBound: bounds,
+    };
+    // Whole numbers of 32 bits throughout, so it lines up for all of them.
+    let mut data = vec![0u32; (head + size_of_val(&pieces[..])) / 4];
+    unsafe {
+        std::ptr::copy_nonoverlapping(&about as *const _ as *const u8, data.as_mut_ptr() as *mut u8, head);
+        std::ptr::copy_nonoverlapping(pieces.as_ptr() as *const u8, (data.as_mut_ptr() as *mut u8).add(head), size_of_val(&pieces[..]));
+        ExtCreateRegion(None, (data.len() * 4) as u32, data.as_ptr() as *const RGNDATA)
+    }
+}
+
+/// Steps in a pixel for the looked-up curves.
+const FINE: f32 = 8.0;
+
+struct Light {
+    half: (f32, f32),
+    s: f32,
+    /// By distance from the edge: the glow outside and its shadow, and the light inside.
+    outside: Vec<(f32, f32)>,
+    inside: Vec<f32>,
+    base: f32,
+}
+
+/// How much of a blurred edge is left this far from it, as a page's box-shadow draws it.
+fn blurred(d: f32, blur: f32) -> f32 {
+    // A smooth step very close to the exact curve.
+    1.0 / (1.0 + (d / (blur * 0.5) * 1.7).exp())
+}
+
+fn over(a: f32, b: f32) -> f32 {
+    a + b * (1.0 - a)
+}
+
+impl Light {
+    fn new(w: i32, h: i32, s: f32) -> Self {
+        let steps = |reach: f32| 0..=(reach * s * FINE).ceil() as i32 + 1;
+        let outside = steps(OUT * 1.5)
+            .map(|i| {
+                let d = i as f32 / FINE / s;
+                // Down to nothing at the strips' own edge.
+                let end = (1.0 - d / OUT).clamp(0.0, 1.0);
+                let spill = SPILL.iter().fold(0.0, |a, (blur, k)| over(k * blurred(d, *blur), a));
+                (spill * end, SHADOW.1 * blurred(d, SHADOW.0) * end)
+            })
+            .collect();
+        let inside = steps(SIDE)
+            .map(|i| {
+                let d = i as f32 / FINE / s;
+                let end = ((SIDE - d) / 8.0).clamp(0.0, 1.0);
+                INNER.iter().fold(0.0, |a, (blur, k)| over(k * blurred(d, *blur), a)) * end
+            })
+            .collect();
+        let base = if LIGHT.load(Ordering::Relaxed) { 229.0 } else { 20.0 };
+        Self { half: (w as f32 / 2.0, h as f32 / 2.0), s, outside, inside, base }
+    }
+
+    /// One pixel, `x` and `y` from the window's middle: how bright (already times how solid), and how solid.
+    fn pixel(&self, x: f32, y: f32) -> (f32, f32) {
+        let r = RADIUS * self.s;
+        let d = distance(x, y, self.half, r);
+        let look = |i: f32| (i * FINE) as usize;
+        let within = (0.5 - d).clamp(0.0, 1.0);
+        let mut out = (0.0, 0.0);
+        if within < 1.0 {
+            let (spill, shadow) = self.outside.get(look(d.max(0.0))).copied().unwrap_or_default();
+            out = (spill * 255.0, over(spill, shadow));
+        }
+        if within == 0.0 {
+            return out;
+        }
+        let near = self.half.1 - y.abs();
+        let fade = 1.0 - (1.0 - DIM) * ((near - r * 0.3) / (r * 1.4)).clamp(0.0, 1.0);
+        let glow = self.inside.get(look((-d).max(0.0))).copied().unwrap_or_default() * fade;
+        // Brightest in the middle of the top, a little less along the bottom.
+        let (mid, end) = if y < 0.0 { (0.95, 0.72) } else { (0.82, 0.6) };
+        let lit = (mid + (end - mid) * (x.abs() / self.half.0).min(1.0)) * fade;
+        let line = (d + LINE * self.s + 0.5).clamp(0.0, 1.0);
+        let bright = self.base + (255.0 - self.base) * lit;
+        let page = (glow * 255.0 * (1.0 - line) + bright * line, glow * (1.0 - line) + line);
+        (page.0 * within + out.0 * (1.0 - within), page.1 * within + out.1 * (1.0 - within))
+    }
+
+    /// A strip's pixels, `at` from the window's top left corner. Only round the corners is every pixel
+    /// its own; along the sides whole rows are alike, and along the top and bottom all but the line.
+    fn fill(&self, dots: &mut [u32], at: &RECT) {
+        let wide = (at.right - at.left) as usize;
+        let dot = |col: usize, y: f32| {
+            let (v, a) = self.pixel((at.left + col as i32) as f32 + 0.5 - self.half.0, y);
+            let (a, v) = ((a * 255.0 + 0.5) as u32, (v + 0.5) as u32);
+            let v = v.min(a);
+            a << 24 | v << 16 | v << 8 | v
+        };
+        let across = |row: usize| (at.top + row as i32) as f32 + 0.5 - self.half.1;
+        let tall = dots.len() / wide;
+        if at.top >= (DEEP * self.s) as i32 && at.bottom <= (self.half.1 * 2.0 - DEEP * self.s) as i32 + 1 {
+            // Two kinds of row: the upper half of the window's, and the lower.
+            let lower = (0..tall).find(|row| across(*row) >= 0.0).unwrap_or(tall);
+            for (from, to) in [(0, lower), (lower, tall)] {
+                if from == to {
+                    continue;
+                }
+                let first: Vec<u32> = (0..wide).map(|col| dot(col, across(from))).collect();
+                for line in dots[from * wide..to * wide].chunks_exact_mut(wide) {
+                    line.copy_from_slice(&first);
+                }
+            }
+            return;
+        }
+        let corner = (((OUT + RADIUS) * self.s).ceil() as usize + 1).min(wide / 2);
+        for (row, line) in dots.chunks_exact_mut(wide).enumerate() {
+            let y = across(row);
+            for col in (0..corner).chain(wide - corner..wide) {
+                line[col] = dot(col, y);
+            }
+            let d = y.abs() - self.half.1;
+            if d > -(LINE * self.s + 1.0) && d < 0.5 {
+                for col in corner..wide - corner {
+                    line[col] = dot(col, y);
+                }
+            } else {
+                line[corner..wide - corner].fill(dot(wide / 2, y));
+            }
+        }
+    }
+
+    unsafe fn paint(&self, strip: HWND, at: &RECT, window: &RECT) {
+        let size = SIZE { cx: at.right - at.left, cy: at.bottom - at.top };
+        if size.cx <= 0 || size.cy <= 0 {
+            return;
+        }
+        unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: size.cx,
+                    biHeight: -size.cy,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let Ok(picture) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
+            let dots = std::slice::from_raw_parts_mut(bits as *mut u32, (size.cx * size.cy) as usize);
+            self.fill(dots, at);
+            let dc = CreateCompatibleDC(None);
+            let old = SelectObject(dc, picture.into());
+            let to = POINT { x: window.left + at.left, y: window.top + at.top };
+            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+            let _ = UpdateLayeredWindow(strip, None, Some(&to), Some(&size), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+            SelectObject(dc, old);
+            let _ = DeleteDC(dc);
+            let _ = DeleteObject(picture.into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_line_covers_the_cut() {
+        for s in [1.0f32, 1.25, 1.5, 2.0] {
+            let light = Light::new((1400.0 * s) as i32, (900.0 * s) as i32, s);
+            let r = RADIUS * s;
+            for row in 0..r as i32 {
+                for col in 0..r as i32 {
+                    let (x, y) = (col as f32 + 0.5 - light.half.0, row as f32 + 0.5 - light.half.1);
+                    let d = distance(x, y, light.half, r);
+                    let solid = light.pixel(x, y).1;
+                    // The pixels just inside the outline that the cut takes away are the line's, fully solid.
+                    if d > -0.8 && d < -0.5 {
+                        assert!(solid > 0.99, "{s}: {col},{row} is {solid}");
+                    }
+                    // Well past the outline there's only the glow and shadow.
+                    if d > 0.5 {
+                        assert!(solid < 0.6, "{s}: {col},{row} is {solid}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_strip_is_the_same_as_pixel_by_pixel() {
+        for (w, h, s) in [(1500, 940, 1.0f32), (1331, 777, 1.25)] {
+            let light = Light::new(w, h, s);
+            let (out, side, deep) = ((OUT * s).ceil() as i32, (SIDE * s).ceil() as i32, (DEEP * s).ceil() as i32);
+            for at in [
+                RECT { left: -out, top: -out, right: w + out, bottom: deep },
+                RECT { left: -out, top: h - deep, right: w + out, bottom: h + out },
+                RECT { left: w - side, top: deep, right: w + out, bottom: h - deep },
+            ] {
+                let wide = (at.right - at.left) as usize;
+                let mut dots = vec![0u32; wide * (at.bottom - at.top) as usize];
+                light.fill(&mut dots, &at);
+                for (i, dot) in dots.iter().enumerate() {
+                    let (x, y) = (at.left + (i % wide) as i32, at.top + (i / wide) as i32);
+                    let (_, a) = light.pixel(x as f32 + 0.5 - light.half.0, y as f32 + 0.5 - light.half.1);
+                    assert!(((dot >> 24) as f32 - a * 255.0).abs() <= 1.0, "{x},{y} at {s}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn light_and_shadow_end_before_the_strips_do() {
+        let light = Light::new(1400, 900, 1.0);
+        assert!(light.pixel(0.0, -450.0 - OUT + 0.5).1 < 0.01);
+        assert!(light.pixel(-700.0 + SIDE - 0.5, 0.0).1 < 0.01);
+        // Brighter along the top than down the sides.
+        assert!(light.pixel(0.0, -449.5).0 > light.pixel(-699.5, 0.0).0 * 2.0);
+    }
+}

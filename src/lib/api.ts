@@ -978,6 +978,8 @@ export const api = {
   unhideFromReading: (id: number) => call<void>("unhide_from_reading", { id }),
   dismissBackfill: (seriesId: number) => call<void>("dismiss_backfill", { seriesId }),
   reveal: (id: number) => call<void>("reveal", { id }),
+  /** The light round the window is drawn outside the page (see edge.rs); it follows the theme. */
+  setEdge: (light: boolean) => call<void>("set_edge", { light }),
   remoteStatus: () => call<RemoteStatus>("remote_status"),
   setRemote: (on: boolean, address: string) => call<RemoteStatus>("set_remote", { on, address }),
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
