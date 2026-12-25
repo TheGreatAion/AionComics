@@ -611,8 +611,8 @@
               </div>
             </div>
             <div class="row">
-              <div class="lbl">Two pages side by side<small>Manga pairs right to left</small></div>
-              {@render toggle(prefs.double, () => set("double", !prefs.double), "Two pages side by side")}
+              <div class="lbl">Double page<small>Two pages at a time, like an open book. Manga pairs right to left</small></div>
+              {@render toggle(prefs.double, () => set("double", !prefs.double), "Double page")}
             </div>
             <div class="row">
               <div class="lbl">Scroll down through pages<small>For webtoons and long strips</small></div>
@@ -691,8 +691,8 @@
               {/each}
             {/if}
             <div class="row">
-              <div class="lbl">Watch for new comics<small>Adds books as soon as they land in the folder</small></div>
-              {@render toggle(s.options.watchFolder, () => setOption("watchFolder", !s!.options.watchFolder), "Watch for new comics")}
+              <div class="lbl">Auto add comics<small>Put a comic in your comics folder and it shows up here</small></div>
+              {@render toggle(s.options.watchFolder, () => setOption("watchFolder", !s!.options.watchFolder), "Auto add comics")}
             </div>
             {#if s.yacreader}
               <div class="row">
@@ -782,7 +782,7 @@
             </div>
             <div class="row">
               <div class="lbl">
-                Get updates by themselves
+                Auto update
                 <small>
                   {updates.portable
                     ? "This copy runs without installing: it tells you when a new version is out, and you download it"
@@ -791,7 +791,7 @@
                       : "New versions download in the background. They install when you restart from here or the top bar"}
                 </small>
               </div>
-              {@render toggle(updates.auto, () => setAuto(!updates.auto), "Get updates by themselves")}
+              {@render toggle(updates.auto, () => setAuto(!updates.auto), "Auto update")}
             </div>
           </section>
 
