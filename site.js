@@ -13,7 +13,7 @@ const PANELS = Array.from(found, ({ style }) => ({
 }));
 const editor = PANELS.length + 2, R = editor + 1, H = R + 1;
 const stepPanel = $("#step-panel");
-const SHOT = { w: 1400, h: 900, page: { x: 393.73, y: 0, w: 612.55, h: 900 }, cover: { x: 1030.13, y: 197.41, w: 219.16, h: 322 } };
+const SHOT = { w: 1400, h: 900, page: { x: 393.73, y: 0, w: 612.55, h: 900 }, cover: { x: 1034.89, y: 197.41, w: 219.63, h: 322.58 } };
 const k = WHOLE.w / SHOT.page.w, WIN = { x: -SHOT.page.x * k, y: -SHOT.page.y * k, w: SHOT.w * k, h: SHOT.h * k };
 for (const i of [$("#shotR"), $("#shotL")]) Object.assign(i.style, { left: WIN.x + "px", top: WIN.y + "px", width: WIN.w + "px", height: WIN.h + "px" });
 const COVER = { s: SHOT.cover.w / SHOT.page.w, x: WIN.x + SHOT.cover.x * k, y: WIN.y + SHOT.cover.y * k };
