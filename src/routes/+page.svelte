@@ -8,6 +8,7 @@
   import { arrowNav } from "$lib/keynav";
   import Lazy, { warmComponent } from "$lib/components/Lazy.svelte";
   import TopBar from "$lib/components/TopBar.svelte";
+  import PageScroll from "$lib/components/PageScroll.svelte";
   import SidePanel, { viewport, side, toggleSide } from "$lib/components/SidePanel.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
   import Home from "$lib/views/Home.svelte";
@@ -15,8 +16,8 @@
   import { exposeTestHooks, files, startFiles } from "$lib/files.svelte";
   import { removing } from "$lib/manage.svelte";
   import { motionMs } from "$lib/look.svelte";
-  import { warmCollection } from "$lib/preload";
   import { theme } from "$lib/theme.svelte";
+  import { warmCollection } from "$lib/preload";
   import { startUpdates, updates } from "$lib/updates.svelte";
   import { noteErrorEarly, openBugReport, reportShell } from "$lib/report/boot.svelte";
 
@@ -289,13 +290,13 @@
     shown = open;
   });
 
-  // New page starts at the top; views restore the old position on Back once they've loaded.
   // The light round the window's edge is drawn outside the page.
   $effect(() => {
     const light = theme.current === "light";
     if (!remote) api.setEdge(light).catch(() => {});
   });
 
+  // New page starts at the top; views restore the old position on Back once they've loaded.
   $effect(() => {
     void route;
     window.scrollTo(0, 0);
@@ -339,6 +340,7 @@
 
 <svelte:window onkeydown={onkey} {onmouseup} />
 
+<PageScroll />
 {#if remote && gate.locked}
   <Lazy load={loadDoor} />
 {:else if remote && lib.hasRoot === false}

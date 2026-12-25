@@ -40,6 +40,8 @@
 {#if source}<RestoreDialog {source} onclose={() => { source = null; refresh(); }} />{/if}
 
 <style>
+  /* An ordinary window with an ordinary scrollbar. */
+  :global(html body::-webkit-scrollbar) { width: 10px; }
   main { max-width: 640px; margin: 10vh auto; padding: 0 24px; }
   h1 { font: 400 52px var(--display); margin: 20px 0; }
   p, details, time { color: var(--text-2); font-size: 14px; line-height: 1.6; }
