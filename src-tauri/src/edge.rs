@@ -25,8 +25,8 @@ const DEEP: f32 = 60.0;
 const SIDE: f32 = 30.0;
 const LINE: f32 = 1.6;
 /// The light falling inward and spilling out: how soft, and how strong.
-const INNER: [(f32, f32); 3] = [(3.0, 0.5), (10.0, 0.24), (26.0, 0.13)];
-const SPILL: [(f32, f32); 2] = [(10.0, 0.2), (26.0, 0.1)];
+const INNER: [(f32, f32); 3] = [(3.0, 0.22), (10.0, 0.1), (26.0, 0.05)];
+const SPILL: [(f32, f32); 2] = [(10.0, 0.08), (26.0, 0.04)];
 const SHADOW: (f32, f32) = (40.0, 0.5);
 /// What's left of the light down the sides.
 const DIM: f32 = 0.28;
@@ -418,7 +418,7 @@ impl Light {
         let fade = 1.0 - (1.0 - DIM) * ((near - r * 0.3) / (r * 1.4)).clamp(0.0, 1.0);
         let glow = self.inside.get(look((-d).max(0.0))).copied().unwrap_or_default() * fade;
         // Brightest in the middle of the top, a little less along the bottom.
-        let (mid, end) = if y < 0.0 { (0.95, 0.72) } else { (0.82, 0.6) };
+        let (mid, end) = if y < 0.0 { (0.62, 0.46) } else { (0.5, 0.38) };
         let lit = (mid + (end - mid) * (x.abs() / self.half.0).min(1.0)) * fade;
         let line = (d + LINE * self.s + 0.5).clamp(0.0, 1.0);
         let bright = self.base + (255.0 - self.base) * lit;
