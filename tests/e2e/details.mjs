@@ -1,5 +1,5 @@
 // Comic Vine details arriving on screen, with its answers made up at the network level: a book
-// waiting for its credits gets them first, its covers and first appearances stay up while other
+// waiting for its credits gets them first, its covers and characters stay up while other
 // books' details come in, and a character's page shows before where they first appeared is known.
 import { connect, wait } from "./cdp.mjs";
 import { WORK as S, mine } from "./env.mjs";
@@ -29,16 +29,20 @@ let queued = true;
 // The covers fail to come twice, and one of them has no small picture.
 let failing = 2;
 const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large };
+// The first book's credits and characters.
+const meta = await inv("comic_meta", { id: books[0].id });
+meta.fields = { ...meta.fields, writer: "Brian K. Vaughan", penciller: "Fiona Staples", cover_artist: "Fiona Staples", characters: "Marko\nAlana\nThe Will" };
 await c.intercept(async (cmd, args) => {
   if (!cmd.startsWith("cv_") && cmd !== "comic_meta") return null;
   asked.push({ cmd, at: Date.now(), whole: args.whole });
   if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
   if (cmd === "cv_book_covers") return failing-- > 0 ? { ok: false, body: "Couldn't reach Comic Vine." } : { ok: true, body: [cover(0), broken] };
-  if (cmd === "cv_book_firsts") { await wait(800); return { ok: true, body: [{ name: "Alana", image: cover(0).small }] }; }
+  if (cmd === "cv_book_faces") { await wait(800); return { ok: true, body: [{ name: "Marko", image: null, debut: false }, { name: "Alana", image: cover(0).small, debut: true }] }; }
   if (cmd === "cv_about") {
     if (args.whole) await wait(1500);
     return { ok: true, body: args.whole ? { ...about, more: false, first: { label: "Saga #1", date: "2012-03-14", comicId: null, seriesId: null } } : about };
   }
+  if (cmd === "comic_meta" && args.id === books[0].id) return { ok: true, body: meta };
   return cmd === "comic_meta" ? null : { ok: false, body: "refused in test" };
 });
 const names = (re) => asked.filter((a) => re.test(a.cmd)).map((a) => a.cmd);
@@ -53,11 +57,14 @@ const folded = await height();
 ok("covers that didn't come are asked for again", !!(await until(() => names(/book_covers/).length === 3)));
 await until(() => q(`!!document.querySelector("${more}")`));
 await q(`document.querySelector("${more}").click()`);
-ok("covers show without waiting for first appearances", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
-ok("then the first appearances", !!(await until(() => q(`!!document.querySelector(".bookbar .face")`))));
+ok("covers show without waiting for the characters", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
+ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 3`))));
+ok("whoever first appears in it comes first, and is marked", await q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`));
+const jobs = await q(`[...document.querySelectorAll(".bookbar .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
+ok("credits are listed by job", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples", jobs);
 ok("a cover without a small picture shows its large one", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .covers img")].every((i) => i.complete && i.naturalWidth > 0)`), 4000)));
-const order = names(/details_now|book_covers|book_firsts/);
-ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_firsts/.test(order.join()), order.join());
+const order = names(/details_now|book_covers|book_faces/);
+ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_faces/.test(order.join()), order.join());
 await wait(500);
 ok("the bar grew, within the window", (await height()) > folded && (await height()) < (await q(`innerHeight * 0.7`)), `${folded} to ${await height()}`);
 ok("notices sit above it", (await q(`getComputedStyle(document.documentElement).getPropertyValue("--below").trim()`)) === `${await height()}px`);

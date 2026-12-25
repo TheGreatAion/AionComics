@@ -1,11 +1,13 @@
 <script lang="ts">
   // A book's details, in a bar along the bottom of the window on the series page, so the covers
   // stay where they are: its number and title, the blurb, who made it, your rating and Read. "More"
-  // grows the bar upward for the rest: the whole blurb, its people, cast, chapters and covers.
+  // grows the bar upward for the rest: the title on one line, then the whole blurb, its people and
+  // its cast side by side, then its chapters and covers. It's in one deep shade of the book's cover.
   import { cubicOut } from "svelte/easing";
   import { fly } from "svelte/transition";
   import { untrack } from "svelte";
   import { STAR_WORDS, api, arcName, calmCaps, chapterList, otherSize, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
+  import { hue, rgb } from "$lib/color";
   import { motionMs } from "$lib/look.svelte";
   import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -17,7 +19,7 @@
     cast,
     covers,
     coversAre,
-    firsts,
+    faces,
     open = $bindable(false),
     onread,
     onmenu,
@@ -32,10 +34,10 @@
     seriesName: string;
     /** How many of the series' books each character or team is in. */
     cast: Map<string, number>;
-    /** From Comic Vine: the issue's covers, and the characters who first appear in it. */
+    /** From Comic Vine: the issue's covers, and its characters' pictures. */
     covers: CvCover[];
     coversAre: "looking" | "failed" | "done";
-    firsts: CvFace[];
+    faces: CvFace[];
     /** Whether "More" is open. */
     open?: boolean;
     onread: () => void;
@@ -67,7 +69,8 @@
   const chapters = $derived(chapterList(f?.synopsis ?? null));
   const numbered = $derived(chapters.some((c) => c.n));
   const title = $derived(storyTitle(book));
-  // Who made it, each person once with everything they did: "Jack Kirby  pencils, cover".
+  // Who made it: each person once with everything they did ("Jack Kirby  pencils, cover") while
+  // folded, and by job in "More", where jobs done by the same people share a line.
   const ROLES: [MetaField, string][] = [
     ["writer", "writer"],
     ["penciller", "pencils"],
@@ -82,20 +85,39 @@
     for (const [field, role] of ROLES) for (const name of lines(f[field])) people.set(name, [...(people.get(name) ?? []), role]);
     return [...people].map(([name, roles]) => ({ name, roles: roles.join(", ") }));
   });
+  const jobs = $derived.by(() => {
+    if (!f) return [];
+    const by = new Map<string, { roles: string[]; names: string[] }>();
+    for (const [field, role] of ROLES) {
+      const names = [...new Set(lines(f[field]))];
+      if (!names.length) continue;
+      const same = by.get(names.join("\n"));
+      if (same) same.roles.push(role);
+      else by.set(names.join("\n"), { roles: [role], names });
+    }
+    return [...by.values()].map((j) => ({ role: j.roles.join(", "), names: j.names }));
+  });
   // Shouted openings set in sentence case, keeping the names of the series, its people and its cast.
   const synopsis = $derived(
     calmCaps(plainText(f?.synopsis ?? null), [seriesName, ...cast.keys(), ...lines(f?.teams), ...lines(f?.characters), ...credits.map((c) => c.name)]),
   );
   // Comic Vine lists who's in a book alphabetically, so a big collection's first names are usually
   // walk-ons. The regulars come first instead: whoever turns up in the most books of the series
-  // (and a team the series is named after before anyone).
+  // (and before them whoever first appears here, then a team the series is named after).
   const characters = $derived.by(() => {
     const name = seriesName.toLowerCase();
-    return [...lines(f?.teams), ...lines(f?.characters)]
-      .map((n, i) => ({ n, i, score: (name.includes(n.toLowerCase()) ? 1e6 : 0) + (cast.get(n) ?? 0) }))
-      .sort((a, b) => b.score - a.score || a.i - b.i)
-      .map((x) => x.n);
+    const known = new Map(faces.map((x) => [x.name.toLowerCase(), x]));
+    const debuts = faces.filter((x) => x.debut).map((x) => x.name);
+    return [...new Set([...debuts, ...lines(f?.teams), ...lines(f?.characters)])]
+      .map((n, i) => {
+        const face = known.get(n.toLowerCase());
+        const score = (face?.debut ? 2e6 : 0) + (name.includes(n.toLowerCase()) ? 1e6 : 0) + (cast.get(n) ?? 0);
+        return { n, i, score, image: face?.image ?? null, debut: !!face?.debut };
+      })
+      .sort((a, b) => b.score - a.score || a.i - b.i);
   });
+  // Portraits once Comic Vine has some for this book, otherwise the names alone.
+  const portraits = $derived(characters.some((x) => x.image));
   const arc = $derived.by(() => {
     if (!beta.storyArcs || !f?.story_arc) return "";
     const part = f.arc_number && f.arc_count ? `, part ${f.arc_number} of ${f.arc_count}` : "";
@@ -118,16 +140,18 @@
   // The bar is one height for every book, so a long title gets smaller letters.
   const size = $derived.by(() => {
     const n = (title ?? book.label).length;
+    if (open) return phone || n > 46 ? 24 : narrow || n > 30 ? 32 : 44;
     if (narrow) return title ? (n > 22 ? 19 : 26) : n > 12 ? 26 : 40;
     if (title) return n > 40 ? 20 : n > 22 ? 22 : n > 16 ? 32 : 36;
     return n > 30 ? 26 : n > 8 ? 34 : 48;
   });
 
   // Shown before a "+N": a big collection credits dozens of people and a hundred characters.
-  const PEOPLE = 6;
-  const CHAPTERS = 8;
-  const CHIPS = $derived(narrow ? 8 : 14);
-  const COVERS = $derived(narrow ? 4 : 7);
+  const NAMES = 2;
+  const CHAPTERS = 12;
+  // Two rows of portraits, the last place kept for the "+N".
+  const CHIPS = $derived(portraits ? Math.max(3, Math.floor((phone ? width - 24 : narrow ? width / 2 - 46 : (width - 216) * 0.375) / 74)) * 2 - 1 : narrow ? 8 : 12);
+  const COVERS = $derived(phone ? 3 : Math.max(4, Math.floor((width - 170) / 80)));
   const beside = $derived(credits.length > 4 ? 3 : 4);
   let allChapters = $state(false);
   let allChips = $state(false);
@@ -143,9 +167,20 @@
     if (synEl && !open) clamped = synEl.scrollHeight > synEl.clientHeight + 2;
   });
   const more = $derived(
-    (!!synopsis && clamped) || credits.length > (narrow ? 0 : 4) || characters.length > 0 || chapters.length > 0 || firsts.length > 0 || covers.length > 0,
+    (!!synopsis && clamped) || credits.length > (narrow ? 0 : 4) || characters.length > 0 || chapters.length > 0 || covers.length > 0,
   );
   const bare = $derived(!!f && !synopsis && !more && !credits.length);
+
+  // The bar's color: the cover's, deep enough for light text, and deeper under the title line. A gray
+  // cover, or one that would come out teal, leaves it charcoal (as in the header, see InkPrint).
+  // Deep yellow is mud, so golds go to rust and limes to green.
+  const shade = $derived.by(() => {
+    const h = hue(book.coverColor);
+    const inky = !!h && h.chroma > 0.12 && !(h.h >= 150 && h.h <= 200);
+    const at = !h ? 0 : h.h > 24 && h.h < 58 ? 20 : h.h >= 58 && h.h < 85 ? 92 : h.h;
+    const css = (l: number) => (inky ? `rgb(${rgb(at, 0.46, l).map((v) => Math.round(v * 255)).join(" ")})` : `hsl(220 5% ${l * 90}%)`);
+    return { top: css(0.24), rest: css(0.175) };
+  });
 
   // A new book starts with the bar folded.
   let about = -1;
@@ -159,7 +194,7 @@
   });
   // How much of the window's bottom the bar takes (see --below in app.css).
   $effect(() => {
-    void [book.id, open, width, synopsis, covers, coversAre, firsts, allChapters, allChips, allPeople];
+    void [book.id, open, width, synopsis, covers, coversAre, faces, allChapters, allChips, allPeople];
     if (bar) document.documentElement.style.setProperty("--below", `${bar.offsetHeight}px`);
   });
   $effect(() => () => document.documentElement.style.removeProperty("--below"));
@@ -194,23 +229,16 @@
 {#snippet person(p: { name: string; roles: string })}
   <button class="person" title="Everything by {p.name}" onclick={() => nav.go({ name: "people", kind: "creator", value: p.name })}><b>{p.name}</b><span>{p.roles}</span></button>
 {/snippet}
-{#snippet madeBy()}
-  {#if credits.length}
-    <h3>Made by</h3>
-    <div class="people">
-      {#each allPeople ? credits : credits.slice(0, PEOPLE) as p (p.name)}{@render person(p)}{/each}
-      {#if credits.length > PEOPLE && !allPeople}<button class="link" onclick={() => (allPeople = true)}>+{credits.length - PEOPLE}</button>{/if}
-    </div>
-  {/if}
-{/snippet}
 
 <div class="hold">
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section
-    class="bookbar"
+    class="bookbar inked"
     class:open
     class:narrow
     class:phone
+    style:--top={shade.top}
+    style:--rest={shade.rest}
     aria-label="Details of {book.label}"
     bind:this={bar}
     bind:clientWidth={width}
@@ -231,36 +259,57 @@
           <Stars value={book.rating} size={19} gap={6} {onrate} bind:preview label="Rate {book.label}" />
           {#if preview}<span class="fine">{STAR_WORDS[preview - 1]}</span>{/if}
         </div>
-        {#if open && !phone}{@render madeBy()}{/if}
       </div>
       <div class="mid">
-        {#if synopsis}<p class="syn" bind:this={synEl}>{synopsis}</p>{/if}
-        {#if bare}
-          <p class="none">No details for this book yet.</p>
-          <button class="find pc-only" onclick={onfind}>Find on Comic Vine</button>
-        {/if}
+        <div class="cols">
+          {#if synopsis || bare}
+            <div class="story">
+              {#if synopsis}<p class="syn" bind:this={synEl}>{synopsis}</p>{/if}
+              {#if bare}
+                <p class="none">No details for this book yet.</p>
+                <button class="find pc-only" onclick={onfind}>Find on Comic Vine</button>
+              {/if}
+            </div>
+          {/if}
+          {#if open && jobs.length}
+            <div class="made">
+              <h3>Made by</h3>
+              <dl>
+                {#each jobs as job (job.role)}
+                  <dt>{job.role}</dt>
+                  <dd>
+                    {#each allPeople ? job.names : job.names.slice(0, NAMES) as name (name)}<button class="name" title="Everything by {name}" onclick={() => nav.go({ name: "people", kind: "creator", value: name })}>{name}</button>{/each}
+                    {#if job.names.length > NAMES && !allPeople}<button class="link" title="Everyone who made it" onclick={() => (allPeople = true)}>+{job.names.length - NAMES}</button>{/if}
+                  </dd>
+                {/each}
+              </dl>
+            </div>
+          {/if}
+          {#if open && characters.length}
+            <div class="with">
+              <h3>With</h3>
+              <div class={portraits ? "faces" : "chips"}>
+                {#each allChips || characters.length <= CHIPS + 1 ? characters : characters.slice(0, CHIPS) as ch (ch.n)}
+                  {@const go = () => nav.go({ name: "people", kind: "character", value: ch.n })}
+                  {#if portraits}
+                    <button class="face" class:debut={ch.debut} title={ch.debut ? `${ch.n} first appears in this book` : `Everything with ${ch.n}`} onclick={go}>
+                      <span class="pic">{#if ch.image}<img src={ch.image} alt="" loading="lazy" />{:else}{ch.n.replace(/^the /i, "").slice(0, 1)}{/if}</span>
+                      {#if ch.debut}<span class="tag">Debut</span>{/if}
+                      <span class="nm">{ch.n}</span>
+                    </button>
+                  {:else}
+                    <button class="chip" title="Everything with {ch.n}" onclick={go}>{ch.n}</button>
+                  {/if}
+                {/each}
+                {#if characters.length > CHIPS + 1 && !allChips}
+                  {#if portraits}<button class="face" title="Everyone in it" onclick={() => (allChips = true)}><span class="pic rest">+{characters.length - CHIPS}</span></button>
+                  {:else}<button class="chip" onclick={() => (allChips = true)}>+{characters.length - CHIPS}</button>{/if}
+                {/if}
+              </div>
+            </div>
+          {/if}
+        </div>
         {#if open}
-          {#if phone}{@render madeBy()}{/if}
-          {#if characters.length}
-            <h3>With</h3>
-            <div class="chips">
-              {#each allChips ? characters : characters.slice(0, CHIPS) as ch (ch)}
-                <button class="chip" title="Everything with {ch}" onclick={() => nav.go({ name: "people", kind: "character", value: ch })}>{ch}</button>
-              {/each}
-              {#if characters.length > CHIPS && !allChips}<button class="chip" onclick={() => (allChips = true)}>+{characters.length - CHIPS}</button>{/if}
-            </div>
-          {/if}
-          {#if firsts.length}
-            <h3>First appearance of</h3>
-            <div class="faces">
-              {#each firsts as who (who.name)}
-                <button class="face" title="Everything with {who.name}" onclick={() => nav.go({ name: "people", kind: "character", value: who.name })}>
-                  {#if who.image}<img src={who.image} alt="" loading="lazy" />{:else}<span class="noface"></span>{/if}
-                  <span>{who.name}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
           {#if chapters.length}
             <h3>Chapters</h3>
             <ol class="chapters">
@@ -268,7 +317,7 @@
                 <li>{#if numbered}<span class="n">{ch.n ?? ""}</span>{/if}<span class="t" title={ch.title}>{ch.title}</span></li>
               {/each}
             </ol>
-            {#if chapters.length > CHAPTERS + 2 && !allChapters}<button class="link rest" onclick={() => (allChapters = true)}>+{chapters.length - CHAPTERS}</button>{/if}
+            {#if chapters.length > CHAPTERS + 2 && !allChapters}<button class="link more-chapters" onclick={() => (allChapters = true)}>+{chapters.length - CHAPTERS}</button>{/if}
           {/if}
           {#if covers.length}
             <h3>Covers</h3>
@@ -324,11 +373,13 @@
     overflow: hidden;
     padding-top: 4px;
     border-radius: 30px 30px 0 0;
-    background: var(--menu);
+    background: var(--rest);
     box-shadow: 0 -14px 34px rgb(0 0 0 / 0.34);
     /* With the page it belongs to (see main in +page.svelte). */
     animation: fade var(--page-fade) var(--ease) both;
-    transition: left var(--slow) var(--ease);
+    transition:
+      left var(--slow) var(--ease),
+      background-color var(--slow);
   }
   :global(:root[data-theme="light"]) .bookbar {
     box-shadow: 0 -10px 26px rgb(26 24 21 / 0.16);
@@ -344,8 +395,12 @@
   }
   .done i {
     top: -4px;
-    border-color: var(--panel-line);
+    border-color: var(--paper);
     transition: clip-path var(--normal) var(--ease);
+  }
+  /* Cream would be lost against the light page. */
+  :global(:root[data-theme="light"]) .done i {
+    border-color: var(--ink);
   }
   .in {
     display: grid;
@@ -358,13 +413,30 @@
   .in.dim {
     opacity: 0.6;
   }
+  /* Open: the title on one line with the buttons, over everything else, and staying there as the rest
+     scrolls. */
   .open .in {
-    grid-template-columns: 240px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0;
     height: auto;
-    max-height: 62vh;
-    padding-bottom: 26px;
+    max-height: 66vh;
+    padding: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  .open .who,
+  .open .acts {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--top);
+    transition: background-color var(--slow);
+  }
+  .open .who {
+    display: flex;
+    align-items: center;
+    gap: 10px 22px;
+    padding: 12px 24px 14px var(--pad);
   }
   .narrow .in {
     grid-template-columns: 180px minmax(0, 1fr) auto;
@@ -372,20 +444,45 @@
     padding: 18px 16px 0 28px;
   }
   .narrow.open .in {
-    padding-bottom: 22px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 0;
+    padding: 0;
+  }
+  .narrow.open .who {
+    flex-wrap: wrap;
+    padding: 14px 16px 14px 28px;
   }
 
   .who {
     min-width: 0;
   }
+  /* The number, in a caption box. */
   .label {
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 6px;
+    padding: 3px 8px 1px;
+    background: var(--paper);
+    color: var(--paper-ink);
     font: 400 var(--t-cap) / 1 var(--display);
     letter-spacing: 0.015em;
-    color: var(--text-2);
-    margin-bottom: 3px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .label:has(+ .long) {
+    margin-bottom: 4px;
+    padding: 2px 7px 0;
+    font-size: 18px;
+  }
+  .long ~ :is(.facts, .rate) {
+    margin-top: 5px;
+  }
+  .open .label {
+    flex: none;
+    margin: 0;
+    padding: 6px 12px 3px;
+    font-size: 32px;
   }
   .title {
     font-family: var(--display);
@@ -403,6 +500,11 @@
   .label + .title:not(.long) {
     -webkit-line-clamp: 1;
     line-clamp: 1;
+  }
+  .open .title {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding-top: 4px;
   }
   .facts {
     display: flex;
@@ -440,14 +542,53 @@
   .narrow .rate {
     margin-top: 5px;
   }
+  .open .facts,
+  .open .rate {
+    flex: none;
+    margin: 0;
+  }
 
   h3 {
-    margin: 20px 0 12px;
-    font: 400 var(--t-cap) / 1 var(--display);
+    margin: 0 0 12px;
+    font: 400 26px / 1 var(--display);
     letter-spacing: 0.015em;
   }
   .mid {
     min-width: 0;
+  }
+  .open .mid {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    padding: 20px var(--pad) 14px;
+  }
+  .narrow.open .mid {
+    padding: 18px 28px 16px;
+  }
+  .mid > h3 {
+    margin-top: 20px;
+  }
+  /* The story, who made it and who's in it, side by side; each only when there is any. */
+  .open .cols {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 24px 52px;
+  }
+  .open:not(.narrow) .cols:has(.story) {
+    grid-template-columns: minmax(0, 1.8fr);
+  }
+  .open:not(.narrow) .cols:has(.story):has(.with) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .open:not(.narrow) .cols:has(.story):has(.made):has(.with) {
+    grid-template-columns: 1.15fr 0.85fr 1.2fr;
+  }
+  .narrow.open .cols {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .narrow.open .cols > :is(.story, :only-child) {
+    grid-column: 1 / -1;
   }
   .syn {
     max-width: 76ch;
@@ -461,6 +602,8 @@
   }
   .open .syn {
     display: block;
+    font-size: 15px;
+    line-height: 24px;
   }
   .none {
     line-height: 22px;
@@ -500,7 +643,7 @@
     font-size: var(--u-fine);
   }
 
-  /* Everyone who made it, with what they did. */
+  /* Who made it: with what they did while folded, by job in "More". */
   .beside {
     display: flex;
     flex-direction: column;
@@ -515,7 +658,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .person b {
+  .person b,
+  .name {
     font-weight: 500;
   }
   .person span {
@@ -523,34 +667,36 @@
     font-size: var(--u-fine);
     color: var(--text-3);
   }
-  .person:hover b {
+  .person:hover b,
+  .name:hover {
     text-decoration: underline;
     text-decoration-color: var(--text-3);
     text-underline-offset: 4px;
   }
-  .people {
+  .made dl {
     display: grid;
-    gap: 5px;
-    justify-items: start;
-  }
-  .people .person {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-  }
-  .people b,
-  .people .person span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .people b {
-    flex: none;
-    max-width: 75%;
-  }
-  .people .person span {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 7px 18px;
     margin: 0;
+    line-height: 22px;
+  }
+  .made dt {
+    color: var(--text-3);
+  }
+  .made dt::first-letter {
+    text-transform: uppercase;
+  }
+  .made dd {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.4em;
+    margin: 0;
+  }
+  .name {
+    text-align: left;
+  }
+  .name:has(+ .name)::after {
+    content: ",";
   }
 
   .chips {
@@ -560,91 +706,129 @@
   }
   .chip {
     padding: 3px 11px;
-    border: 1px solid rgb(var(--fg) / 0.18);
+    border: 1px solid rgb(var(--fg) / 0.24);
     border-radius: var(--r-full);
     color: var(--text-2);
     font-size: var(--u-fine);
   }
   .chip:hover {
     color: var(--text);
-    border-color: rgb(var(--fg) / 0.32);
+    border-color: rgb(var(--fg) / 0.4);
   }
-  /* A volume's chapters: number, then title, in two columns. */
+  /* Who's in it, in portraits; a letter where there's no picture. */
+  .faces {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+    gap: 12px 8px;
+    margin: 0 -4px;
+  }
+  .face {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--text-2);
+    font-size: var(--u-fine);
+    line-height: 15px;
+    text-align: center;
+  }
+  .face:hover {
+    color: var(--text);
+  }
+  .pic {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 58px;
+    height: 58px;
+    border-radius: 50%;
+    overflow: hidden;
+    background: var(--top);
+    box-shadow: 0 0 0 2px rgb(255 255 255 / 0.16);
+    font: 400 26px / 1 var(--display);
+    color: var(--text-2);
+    transition: box-shadow var(--quick);
+  }
+  .pic.rest {
+    font-size: 20px;
+  }
+  .face:hover .pic,
+  .face.debut .pic {
+    box-shadow: 0 0 0 2px var(--paper);
+  }
+  .pic img {
+    width: 58px;
+    height: 58px;
+    object-fit: cover;
+    object-position: top;
+  }
+  .nm {
+    max-width: 100%;
+    overflow-wrap: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  /* On the lower edge of the portrait. */
+  .tag {
+    position: relative;
+    margin: -17px 0 -5px;
+    padding: 2px 6px 0;
+    background: var(--paper);
+    color: var(--paper-ink);
+    font: 400 14px / 1 var(--display);
+    letter-spacing: 0.03em;
+  }
+  /* A volume's chapters: number, then title, in columns. */
   .chapters {
-    max-width: 620px;
     margin: 0;
     padding: 0;
     list-style: none;
-    columns: 2;
-    column-gap: 28px;
+    columns: 4 220px;
+    column-gap: 32px;
     user-select: text;
   }
   .chapters li {
     display: flex;
-    gap: 10px;
-    padding: 3px 0;
+    align-items: baseline;
+    gap: 12px;
+    padding: 4px 0;
     break-inside: avoid;
     min-width: 0;
   }
   .chapters .n {
     flex: none;
     min-width: 2ch;
-    padding-top: 2px;
     text-align: right;
-    font-size: var(--u-fine);
-    color: var(--text-3);
+    font: 400 20px / 1.1 var(--display);
+    color: var(--paper);
   }
   .chapters .t {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .rest {
+  .more-chapters {
     margin-top: 4px;
-  }
-  .faces {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-  .face {
-    width: 72px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    color: var(--text-2);
-    font-size: var(--u-fine);
-    text-align: center;
-  }
-  .face:hover {
-    color: var(--text);
-  }
-  .face img,
-  .noface {
-    width: 56px;
-    height: 56px;
-    border-radius: 50%;
-    object-fit: cover;
-    object-position: top;
-    box-shadow: 0 0 0 1px var(--line);
-    background: var(--raised);
   }
   .covers {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
   }
   /* Their place is kept while they load. A wraparound cover is cropped to a cover's width here; the
      viewer shows it whole. */
   .covers img {
-    width: 68px;
-    height: 104px;
+    width: 70px;
+    height: 107px;
     object-fit: cover;
     border-radius: var(--r-xs);
     display: block;
-    background: var(--raised);
+    background: var(--top);
     box-shadow: 0 0 0 1px var(--line);
     transition: transform var(--quick) var(--ease);
   }
@@ -665,8 +849,14 @@
     align-self: start;
   }
   .open .acts {
-    position: sticky;
-    top: 0;
+    grid-row: 1;
+    grid-column: 2;
+    align-self: stretch;
+    align-content: center;
+    padding: 0 24px 0 0;
+  }
+  .open .where {
+    display: none;
   }
   .play {
     display: inline-flex;
@@ -677,14 +867,14 @@
     padding-left: 0;
     padding-right: 0;
     white-space: nowrap;
-    background: var(--text);
-    border-color: var(--text);
-    color: var(--bg);
+    background: var(--paper);
+    border-color: var(--paper);
+    color: var(--paper-ink);
   }
   .play:hover {
-    background: var(--strong);
-    border-color: var(--strong);
-    color: var(--bg);
+    background: #fff;
+    border-color: #fff;
+    color: var(--paper-ink);
   }
   .where {
     grid-row: 2;
@@ -703,9 +893,23 @@
     height: auto;
     padding: 14px var(--pad) 14px;
   }
+  .phone.open .in {
+    gap: 0;
+    padding: 0;
+  }
   .phone .mid {
     grid-row: 2;
     grid-column: 1 / -1;
+  }
+  .phone.open .mid {
+    padding: 16px var(--pad) 14px;
+  }
+  .phone.open .who {
+    padding: 14px 12px 14px var(--pad);
+  }
+  .phone.open .cols {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
   }
   .phone .syn {
     -webkit-line-clamp: 2;

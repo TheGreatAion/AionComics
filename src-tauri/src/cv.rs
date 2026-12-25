@@ -2216,13 +2216,14 @@ mod tests {
         assert_eq!(crate::cvextra::book_covers(&client, &conn, 2).unwrap().len(), 2);
         // The covers cost nothing more; only the first appearances have to be asked about.
         assert_eq!(seen.lock().unwrap().len(), 1);
-        let firsts = crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
+        let faces = crate::cvextra::book_faces(&client, &conn, 2).unwrap();
+        let firsts: Vec<_> = faces.iter().filter(|f| f.debut).collect();
         assert_eq!(firsts.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Character 3", "Character 30"]);
         assert_eq!(seen.lock().unwrap().len(), 2);
         // Open it again: it has its details, and the rest was kept.
         assert!(!details_now(&client, &conn, 2, 11).unwrap());
         crate::cvextra::book_covers(&client, &conn, 2).unwrap();
-        crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
+        crate::cvextra::book_faces(&client, &conn, 2).unwrap();
         assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
@@ -2268,7 +2269,8 @@ mod tests {
             _ => json!({ "results": [{ "id": 1, "name": "Character 1" }, { "id": 99, "name": "Character 99", "first_appeared_in_issue": { "id": 1002 } }] }),
         });
         db::merge_cv(&conn, 2, &Meta::from_iter([("cv_id".to_string(), json!("1002"))]), 5).unwrap();
-        let firsts = crate::cvextra::book_firsts(&client, &conn, 2).unwrap();
+        let faces = crate::cvextra::book_faces(&client, &conn, 2).unwrap();
+        let firsts: Vec<_> = faces.iter().filter(|f| f.debut).collect();
         assert!(firsts.iter().all(|f| f.name == "Character 2") && !firsts.is_empty());
         assert_eq!(seen.lock().unwrap().len(), 1 + 1 + 3);
     }
