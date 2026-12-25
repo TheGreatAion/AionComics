@@ -11,6 +11,7 @@
   import PageScroll from "$lib/components/PageScroll.svelte";
   import SidePanel, { viewport, side, toggleSide } from "$lib/components/SidePanel.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
+  import WindowEdge from "$lib/components/WindowEdge.svelte";
   import Home from "$lib/views/Home.svelte";
   import { adding } from "$lib/add.svelte";
   import { exposeTestHooks, files, startFiles } from "$lib/files.svelte";
@@ -290,9 +291,9 @@
     shown = open;
   });
 
-  // The light round the window's edge is drawn outside the page.
+  // The light round the window's edge is drawn outside the page. The reader is dark in either theme.
   $effect(() => {
-    const light = theme.current === "light";
+    const light = theme.current === "light" && reader.id === null;
     if (!remote) api.setEdge(light).catch(() => {});
   });
 
@@ -341,6 +342,7 @@
 <svelte:window onkeydown={onkey} {onmouseup} />
 
 <PageScroll />
+{#if !remote}<WindowEdge />{/if}
 {#if remote && gate.locked}
   <Lazy load={loadDoor} />
 {:else if remote && lib.hasRoot === false}
