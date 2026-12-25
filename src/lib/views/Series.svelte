@@ -642,7 +642,7 @@
       { label: "Mark series as read", icon: "check", quick: true, short: "Mark read", action: () => undoable(`${name} marked as read`, () => api.setSeriesRead(sid, true)) },
       { label: "Mark series as unread", icon: "unread", action: () => undoable(`${name} marked as unread`, () => api.setSeriesRead(sid, false)) },
       "separator",
-      { label: "Read as", icon: "readRtl", items: readAsItems(data.reading, (r) => api.setSeriesReading(sid, r)) },
+      { label: "Reading direction", icon: "readRtl", items: readAsItems(data.reading, (r) => api.setSeriesReading(sid, r)) },
       "separator",
       { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: findOnCv },
       // Annuals, specials and trades: Comic Vine series of their own, which matching the series can't reach.

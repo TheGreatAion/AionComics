@@ -9,12 +9,21 @@ pub(crate) fn new_library(state: State<Shared>, name: String) -> CmdResult<i64> 
     intake::new_library(&state.conn.lock().unwrap(), &root, &name).map_err(err)
 }
 
+/// Book labels ("Vol. 2", "#2") follow how a series reads. A scan already running may be past it, so
+/// another follows that one.
+fn relabel(app: &AppHandle, state: &Shared) {
+    if state.scanning.load(Ordering::SeqCst) {
+        state.changes.touch();
+    } else {
+        start_scan(app, state);
+    }
+}
+
 /// Say how a series reads ("comic", "manga", "webtoon"), or None to have it worked out.
 #[tauri::command(async)]
 pub(crate) fn set_series_reading(app: AppHandle, state: State<Shared>, id: i64, reading: Option<String>) -> CmdResult<()> {
     db::set_series_reading(&state.conn.lock().unwrap(), id, reading.as_deref()).map_err(err)?;
-    // Book labels ("Vol. 2", "#2") follow it.
-    start_scan(&app, &state);
+    relabel(&app, &state);
     Ok(())
 }
 
@@ -34,7 +43,7 @@ pub(crate) fn set_format_order(state: State<Shared>, id: i64, order: Option<Vec<
 #[tauri::command(async)]
 pub(crate) fn set_library_reading(app: AppHandle, state: State<Shared>, id: i64, reading: Option<String>) -> CmdResult<()> {
     db::set_library_reading(&state.conn.lock().unwrap(), id, reading.as_deref()).map_err(err)?;
-    start_scan(&app, &state);
+    relabel(&app, &state);
     Ok(())
 }
 

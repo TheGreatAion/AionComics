@@ -21,17 +21,23 @@ export type RemoveTarget = {
 
 export const removing = $state({ target: null as RemoveTarget | null });
 
-export type Reading = "comic" | "manga" | "webtoon" | null;
+export type Direction = "comic" | "manga" | "webtoon";
+export type Reading = Direction | null;
+
+/** The ways a series can read, with what usually reads that way. */
+export const DIRECTIONS = [
+  { key: "comic", name: "Left to right", for: "most comics", icon: "readLtr" },
+  { key: "manga", name: "Right to left", for: "manga", icon: "readRtl" },
+  { key: "webtoon", name: "Top to bottom", for: "manhwa and webtoons", icon: "readDown" },
+] as const;
 
 /** How a series reads, or a whole library's series: worked out, or what you say. */
 export function readAsItems(current: Reading | undefined, pick: (r: Reading) => Promise<unknown>): MenuItem[] {
   const choose = (r: Reading) => () => pick(r).then(() => lib.version++);
   return [
-    { label: "Work it out", checked: current === null, action: choose(null) },
+    { label: "Automatic", checked: current === null, action: choose(null) },
     "separator",
-    { label: "Comic: left to right", checked: current === "comic", action: choose("comic") },
-    { label: "Manga: right to left", checked: current === "manga", action: choose("manga") },
-    { label: "Webtoon: scrolls down", checked: current === "webtoon", action: choose("webtoon") },
+    ...DIRECTIONS.map((d) => ({ label: `${d.name}: ${d.for}`, checked: current === d.key, action: choose(d.key) })),
   ];
 }
 
@@ -60,7 +66,7 @@ export function seriesMenu(e: MouseEvent, s: SeriesSummary, here: boolean) {
     // A series read all through has nothing left to want.
     ...(s.readCount < s.count || s.wanted ? [wantItem({ series: s.id }, s.wanted, name), "separator" as const] : []),
     { label: `Add ${unitWord(s.isManga, 2)}`, icon: "plus", items: addItems({ series: s.id, title: name }) },
-    { label: "Read as", icon: "readRtl", items: readAsItems(s.reading, (r) => api.setSeriesReading(s.id, r)) },
+    { label: "Reading direction", icon: "readRtl", items: readAsItems(s.reading, (r) => api.setSeriesReading(s.id, r)) },
     "separator",
     { label: "Move to another library…", icon: "move", action: () => (files.move = { series: s.id, title: name, library: libraryOf(s.id) }) },
     { label: "Remove…", icon: "bin", action: () => (removing.target = { series: s.id, title: name, detail: `${s.count.toLocaleString()} ${unitWord(s.isManga, s.count)}`, what: "its files", leaves: here }) },
@@ -86,7 +92,7 @@ export function libraryMenu(
   const books = c.comicCount === 1 ? "1 book" : `${c.comicCount.toLocaleString()} books`;
   showMenu(e, [
     { label: "Add a series", icon: "plus", items: addItems({ collection: c.id, title: c.name }) },
-    { label: "Read everything here as", icon: "readRtl", items: readAsItems(c.reading, (r) => api.setLibraryReading(c.id, r)) },
+    { label: "Reading direction", icon: "readRtl", items: readAsItems(c.reading, (r) => api.setLibraryReading(c.id, r)) },
     "separator",
     { label: "Remove…", icon: "bin", action: () => (removing.target = { library: c.id, title: c.name, detail: `${series}, ${books}`, what: "everything in it", leaves: here }) },
   ]);
