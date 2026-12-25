@@ -43,7 +43,7 @@ if (PHASE === "nokey") {
   await c.clickText(".activity .cvbtn", "Add a key");
   await wait(1500);
   const at = await q(`(() => { const h = [...document.querySelectorAll("section")].find((s) => s.offsetParent !== null && /comic vine/i.test(s.innerText)); return h ? Math.round(h.getBoundingClientRect().top) : null; })()`);
-  ok("Add a key opens Settings at Comic Vine", at !== null && at < 500 && /Comic Vine/.test(await q(`document.querySelector('nav.list button.on')?.innerText ?? ""`)), String(at));
+  ok("Add a key opens Settings at Book details", at !== null && at < 500 && /Book details/.test(await q(`document.querySelector('nav.list button.on')?.innerText ?? ""`)), String(at));
   await c.check("C2 settings at details");
 } else {
   await until(() => q(`!!window.__aionFiles`), 10000);

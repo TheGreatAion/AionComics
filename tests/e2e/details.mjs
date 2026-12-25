@@ -122,8 +122,8 @@ await c.check("V2 character");
 
 // The Metron key in Settings.
 await q(`window.__aionNav.nav.go({ name: "settings" }); 1`);
-await until(() => q(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Comic Vine")`));
-await q(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Comic Vine").click()`);
+await until(() => q(`[...document.querySelectorAll("button")].some((b) => b.innerText.trim() === "Book details")`));
+await q(`[...document.querySelectorAll("button")].find((b) => b.innerText.trim() === "Book details").click()`);
 const field = `document.querySelector('input[aria-label="Metron key"]')`;
 await until(() => q(`!!${field}?.offsetParent`));
 const save = async (k) => { await q(`(() => { const i = ${field}; i.value = "${k}"; i.dispatchEvent(new Event("input", { bubbles: true })); return 1; })()`); await wait(100); await q(`document.querySelector('[aria-label="Save Metron key"]').click()`); };
