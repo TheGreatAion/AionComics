@@ -12,7 +12,7 @@ S = os.environ.get("AION_E2E_DIR") or os.path.join(__import__("tempfile").gettem
 OUT = os.path.join(S, "io-downloads", "archives")
 STAGE = os.path.join(S, "arc-stage")
 RAR = r"C:\Program Files\WinRAR\Rar.exe"
-MK7Z = os.path.join(S, "mk7z-target", "release", "mk7z.exe")
+MK7Z = os.environ.get("AION_E2E_MK7Z") or os.path.join(S, "mk7z-target", "release", "mk7z.exe")
 
 
 def png(rgb, w=60, h=90):

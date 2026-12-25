@@ -1,7 +1,8 @@
 // Shared bits for driving the test copy over its debug port.
 import { writeFileSync, mkdirSync } from "node:fs";
+import { PORT } from "./env.mjs";
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-export async function connect(outDir, port = 9333) {
+export async function connect(outDir, port = PORT) {
   mkdirSync(outDir, { recursive: true });
   let targets = [];
   for (let i = 0; i < 40; i++) {
@@ -24,6 +25,8 @@ export async function connect(outDir, port = 9333) {
   const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
   await send("Runtime.enable");
   await send("Page.enable");
+  // Another test's window opening takes the focus, and the app closes its menus when it loses it.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   const ev = async (expression) => {
     const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.result?.exceptionDetails) return "THROWN " + JSON.stringify(r.result.exceptionDetails).slice(0, 400);

@@ -2,7 +2,7 @@
 import { connect, wait } from "./cdp.mjs";
 import { existsSync, readdirSync, renameSync, statSync } from "node:fs";
 import { execSync, spawn } from "node:child_process";
-import { WORK as S, HOME, mine } from "./env.mjs";
+import { WORK as S, HOME, mine, PORT } from "./env.mjs";
 const ROOT = S + "io-comics";
 const DL = S + "io-downloads";
 const EXE = process.argv[2];
@@ -362,7 +362,7 @@ c.ws.close();
 // Its web view too: left running, it keeps the debug port, and the next connect would find its
 // last page instead of the new window's.
 execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='msedgewebview2.exe'\\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${win(HOME)}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`);
-for (let i = 0; i < 60; i++) { try { await fetch("http://127.0.0.1:9333/json"); } catch { break; } await wait(250); }
+for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${PORT}/json`); } catch { break; } await wait(250); }
 spawn(EXE, [], { detached: true, stdio: "ignore" }).unref();
 await wait(4000);
 c = await connect(S + "shots/ioshots2/");

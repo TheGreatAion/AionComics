@@ -3,7 +3,7 @@
 import { wait } from "./cdp.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
-import { WORK as S, HOME, mine } from "./env.mjs";
+import { WORK as S, HOME, PORT, mine } from "./env.mjs";
 const ROOT = S + "io-comics";
 const DL = S + "io-downloads";
 const EXE = process.argv[2];
@@ -29,7 +29,7 @@ async function attach(t) {
   const inv = (cmd, args = {}) => ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
   return { ws, ev, shot, inv, id: t.id };
 }
-const pages = async () => (await (await fetch("http://127.0.0.1:9333/json")).json()).filter((t) => t.type === "page" && /tauri\.localhost/.test(t.url));
+const pages = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((t) => t.type === "page" && /tauri\.localhost/.test(t.url));
 await until(async () => { try { return (await pages()).length >= 1; } catch { return false; } });
 const A = await attach((await pages())[0]);
 await until(() => A.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
@@ -40,7 +40,7 @@ await A.ev(`location.reload(); 1`);
 await wait(2500);
 
 // Window B: the same exe on the same library (its own process, same web view folder).
-const env = { ...process.env, AION_TEST_HOME: win(HOME), AION_MULTI_INSTANCE: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=9333", WEBVIEW2_USER_DATA_FOLDER: win(HOME) + "\\webview" };
+const env = { ...process.env, AION_TEST_HOME: win(HOME), AION_MULTI_INSTANCE: "1", WEBVIEW2_USER_DATA_FOLDER: win(HOME) + "\\webview" };
 spawn(EXE, [], { env, detached: true, stdio: "ignore" }).unref();
 const bt = await until(async () => (await pages()).find((t) => t.id !== A.id), 30000);
 ok("a second window opened", !!bt);

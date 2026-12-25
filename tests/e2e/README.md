@@ -19,9 +19,11 @@ Some of them, or another build:
 .\tests\e2e\run.ps1 -Exe path\to\AionComics.exe
 ```
 
+Four tests run at once, each with its own copy of the app, comics folder and debug port. `notice` and `motion` check things at set moments, so they run by themselves at the end. `-Lanes 1` runs everything one at a time, and `-Lanes 2` is easier on a smaller PC.
+
 While working on a change, `npm run build:trial` and `-Exe src-tauri\target\trial\AionComics.exe` save most of the wait for a release build.
 
-It prints each test's checks, then a summary, and exits with an error if any failed. Screenshots of each step go to `aion-e2e\shots` in your temp folder (or the folder in `AION_E2E_DIR`).
+It prints each test's checks as it ends, then a summary, and exits with an error if any failed. Screenshots of each step go to `aion-e2e\shots` in your temp folder (or the folder in `AION_E2E_DIR`).
 
 Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to make `.rar` test files) and Rust (to build the small tool that makes `.7z` test files); without WinRAR they're skipped.
 
@@ -45,6 +47,6 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 
 ## How they work
 
-`run.ps1` makes the scratch files with `fixtures/library.py` (and `fixtures/archives.py`), copies the build to `AionComics-e2e.exe` in the work folder, starts it with `AION_TEST_HOME` (its own data folder) and a debug port, and runs the test script, which talks to it through `cdp.mjs`. A test copy also lets scripts reach a few things directly (`window.__aionFiles`, `window.__aionNav`), so they can open the review or the matcher without a file dialog.
+`run.ps1` makes the scratch files with `fixtures/library.py` (and `fixtures/archives.py`), copies the build to `AionComics-e2e.exe` in the work folder, starts it with `AION_TEST_HOME` (its own data folder) and a debug port (`AION_E2E_PORT`), and runs the test script, which talks to it through `cdp.mjs`. A test copy also lets scripts reach a few things directly (`window.__aionFiles`, `window.__aionNav`), so they can open the review or the matcher without a file dialog.
 
 Comic Vine's answers are made up by answering the app's own calls at the network level (`intercept` in `cdp.mjs`). Wrapping `window.__TAURI_INTERNALS__.invoke` in the page does not catch the app's calls, so it can't be used to block anything.
