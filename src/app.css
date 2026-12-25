@@ -216,6 +216,13 @@
   --below: 0px;
 }
 
+/* How much of a book is read, along the top of its details bar; named here so it can slide. */
+@property --read {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -290,7 +297,8 @@ img {
 }
 ::-webkit-scrollbar-thumb {
   background: rgb(var(--fg) / 0.12);
-  border: 3px solid var(--bg);
+  background-clip: padding-box;
+  border: 3px solid transparent;
   border-radius: var(--r-md);
 }
 ::-webkit-scrollbar-thumb:hover {

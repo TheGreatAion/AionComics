@@ -267,7 +267,7 @@
     {onwheel}
     transition:fly={{ y: 150, duration: motionMs(200, 320), easing: cubicOut }}
   >
-    <div class="done" aria-hidden="true"><i style:clip-path="inset(0 {100 - progress}% 0 0)"></i></div>
+    <div class="done" class:none={!progress} style:--read="{progress}%" aria-hidden="true"><b></b><i></i></div>
     <div class="in" class:dim={!f}>
       <div class="who">
         <!-- A book with its own title (from Comic Vine or its ComicInfo.xml) is headed by it, its number above. -->
@@ -384,7 +384,10 @@
   }
   .bookbar {
     /* The title line and empty portraits, a step up from the bar; caption boxes and the Read button. */
-    --top: #34373b;
+    --top: #18191b;
+    --menu: #111214;
+    --rest-line: rgb(255 255 255 / 0.17);
+    --read-line: #fff;
     --box: var(--paper);
     --box-ink: var(--paper-ink);
     position: fixed;
@@ -396,8 +399,8 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    padding-top: 4px;
-    border-radius: 30px 30px 0 0;
+    padding-top: 1px;
+    border-radius: 34px 34px 0 0;
     background: var(--menu);
     box-shadow: 0 -14px 34px rgb(0 0 0 / 0.34);
     /* With the page it belongs to (see main in +page.svelte). */
@@ -406,23 +409,57 @@
   }
   :global(:root[data-theme="light"]) .bookbar {
     --top: #e7e0d2;
+    --menu: #f4f0e8;
+    --rest-line: rgb(26 24 21 / 0.22);
+    --read-line: var(--ink);
     --box: var(--text);
     --box-ink: var(--menu);
     box-shadow: 0 -10px 26px rgb(26 24 21 / 0.16);
   }
-  /* How far you are, along the top edge: a border, so it thins out round the corners. */
+  /* How far you are, along the top edge: the part you've read is lit, the rest a faint line. */
   .done,
+  .done::after,
+  .done b,
   .done i {
     position: absolute;
     inset: 0;
-    border-top: 4px solid var(--track);
     border-radius: inherit;
     pointer-events: none;
   }
+  .done {
+    z-index: 5;
+    transition: --read var(--normal) var(--ease);
+  }
+  .done::after {
+    content: "";
+    padding: 1px;
+    background: var(--rest-line);
+    mask:
+      linear-gradient(#000 10px, transparent 58px),
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: intersect, exclude, add;
+  }
+  /* The light falling into the bar, and the lit line itself: a border, so it thins out round the corners. */
+  .done b {
+    box-shadow:
+      inset 0 0 3px rgb(255 255 255 / 0.5),
+      inset 0 0 10px rgb(255 255 255 / 0.24),
+      inset 0 0 26px rgb(255 255 255 / 0.13);
+    mask:
+      linear-gradient(#000 10px, transparent 58px),
+      linear-gradient(90deg, #000 calc(var(--read) - 26px), transparent calc(var(--read) + 10px));
+    mask-composite: intersect;
+  }
   .done i {
-    top: -4px;
-    border-color: var(--panel-line);
-    transition: clip-path var(--normal) var(--ease);
+    z-index: 1;
+    border-top: 2px solid var(--read-line);
+    clip-path: inset(0 calc(100% - var(--read)) 0 0);
+  }
+  .done.none b,
+  .done.none i,
+  :global(:root[data-theme="light"]) .done b {
+    display: none;
   }
   .in {
     display: grid;
