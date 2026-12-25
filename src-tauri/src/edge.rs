@@ -5,9 +5,13 @@
 //!
 //! Maximized, snapped to a side or full screen, it's an ordinary square window with none of this;
 //! maximized, the page draws the light falling inward itself (WindowEdge.svelte).
+//!
+//! Windows moves only the app's own window as it's minimized, restored or maximized, so the thin
+//! windows stay away until it has landed. The page draws a plain line that travels with it meanwhile.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
@@ -77,14 +81,36 @@ const CORNER: f32 = 30.0;
 static LIGHT: AtomicBool = AtomicBool::new(false);
 const REDRAW: u32 = WM_APP + 0x3e1;
 const SHOW: usize = 0x3e2;
+const FADE: usize = 0x3e4;
+/// How long Windows takes to move a window back into place, and how long the light then takes to come up.
+const LANDING: u32 = 220;
+const RISE: Duration = Duration::from_millis(130);
 const SUBCLASS: usize = 0x3e3;
+
+/// The window's shape, for the page: square, rounded with the light around it, or maximized.
+static SHAPE: AtomicU8 = AtomicU8::new(PLAIN);
+const PLAIN: u8 = 0;
+const ROUND: u8 = 1;
+const FULL: u8 = 2;
+
+pub fn shape() -> &'static str {
+    match SHAPE.load(Ordering::Relaxed) {
+        ROUND => "round",
+        FULL => "full",
+        _ => "plain",
+    }
+}
 
 struct Edge {
     strips: [HWND; 4],
     grip: HWND,
     shown: bool,
-    /// Coming back from minimized: the strips wait for Windows' own animation.
+    /// Coming back from minimized or maximized: the strips wait for Windows' own animation, and a
+    /// timer says when it's over.
     waiting: bool,
+    timed: bool,
+    /// The strips' pictures while they fade in, and since when.
+    rising: Option<(Instant, Vec<Picture>)>,
     /// The place and scale last drawn for.
     at: RECT,
     dpi: u32,
@@ -115,7 +141,7 @@ pub fn attach(main: HWND) {
         }
         // Nothing to draw, so it holds no picture; the mouse still finds it.
         let Ok(grip) = make(w!("AionGrip"), WS_EX_NOREDIRECTIONBITMAP) else { return };
-        let edge = Box::new(Edge { strips, grip, shown: false, waiting: false, at: RECT::default(), dpi: 0 });
+        let edge = Box::new(Edge { strips, grip, shown: false, waiting: false, timed: false, rising: None, at: RECT::default(), dpi: 0 });
         let edge = Box::into_raw(edge);
         if !SetWindowSubclass(main, Some(main_proc), SUBCLASS, edge as usize).as_bool() {
             drop(Box::from_raw(edge));
@@ -149,9 +175,30 @@ unsafe extern "system" fn main_proc(main: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 return done;
             }
             WM_TIMER if wp.0 == SHOW => {
+                let edge = &mut *edge;
                 let _ = KillTimer(Some(main), SHOW);
-                (*edge).waiting = false;
-                update(main, &mut *edge, true);
+                if std::mem::take(&mut edge.timed) {
+                    edge.waiting = false;
+                    edge.rising = Some((Instant::now(), Vec::new()));
+                    update(main, edge, true);
+                    SetTimer(Some(main), FADE, 10, None);
+                }
+                return LRESULT(0);
+            }
+            WM_TIMER if wp.0 == FADE => {
+                let edge = &mut *edge;
+                let mut done = true;
+                if let Some((since, pictures)) = &edge.rising {
+                    let t = since.elapsed().as_secs_f32() / RISE.as_secs_f32();
+                    done = t >= 1.0;
+                    for (strip, picture) in edge.strips.iter().zip(pictures) {
+                        picture.show(*strip, None, (t.min(1.0) * 255.0) as u8);
+                    }
+                }
+                if done {
+                    let _ = KillTimer(Some(main), FADE);
+                    edge.rising = None;
+                }
                 return LRESULT(0);
             }
             REDRAW => {
@@ -164,12 +211,23 @@ unsafe extern "system" fn main_proc(main: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
+/// Windows shows a window's own windows again as soon as it starts coming back from minimized.
+fn shown_too_soon(msg: u32, lp: LPARAM) -> bool {
+    msg == WM_SHOWWINDOW && lp.0 == SW_PARENTOPENING.0 as isize
+}
+
 unsafe extern "system" fn strip_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if shown_too_soon(msg, lp) {
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(h, msg, wp, lp) }
 }
 
 /// The ring says which edge the mouse is over, and hands the pull to the window itself.
 unsafe extern "system" fn grip_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if shown_too_soon(msg, lp) {
+        return LRESULT(0);
+    }
     unsafe {
         match msg {
             WM_NCHITTEST => {
@@ -236,13 +294,29 @@ unsafe fn full_screen(main: HWND, r: &RECT) -> bool {
     }
 }
 
+/// Whether Windows animates a window being minimized, restored or maximized.
+fn animated() -> bool {
+    let mut info = [size_of::<[u32; 2]>() as u32, 1];
+    let asked = unsafe { SystemParametersInfoW(SPI_GETANIMATION, info[0], Some(info.as_mut_ptr() as *mut _), Default::default()) };
+    asked.is_err() || info[1] != 0
+}
+
+/// The strips stay away until the window has landed.
+unsafe fn wait(main: HWND, edge: &mut Edge) {
+    edge.waiting = animated();
+    if std::mem::take(&mut edge.timed) {
+        unsafe {
+            let _ = KillTimer(Some(main), SHOW);
+        }
+    }
+}
+
 unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
     unsafe {
-        let minimized = IsIconic(main).as_bool();
-        if minimized || !IsWindowVisible(main).as_bool() {
+        if IsIconic(main).as_bool() {
             // The strips go away with the window by themselves; the shape can stay as it is.
             hide(edge);
-            edge.waiting |= minimized;
+            wait(main, edge);
             return;
         }
         let r = visible(main);
@@ -250,9 +324,17 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
         let dpi = GetDpiForWindow(main).max(96);
         let s = dpi as f32 / 96.0;
         let deep = (DEEP * s).ceil() as i32;
-        if IsZoomed(main).as_bool() || snapped(main) || full_screen(main, &r) || w < deep * 2 || h < deep * 2 {
+        let zoomed = IsZoomed(main).as_bool();
+        let square = zoomed || snapped(main) || full_screen(main, &r) || w < deep * 2 || h < deep * 2;
+        SHAPE.store(if zoomed { FULL } else if square { PLAIN } else { ROUND }, Ordering::Relaxed);
+        if !IsWindowVisible(main).as_bool() {
             hide(edge);
-            edge.waiting = false;
+            return;
+        }
+        if square {
+            hide(edge);
+            wait(main, edge);
+            edge.waiting &= zoomed;
             if edge.dpi != 0 {
                 edge.dpi = 0;
                 SetWindowRgn(main, None, true);
@@ -274,7 +356,10 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
             SetWindowRgn(main, Some(region(rows.map(|(top, bottom, cut)| RECT { left: x + cut, top: y + top, right: x + w - cut, bottom: y + bottom }))), true);
         }
         if edge.waiting {
-            SetTimer(Some(main), SHOW, 220, None);
+            // Once: a window dragged off the top of the screen moves on while it waits.
+            if !edge.timed {
+                edge.timed = SetTimer(Some(main), SHOW, LANDING, None) != 0;
+            }
             return;
         }
         let look = if LIGHT.load(Ordering::Relaxed) { &PAPER } else { &DARK };
@@ -287,9 +372,15 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
         ];
         if resized || redraw || !edge.shown {
             let light = Light::new(w, h, s, look);
+            // Fading in, they start from nothing. Drawn again partway, they're simply there.
+            let start = edge.rising.take().filter(|(_, pictures)| pictures.is_empty());
+            let mut pictures = Vec::new();
             for (strip, at) in edge.strips.iter().zip(&place) {
-                light.paint(*strip, at, &r);
+                let Some(picture) = light.picture(at) else { continue };
+                picture.show(*strip, Some(POINT { x: r.left + at.left, y: r.top + at.top }), if start.is_some() { 0 } else { 255 });
+                pictures.push(picture);
             }
+            edge.rising = start.filter(|_| pictures.len() == place.len()).map(|(since, _)| (since, pictures));
             let grip = (GRIP * s).round() as i32;
             // A row at a time, the window's own shape left out of the middle.
             let full = (w + grip * 2, h + grip * 2);
@@ -332,6 +423,7 @@ unsafe fn update(main: HWND, edge: &mut Edge, redraw: bool) {
 }
 
 unsafe fn hide(edge: &mut Edge) {
+    edge.rising = None;
     if !std::mem::take(&mut edge.shown) {
         return;
     }
@@ -392,6 +484,34 @@ unsafe fn region(pieces: impl Iterator<Item = RECT>) -> HRGN {
         std::ptr::copy_nonoverlapping(&about as *const _ as *const u8, data.as_mut_ptr() as *mut u8, head);
         std::ptr::copy_nonoverlapping(pieces.as_ptr() as *const u8, (data.as_mut_ptr() as *mut u8).add(head), size_of_val(&pieces[..]));
         ExtCreateRegion(None, (data.len() * 4) as u32, data.as_ptr() as *const RGNDATA)
+    }
+}
+
+/// A strip's drawing, ready to put on the screen.
+struct Picture {
+    dc: HDC,
+    old: HGDIOBJ,
+    bitmap: HBITMAP,
+    size: SIZE,
+}
+
+impl Picture {
+    /// `to` moves the strip there as well; without it, it stays where it is.
+    unsafe fn show(&self, strip: HWND, to: Option<POINT>, strength: u8) {
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: strength, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
+        unsafe {
+            let _ = UpdateLayeredWindow(strip, None, to.as_ref().map(|p| p as *const _), Some(&self.size), Some(self.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+        }
+    }
+}
+
+impl Drop for Picture {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bitmap.into());
+        }
     }
 }
 
@@ -515,10 +635,10 @@ impl Light {
         }
     }
 
-    unsafe fn paint(&self, strip: HWND, at: &RECT, window: &RECT) {
+    unsafe fn picture(&self, at: &RECT) -> Option<Picture> {
         let size = SIZE { cx: at.right - at.left, cy: at.bottom - at.top };
         if size.cx <= 0 || size.cy <= 0 {
-            return;
+            return None;
         }
         unsafe {
             let info = BITMAPINFO {
@@ -533,17 +653,12 @@ impl Light {
                 ..Default::default()
             };
             let mut bits = std::ptr::null_mut();
-            let Ok(picture) = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) else { return };
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
             let dots = std::slice::from_raw_parts_mut(bits as *mut u32, (size.cx * size.cy) as usize);
             self.fill(dots, at);
             let dc = CreateCompatibleDC(None);
-            let old = SelectObject(dc, picture.into());
-            let to = POINT { x: window.left + at.left, y: window.top + at.top };
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-            let _ = UpdateLayeredWindow(strip, None, Some(&to), Some(&size), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
-            SelectObject(dc, old);
-            let _ = DeleteDC(dc);
-            let _ = DeleteObject(picture.into());
+            let old = SelectObject(dc, bitmap.into());
+            Some(Picture { dc, old, bitmap, size })
         }
     }
 }

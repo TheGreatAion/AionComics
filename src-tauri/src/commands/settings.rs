@@ -41,6 +41,18 @@ pub(crate) fn set_edge(window: tauri::WebviewWindow, light: bool) {
     let _ = (window, light);
 }
 
+/// Square, rounded with the light around it, or maximized: "plain", "round" or "full".
+#[tauri::command]
+pub(crate) fn window_shape(window: tauri::WebviewWindow) -> &'static str {
+    #[cfg(windows)]
+    {
+        let _ = window;
+        crate::edge::shape()
+    }
+    #[cfg(not(windows))]
+    if window.is_maximized().unwrap_or(false) { "full" } else { "plain" }
+}
+
 #[tauri::command(async)]
 pub(crate) fn get_settings(state: State<Shared>) -> CmdResult<Settings> {
     let conn = state.read();

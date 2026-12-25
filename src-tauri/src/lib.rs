@@ -1363,6 +1363,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::settings::get_settings,
             commands::settings::set_edge,
+            commands::settings::window_shape,
             commands::settings::set_library_root,
             commands::settings::rescan,
             commands::settings::backups,

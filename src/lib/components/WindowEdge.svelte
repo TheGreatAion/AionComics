@@ -1,35 +1,57 @@
 <script module lang="ts">
-  /** Whether the window fills the screen. */
-  export const frame = $state({ maximized: false });
+  import type { WindowShape } from "$lib/api";
+
+  /** Whether the window is maximized, rounded, or square for another reason. */
+  export const frame = $state<{ shape: WindowShape }>({ shape: "plain" });
 </script>
 
 <script lang="ts">
-  // The light on the window's edge while it fills the screen. Otherwise the app draws it around the
-  // page instead (src-tauri/src/edge.rs, with the same line). There's no room outside
-  // here, so the light only falls inward, a little further than it does there. None over an open book.
+  // The light on the window's edge, as far as the page draws it. Around a rounded window the app does
+  // that (src-tauri/src/edge.rs), but Windows moves only the page as the window is minimized,
+  // restored or maximized: a plain line here travels with it, and lies hidden under the app's own
+  // line once it has landed. Maximized, there's no room outside, so it's all here: the same line, and
+  // the light falling inward a little further than it does there. None then over an open book.
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount } from "svelte";
   import { fade } from "svelte/transition";
+  import { api } from "$lib/api";
   import { motionMs } from "$lib/look.svelte";
   import { reader } from "$lib/state.svelte";
 
   const win = getCurrentWindow();
 
   onMount(() => {
-    const sync = () => win.isMaximized().then((m) => (frame.maximized = m));
+    const sync = () => api.windowShape().then((shape) => (frame.shape = shape));
     sync();
     const off = win.onResized(sync);
     return () => void off.then((un) => un());
   });
 </script>
 
-{#if frame.maximized && reader.id === null}
-  <div class="window-edge" transition:fade={{ duration: motionMs(150, 250) }} aria-hidden="true">
-    <i class="top"></i><i class="bottom"></i><i class="left"></i><i class="right"></i>
-  </div>
+{#if frame.shape === "round"}
+  <div class="window-line" class:reading={reader.id !== null} aria-hidden="true"></div>
+{:else if frame.shape === "full"}
+  <!-- Fades for a book opening or closing, and is simply there for the window changing. -->
+  {#if reader.id === null}
+    <div class="window-edge" transition:fade={{ duration: motionMs(150, 250) }} aria-hidden="true">
+      <i class="top"></i><i class="bottom"></i><i class="left"></i><i class="right"></i>
+    </div>
+  {/if}
 {/if}
 
 <style>
+  .window-line {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-top) + 5);
+    pointer-events: none;
+    /* As round as the window is cut, and thin enough for the app's line to cover it. */
+    border: 1px solid rgb(255 255 255 / 0.42);
+    border-radius: 34px;
+  }
+  :global(:root[data-theme="light"]) .window-line:not(.reading) {
+    border: 2px solid #fff;
+  }
   .window-edge {
     --w: 1.6px;
     --top: rgb(255 255 255 / 0.46), rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.46);

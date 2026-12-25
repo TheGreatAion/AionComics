@@ -9,8 +9,8 @@
 
 <div class="controls">
   <button onclick={() => win.minimize()} title="Minimize" aria-label="Minimize"><Icon name="minimize" size={14} stroke={1.2} /></button>
-  <button onclick={() => win.toggleMaximize()} title={frame.maximized ? "Restore" : "Maximize"} aria-label={frame.maximized ? "Restore" : "Maximize"}>
-    <Icon name={frame.maximized ? "restore" : "maximize"} size={14} stroke={1.2} />
+  <button onclick={() => win.toggleMaximize()} title={frame.shape === "full" ? "Restore" : "Maximize"} aria-label={frame.shape === "full" ? "Restore" : "Maximize"}>
+    <Icon name={frame.shape === "full" ? "restore" : "maximize"} size={14} stroke={1.2} />
   </button>
   <button class="close" onclick={() => win.close()} title="Close" aria-label="Close"><Icon name="close" size={14} stroke={1.2} /></button>
 </div>
