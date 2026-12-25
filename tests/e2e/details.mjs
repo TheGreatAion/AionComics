@@ -83,6 +83,10 @@ ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,
 await wait(500);
 ok("the bar grew, within the window", (await height()) > folded && (await height()) < (await q(`innerHeight * 0.7`)), `${folded} to ${await height()}`);
 ok("notices sit above it", (await q(`getComputedStyle(document.documentElement).getPropertyValue("--below").trim()`)) === `${await height()}px`);
+// The page's scrollbar: only there while the page moves, and clear of the top bar and this one.
+await q(`scrollTo(0, 1); 1`);
+ok("scrolling shows the page's scrollbar, between the bars", !!(await until(() => q(`(() => { const t = document.querySelector(".track.shown"); if (!t) return false; const r = t.getBoundingClientRect(); return r.top >= document.querySelector("header").getBoundingClientRect().bottom && r.bottom <= document.querySelector(".bookbar").getBoundingClientRect().top; })()`), 1500)));
+ok("and it goes away again", !!(await until(() => q(`!document.querySelector(".track.shown")`), 3000)));
 await c.check("V1 book details");
 
 // Other books' details come in: the first refresh is quick, the next waits, and nothing here blinks.

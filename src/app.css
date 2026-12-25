@@ -295,6 +295,12 @@ img {
   width: 10px;
   height: 0;
 }
+/* The page itself is scrolled by a bar of its own (see PageScroll). */
+@media (pointer: fine) {
+  body::-webkit-scrollbar {
+    width: 0;
+  }
+}
 ::-webkit-scrollbar-thumb {
   background: rgb(var(--fg) / 0.12);
   background-clip: padding-box;
