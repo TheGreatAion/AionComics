@@ -887,7 +887,10 @@
   const AGAIN = [3000, 12_000, 45_000];
   let covers = $state.raw<CvCover[]>([]);
   let coversAre = $state<"looking" | "failed" | "done">("done");
-  let faces = $state.raw<CvFace[]>([]);
+  let people = $state.raw<CvFace[]>([]);
+  let teams = $state.raw<CvFace[]>([]);
+  // The characters last, so one that shares a team's name keeps its own picture.
+  const faces = $derived([...teams, ...people]);
   let extrasFor = -1;
   let retried = $state(0);
   let viewing = $state<number | null>(null);
@@ -900,7 +903,8 @@
     const id = openId;
     if (extrasFor !== (id ?? -1)) {
       covers = [];
-      faces = [];
+      people = [];
+      teams = [];
       viewing = null;
       coversAre = id ? "looking" : "done";
     }
@@ -930,7 +934,10 @@
       }
       if (left) return;
       const who = await api.cvBookFaces(id).catch(() => null);
-      if (who && !left) faces = who;
+      if (left) return;
+      if (who) people = who;
+      const groups = await api.cvBookTeams(id).catch(() => null);
+      if (groups && !left) teams = groups;
     };
     t = window.setTimeout(ask, 300, 0);
     return () => {

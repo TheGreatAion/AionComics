@@ -196,6 +196,21 @@ pub(crate) async fn cv_book_faces(state: State<'_, Shared>, id: i64) -> CmdResul
     .map_err(err)
 }
 
+/// The teams in a book with their pictures, from Comic Vine.
+#[tauri::command]
+pub(crate) async fn cv_book_teams(state: State<'_, Shared>, id: i64) -> CmdResult<Vec<cvextra::Face>> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<cvextra::Face>> {
+        if !state.comicvine.has_key() || id < 0 {
+            return Ok(Vec::new());
+        }
+        cvextra::book_teams(&state.comicvine, &db::open(&state.db_path)?, id)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
 /// A Comic Vine series' issues and the issue proposed for each of this series' books.
 #[tauri::command]
 pub(crate) async fn cv_plan(state: State<'_, Shared>, series_id: i64, volume_id: String) -> CmdResult<cv::IssuePlan> {

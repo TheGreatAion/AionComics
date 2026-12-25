@@ -393,25 +393,31 @@ fn sized(url: &str, size: &str) -> String {
     UPLOADS.replace(url, format!("/uploads/{size}/").as_str()).into_owned()
 }
 
-/// How many of an issue's characters are looked up for first appearances: as many as fit in one
-/// request.
-const MOST_CHARACTERS: usize = 100;
+/// How many characters or teams fit in one request.
+const PER_LISTING: usize = 100;
+/// How many of an issue's characters are looked up. Few collections have more than one request's worth.
+const MOST_CHARACTERS: usize = 500;
 /// The same when they have to be looked up one by one.
 const MOST_ONE_BY_ONE: usize = 24;
 
-/// Each character's name, picture and first issue, all in one request. Should the listing come
-/// without them or their first issues, each character is asked about instead, stopping early (and keeping what it
-/// has) if Comic Vine's hourly allowance runs low.
-fn characters(client: &Client, ids: &[String]) -> Result<Vec<Value>> {
-    let body = client.get(
-        "characters",
-        &[("filter", format!("id:{}", ids.join("|"))), ("field_list", "id,name,image,first_appeared_in_issue".into()), ("limit", "100".into())],
-        KEEP,
-        Ask::Now,
-    )?;
+/// The records of up to `PER_LISTING` characters or teams (`kind`), all in one request.
+fn listing(client: &Client, kind: &str, ids: &[String], fields: &str) -> Result<Vec<Value>> {
+    let query = [("filter", format!("id:{}", ids.join("|"))), ("field_list", fields.into()), ("limit", "100".into())];
+    let body = client.get(kind, &query, KEEP, Ask::Now)?;
     let mut list: Vec<Value> = body.get("results").and_then(|r| r.as_array()).cloned().unwrap_or_default();
     list.retain(|c| s(c, "id").is_some_and(|id| ids.contains(&id)));
+    Ok(list)
+}
+
+/// Each character's name, picture and first issue. Should the listing come without them or their
+/// first issues, each character is asked about instead, stopping early (and keeping what it
+/// has) if Comic Vine's hourly allowance runs low.
+fn characters(client: &Client, ids: &[String]) -> Result<Vec<Value>> {
+    let ask = |ids: &[String]| listing(client, "characters", ids, "id,name,image,first_appeared_in_issue");
+    let (start, rest) = ids.split_at(ids.len().min(PER_LISTING));
+    let mut list = ask(start)?;
     if list.iter().any(|c| c.get("first_appeared_in_issue").is_some_and(|f| !f.is_null())) {
+        list.extend(rest.chunks(PER_LISTING).map_while(|ids| ask(ids).ok()).flatten());
         return Ok(list);
     }
     Ok(ids.iter().take(MOST_ONE_BY_ONE).map_while(|id| character_record(client, id).ok()).collect())
@@ -461,16 +467,31 @@ pub fn book_covers(client: &Client, conn: &Connection, comic_id: i64) -> Result<
     Ok(cover_urls(&answer).iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large"), name: None }).collect())
 }
 
+/// The Comic Vine issue a book is matched to and the ids it credits under `key`. A book whose details
+/// came in its file counts too when the file names the issue: only pictures are taken from the
+/// answer, so its details stay as they are.
+fn credited(client: &Client, conn: &Connection, comic_id: i64, key: &str) -> Result<Option<(String, Vec<String>)>> {
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT COALESCE(json_extract(m.data, '$.cv_id'), c.cv_id) FROM comics c
+             LEFT JOIN meta_layer m ON m.comic_id=c.id AND m.source='cv' WHERE c.id=?1",
+            [comic_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(id) = id.filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) else { return Ok(None) };
+    let answer = client.get(&format!("issue/4000-{id}"), &crate::cv::details_query(), KEEP, Ask::Now)?;
+    let credits = answer.get("results").and_then(|r| r.get(key)).and_then(|c| c.as_array());
+    let ids: Vec<String> = credits.into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
+    Ok((!ids.is_empty()).then_some((id, ids)))
+}
+
 /// The characters in a book with their pictures, and which of them first appear in it, for a book
 /// matched to a Comic Vine issue. Asked for after its covers, which needn't wait for every character
 /// to be looked up.
 pub fn book_faces(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
-    let Some((issue_id, answer)) = issue(client, conn, comic_id)? else { return Ok(Vec::new()) };
-    let credits = answer.get("results").and_then(|r| r.get("character_credits")).and_then(|c| c.as_array());
-    let ids: Vec<String> = credits.into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
+    let Some((issue_id, ids)) = credited(client, conn, comic_id, "character_credits")? else { return Ok(Vec::new()) };
     let mut faces: Vec<(usize, Face)> = characters(client, &ids)?
         .iter()
         .map(|ch| {
@@ -482,6 +503,13 @@ pub fn book_faces(client: &Client, conn: &Connection, comic_id: i64) -> Result<V
     // In the order the issue credits them.
     faces.sort_by_key(|(at, _)| *at);
     Ok(faces.into_iter().map(|(_, face)| face).collect())
+}
+
+/// The teams in a book with their pictures. Apart from its characters, so neither waits for the other.
+pub fn book_teams(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
+    let Some((_, ids)) = credited(client, conn, comic_id, "team_credits")? else { return Ok(Vec::new()) };
+    let teams = listing(client, "teams", &ids[..ids.len().min(PER_LISTING)], "id,name,image")?;
+    Ok(teams.iter().map(|t| Face { name: s(t, "name").unwrap_or_default(), image: picture(t), debut: false }).collect())
 }
 
 #[cfg(test)]

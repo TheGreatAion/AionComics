@@ -954,6 +954,7 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "cv_about" => out(block_on(cv_about(st(), arg(a, "kind")?, arg(a, "name")?, arg(a, "whole")?))),
         "cv_book_covers" => out(block_on(cv_book_covers(st(), arg(a, "id")?))),
         "cv_book_faces" => out(block_on(cv_book_faces(st(), arg(a, "id")?))),
+        "cv_book_teams" => out(block_on(cv_book_teams(st(), arg(a, "id")?))),
         "take_open_request" => Ok(serde_json::Value::Null),
         _ => Err("That can only be done on the PC.".into()),
     }
@@ -1436,6 +1437,7 @@ pub fn run() {
             commands::comicvine::cv_details_now,
             commands::comicvine::cv_book_covers,
             commands::comicvine::cv_book_faces,
+            commands::comicvine::cv_book_teams,
             commands::comicvine::metron_fill,
             commands::comicvine::metron_status,
             commands::comicvine::metron_open_site,

@@ -31,7 +31,7 @@ let failing = 2;
 const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large, name: "Cover B Jock Variant" };
 // The first book's credits and characters.
 const meta = await inv("comic_meta", { id: books[0].id });
-meta.fields = { ...meta.fields, writer: "Brian K. Vaughan", penciller: "Fiona Staples", cover_artist: "Fiona Staples", characters: "Marko\nAlana\nThe Will" };
+meta.fields = { ...meta.fields, writer: "Brian K. Vaughan", penciller: "Fiona Staples", cover_artist: "Fiona Staples", characters: "Marko\nAlana\nThe Will", teams: "Robot Kingdom" };
 // Metron knows its colorist. Its key is turned down the first time.
 let missing = true;
 const keys = [];
@@ -49,6 +49,7 @@ await c.intercept(async (cmd, args) => {
   if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
   if (cmd === "cv_book_covers") return failing-- > 0 ? { ok: false, body: "Couldn't reach Comic Vine." } : { ok: true, body: [cover(0), broken] };
   if (cmd === "cv_book_faces") { await wait(800); return { ok: true, body: [{ name: "Marko", image: null, debut: false }, { name: "Alana", image: cover(0).small, debut: true }] }; }
+  if (cmd === "cv_book_teams") return { ok: true, body: [{ name: "Robot Kingdom", image: cover(1).small, debut: false }] };
   if (cmd === "cv_about") {
     if (args.whole) await wait(1500);
     return { ok: true, body: args.whole ? { ...about, more: false, first: { label: "Saga #1", date: "2012-03-14", comicId: null, seriesId: null } } : about };
@@ -69,7 +70,8 @@ ok("covers that didn't come are asked for again", !!(await until(() => names(/bo
 await until(() => q(`!!document.querySelector("${more}")`));
 await q(`document.querySelector("${more}").click()`);
 ok("covers show without waiting for the characters", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
-ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 3`))));
+ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 4`))));
+ok("a team's too", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .face")].some((f) => f.innerText.includes("Robot Kingdom") && !!f.querySelector("img"))`), 2000)));
 ok("whoever first appears in it comes first, and is marked", await q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`));
 const jobs = await q(`[...document.querySelectorAll(".bookbar .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
 ok("credits are listed by job, with the one Metron had", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples; colors: Dave Stewart", jobs);
