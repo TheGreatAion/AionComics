@@ -92,7 +92,7 @@ A scan never empties the library: if the comics folder is missing (a disconnecte
 <details>
 <summary><b>How each series reads</b></summary>
 
-A series is a Comic (left to right), a Manga (right to left) or a Webtoon (scrolling top to bottom), set from its page's ⋯ menu under *Read as*. Left to *Work it out*: long, narrow pages make it a webtoon, and otherwise a library folder called Manga makes it manga. A library's ⋯ menu sets all of its series at once, and any added later; one series can still be told otherwise.
+A series reads left to right (most comics), right to left (manga) or top to bottom, scrolling (manhwa and webtoons). Set it from the series' ⋯ menu under *Reading direction*. On *Automatic*, long, narrow pages scroll top to bottom, and otherwise a library folder called Manga reads right to left. A library's ⋯ menu sets all of its series at once, and any added later; one series can still be told otherwise.
 
 </details>
 
@@ -156,7 +156,7 @@ When the story runs across formats, a series gets an *In order* tab: its collect
 - **Two files with the same name.** Skip the new one, keep both, or replace yours. Keeping both gives the new one another name. Replacing puts your old file in the Recycle Bin, and your place, rating and details move to the new one.
 - **Folders and bundles work too.** A folder brings every comic inside it, at any depth, and a folder of loose pages becomes one .cbz. A .zip, .rar or .7z holding several comics is unpacked, and each book is placed on its own.
 - **Your originals stay where they were**, unless you tick *Move the originals to the Recycle Bin after*.
-- **Or copy them in yourself.** AionComics watches the comics folder and adds new books a few seconds after files stop changing. *Settings › Library › Watch for new comics* turns this off.
+- **Or copy them in yourself.** AionComics watches the comics folder and adds new books a few seconds after files stop changing. *Settings › Library › Auto add comics* turns this off.
 - **Open a comic from Explorer**: AionComics opens a comic it's started with (Open with → AionComics), in the window that's already open if it's running. The installer registers .cbz, .cbr and .cb7.
 
 </details>
@@ -274,7 +274,7 @@ Panels are then put in reading order with an XY-cut: rows top to bottom, and lef
 <summary><b>Settings</b></summary>
 
 - **Look**: dark, light or matching Windows; how much screens and covers move; the printed cover behind library names.
-- **Reading**: page brightness and contrast, fit, two pages side by side, manga pairs right to left, scrolling, what's behind the page, the page number and clock, and books taken off Continue reading.
+- **Reading**: page brightness and contrast, fit, double page (manga pairs right to left), scrolling, what's behind the page, the page number and clock, and books taken off Continue reading.
 - **Guided View**: the key that turns it on, how it moves from panel to panel, what shows around the panel, tall panels, and Advanced Guided View, which replaces the old rule set with a model that finds the panels. It runs on your PC, and comes with the installer but not the portable copy.
 - **Keyboard**: every reader shortcut, changeable.
 - **Library**: the comics folder and how its folders are read, hidden books, watching for new comics, sending your reading to YACReader, duplicates, and *Library check*, which finds books that won't open.

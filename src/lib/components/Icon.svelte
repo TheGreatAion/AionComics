@@ -66,6 +66,8 @@
     // A line climbing to an arrow: how your reading is going.
     stats: "M3.5 20.5h17M4 16l5-5 4 3.5 7-7.5M15.5 7H20v4.5",
     chevronRight: "M9 6l6 6-6 6",
+    readLtr: "M12 6.5l5.5 5.5-5.5 5.5M5.5 6.5 11 12l-5.5 5.5",
+    readDown: "M6.5 12l5.5 5.5 5.5-5.5M6.5 5.5 12 11l5.5-5.5",
     readRtl: "M12 6.5 6.5 12l5.5 5.5M18.5 6.5 13 12l5.5 5.5",
     prevBook: "M6 5v14M18 5.5v13L8.5 12z",
     nextBook: "M18 5v14M6 5.5v13l9.5-6.5z",
