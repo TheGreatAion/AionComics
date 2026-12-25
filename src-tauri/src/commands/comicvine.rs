@@ -133,15 +133,15 @@ pub(crate) async fn cv_book_covers(state: State<'_, Shared>, id: i64) -> CmdResu
     .map_err(err)
 }
 
-/// The characters who first appear in a book, from Comic Vine.
+/// The characters in a book with their pictures, and which first appear in it, from Comic Vine.
 #[tauri::command]
-pub(crate) async fn cv_book_firsts(state: State<'_, Shared>, id: i64) -> CmdResult<Vec<cvextra::Face>> {
+pub(crate) async fn cv_book_faces(state: State<'_, Shared>, id: i64) -> CmdResult<Vec<cvextra::Face>> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<cvextra::Face>> {
         if !state.comicvine.has_key() || id < 0 {
             return Ok(Vec::new());
         }
-        cvextra::book_firsts(&state.comicvine, &db::open(&state.db_path)?, id)
+        cvextra::book_faces(&state.comicvine, &db::open(&state.db_path)?, id)
     })
     .await
     .map_err(err)?

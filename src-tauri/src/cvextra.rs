@@ -381,6 +381,8 @@ pub struct Cover {
 pub struct Face {
     pub name: String,
     pub image: Option<String>,
+    /// Whether this book is where they first appear.
+    pub debut: bool,
 }
 
 /// One of Comic Vine's picture addresses at another of its sizes ("scale_medium", "original").
@@ -461,26 +463,27 @@ pub fn book_covers(client: &Client, conn: &Connection, comic_id: i64) -> Result<
     Ok(urls.iter().map(|u| Cover { small: sized(u, "scale_medium"), large: sized(u, "scale_large") }).collect())
 }
 
-/// The characters who first appear in a book, for a book matched to a Comic Vine issue. Asked for
-/// after its covers, which needn't wait for every character to be looked up.
-pub fn book_firsts(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
+/// The characters in a book with their pictures, and which of them first appear in it, for a book
+/// matched to a Comic Vine issue. Asked for after its covers, which needn't wait for every character
+/// to be looked up.
+pub fn book_faces(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
     let Some((issue_id, answer)) = issue(client, conn, comic_id)? else { return Ok(Vec::new()) };
     let credits = answer.get("results").and_then(|r| r.get("character_credits")).and_then(|c| c.as_array());
     let ids: Vec<String> = credits.into_iter().flatten().filter_map(|c| s(c, "id")).take(MOST_CHARACTERS).collect();
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut firsts: Vec<(usize, Face)> = characters(client, &ids)?
+    let mut faces: Vec<(usize, Face)> = characters(client, &ids)?
         .iter()
-        .filter(|ch| ch.get("first_appeared_in_issue").and_then(|f| s(f, "id")).as_deref() == Some(issue_id.as_str()))
         .map(|ch| {
             let at = s(ch, "id").and_then(|id| ids.iter().position(|x| *x == id)).unwrap_or(usize::MAX);
-            (at, Face { name: s(ch, "name").unwrap_or_default(), image: picture(ch) })
+            let debut = ch.get("first_appeared_in_issue").and_then(|f| s(f, "id")).as_deref() == Some(issue_id.as_str());
+            (at, Face { name: s(ch, "name").unwrap_or_default(), image: picture(ch), debut })
         })
         .collect();
     // In the order the issue credits them.
-    firsts.sort_by_key(|(at, _)| *at);
-    Ok(firsts.into_iter().map(|(_, face)| face).collect())
+    faces.sort_by_key(|(at, _)| *at);
+    Ok(faces.into_iter().map(|(_, face)| face).collect())
 }
 
 #[cfg(test)]

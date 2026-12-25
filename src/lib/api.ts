@@ -488,10 +488,11 @@ export function otherSize(e: Event, url: string) {
   if (img.src !== url) img.src = url;
 }
 
-/** A character who first appears in a book. */
+/** A character in a book; `debut` when it's the book they first appear in. */
 export interface CvFace {
   name: string;
   image: string | null;
+  debut: boolean;
 }
 
 /** A book a series' own Comic Vine match leaves out (an annual, a special, a trade), with what was found for it. */
@@ -900,7 +901,7 @@ export const api = {
   cvDetailsNow: (id: number) => call<boolean>("cv_details_now", { id }),
   /** A book's covers, when there are others than its main one. */
   cvBookCovers: (id: number) => call<CvCover[]>("cv_book_covers", { id }),
-  cvBookFirsts: (id: number) => call<CvFace[]>("cv_book_firsts", { id }),
+  cvBookFaces: (id: number) => call<CvFace[]>("cv_book_faces", { id }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),
   cvApply: (seriesId: number, volumeId: string, pairs: { comicId: number; issueId: string | null }[]) =>

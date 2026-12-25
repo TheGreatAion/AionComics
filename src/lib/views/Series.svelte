@@ -879,14 +879,14 @@
   /** "More" in the details. */
   let unfolded = $state(false);
 
-  // From Comic Vine, for a book matched to an issue: its other covers, and the characters who
-  // first appear in it. Asked for once the details have been open a moment. A book just matched may
+  // From Comic Vine, for a book matched to an issue: its other covers, and its characters'
+  // pictures. Asked for once the details have been open a moment. A book just matched may
   // still be waiting for its credits and characters: those come first, ahead of the other books'.
   // Covers that don't come are asked for again by themselves, a few times.
   const AGAIN = [3000, 12_000, 45_000];
   let covers = $state.raw<CvCover[]>([]);
   let coversAre = $state<"looking" | "failed" | "done">("done");
-  let firsts = $state.raw<CvFace[]>([]);
+  let faces = $state.raw<CvFace[]>([]);
   let extrasFor = -1;
   let retried = $state(0);
   let viewing = $state<number | null>(null);
@@ -899,7 +899,7 @@
     const id = openId;
     if (extrasFor !== (id ?? -1)) {
       covers = [];
-      firsts = [];
+      faces = [];
       viewing = null;
       coversAre = id ? "looking" : "done";
     }
@@ -922,8 +922,8 @@
         t = window.setTimeout(ask, AGAIN[tries], tries + 1);
         return;
       } else coversAre = untrack(() => covers.length) ? "done" : "failed";
-      const who = await api.cvBookFirsts(id).catch(() => null);
-      if (who && !left) firsts = who;
+      const who = await api.cvBookFaces(id).catch(() => null);
+      if (who && !left) faces = who;
     };
     t = window.setTimeout(ask, 300, 0);
     return () => {
@@ -1483,7 +1483,7 @@
     {cast}
     {covers}
     {coversAre}
-    {firsts}
+    {faces}
     bind:open={unfolded}
     onread={open}
     onmenu={(e) => bookMenu(e, book!)}
