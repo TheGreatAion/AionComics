@@ -117,6 +117,20 @@
   const fanH = $derived(Math.max(FAN_MIN, Math.floor(Math.min(FAN_MAX, winH * 0.32 - LIBRARY_PAD - PANEL_FRAME))));
   const heroH = $derived(Math.max(300, winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0)));
 
+  /* A library's panel is covers from edge to edge: the series you read last large, the next ones two
+     high beside it, as many as the panel's width has room for at a cover's shape. */
+  const PANEL_GAP = 20;
+  const PANEL_MIN = 130; // as in .cols
+  const MOST_ACROSS = 31; // the 60 covers a library comes with, the first as wide as two
+  const wallH = $derived(fanH + 36);
+  let colsW = $state(0);
+  const across = $derived.by(() => {
+    const row = Math.min(lib.collections.length, Math.max(1, Math.floor((colsW + PANEL_GAP) / (PANEL_MIN + PANEL_GAP))));
+    const w = (colsW - PANEL_GAP * (row - 1)) / row - 8;
+    return Math.min(MOST_ACROSS, Math.max(2, Math.round(w / (wallH / 2 / 1.53))));
+  });
+  const spots = $derived(1 + (across - 2) * 2);
+
   const pages = new Map<number, HTMLImageElement>();
   const read = (id: number) => openReader(id, pages.get(id) ?? null, units.get(id)?.querySelector<HTMLImageElement>(".cover img"));
   const resume = () => hero && read(hero.id);
@@ -304,11 +318,11 @@
     const panels = [...screen.querySelectorAll<HTMLElement>(".cols .col")];
     const box = screen.querySelector<HTMLElement>(".hero");
     let from = 0;
+    const wipe = (el: Element | null, start = 0.42) => ink(el, [{ clipPath: "polygon(0 0, 0 0, 0 0)" }, { clipPath: "polygon(0 0, 240% 0, 0 240%)" }], start, 0.55, "cubic-bezier(.5,0,.4,1)");
     if (box) {
       const print = box.querySelector(".print");
       const paper = getComputedStyle(box).backgroundColor;
       drawFrame(box, 0, motionMs(420, 600));
-      const wipe = (el: Element | null) => ink(el, [{ clipPath: "polygon(0 0, 0 0, 0 0)" }, { clipPath: "polygon(0 0, 240% 0, 0 240%)" }], 0.42, 0.55, "cubic-bezier(.5,0,.4,1)");
       wipe(print);
       if (print) {
         // The paper under the picture is inked along with it: filled in first, it's a dark slab on a light page.
@@ -327,6 +341,7 @@
       const at = from + Math.min(i, 9) * 0.09;
       drawFrame(p, motionMs(at * 700, at * 1000), motionMs(290, 420));
       ink(p.querySelector(".caption"), [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], at + 0.24, 0.28);
+      wipe(p.querySelector(".wall"), at + 0.3);
       ink(p.querySelector(".fan"), [{ opacity: 0, transform: "translateY(46px)" }, { opacity: 1, offset: 0.4 }, { transform: "none" }], at + 0.34, 0.42, "cubic-bezier(.3,1.35,.5,1)");
       ink(p.parentElement?.querySelector(":scope > :is(.add, .shelf-tools)"), [{ opacity: 0 }, { opacity: 1 }], at + 0.5, 0.3);
       ink(p.querySelector(".why"), [{ opacity: 0 }, { opacity: 1 }], at + 0.4, 0.3);
@@ -492,16 +507,17 @@
 
     {#if lib.collections.length}
       <!-- The library as a tier of panels, each collection's name and counts in a caption box. -->
-      <section class="library" aria-label="Library">
-        <div class="cols">
+      <section class="library walls" aria-label="Library">
+        <div class="cols" bind:clientWidth={colsW}>
           {#each lib.collections as c (c.id)}
             <div class="slot" role="group" oncontextmenu={(e) => libraryMenu(e, c, false)}>
               <button class="col" data-nav data-panel="c{c.id}" title={c.name} onclick={(e) => (growFrom(e.currentTarget, `c${c.id}`), nav.root({ name: "collection", id: c.id }))}>
                 <div class="caption">
                   <span class="named">{c.name}</span><span class="fine">{c.seriesCount.toLocaleString()} series · {c.comicCount.toLocaleString()}</span>
                 </div>
-                <div class="fan" style:height="{fanH}px">
-                  {#each c.covers as id (id)}<Cover {id} width={Math.round(fanH * 0.65)} pages={null} eager />{/each}
+                <div class="wall" style:height="{wallH}px" style:grid-template-columns="repeat({across}, minmax(0, 1fr))">
+                  {#each c.covers.slice(0, spots) as id (id)}<Cover {id} eager />{/each}
+                  {#each { length: Math.max(0, spots - c.covers.length) }}<span></span>{/each}
                 </div>
               </button>
               <button class="ico add pc-only" title="Add a series to {c.name}" aria-label="Add a series to {c.name}" onclick={(e) => addMenu(e, { collection: c.id, title: c.name })}>
@@ -800,12 +816,51 @@
       display: none;
     }
   }
-  /* In the panel's corner, under its caption box. */
+  /* At the end of the panel's caption box. */
   .slot > .add {
     position: absolute;
     right: 6px;
-    top: 42px;
+    top: 4px;
     z-index: 3;
+  }
+  .walls .col > .caption {
+    padding-right: 44px;
+  }
+  :global(html.remote) .walls .col > .caption {
+    padding-right: 14px;
+  }
+  @container (max-width: 265px) {
+    .walls .caption .fine {
+      display: none;
+    }
+  }
+  .walls .col {
+    padding: 36px 0 0;
+  }
+  /* The gaps between covers are ink. A spot with no book for it yet is the panel's own shade. */
+  .wall {
+    display: grid;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 3px;
+    background: var(--ink);
+  }
+  .wall > span {
+    background: color-mix(in srgb, var(--raised) 88%, #000);
+  }
+  .wall > :global(:first-child) {
+    grid-area: 1 / 1 / 3 / 3;
+  }
+  .wall :global(.cover) {
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 0;
+  }
+  .wall :global(.face) {
+    transition: transform var(--long) var(--ease);
+  }
+  .col:is(:hover, :focus-visible) .wall :global(.face) {
+    transform: scale(1.06);
   }
   .col {
     position: relative;
@@ -860,7 +915,7 @@
       transform var(--long) var(--ease),
       filter var(--long) var(--ease);
   }
-  /* Front cover is the most recently read series; the two behind lean out from under it. */
+  /* The first book in front; the two behind lean out from under it. */
   .fan :global(.cover:nth-child(1)) {
     transform: translateX(-50%);
     z-index: 1;

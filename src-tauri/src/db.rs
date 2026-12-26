@@ -571,18 +571,34 @@ pub struct CollectionSummary {
     pub comic_count: i64,
     /// How you've said its series read, if you have.
     pub reading: Option<String>,
-    /// First-book covers of the three most recently read series, for the fanned stack on Home.
+    /// First-book covers of its series, the most recently read first, then more books of the same
+    /// series when there are few of them. For its panel on Home.
     pub covers: Vec<i64>,
 }
 
+/// More than the widest panel on Home has room for.
+const PANEL_COVERS: usize = 60;
+
 pub fn collections(conn: &Connection) -> Result<Vec<CollectionSummary>> {
     let mut covers = conn.prepare(
-        "SELECT (SELECT c2.id FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key LIMIT 1)
+        "SELECT (SELECT c2.id FROM comics c2 WHERE c2.series_id=s.id ORDER BY c2.sort_key, c2.id LIMIT 1)
          FROM series s JOIN comics c ON c.series_id=s.id
          WHERE s.collection_id=?1
          GROUP BY s.id
-         ORDER BY MAX(COALESCE(c.last_read_at,0)) DESC, MAX(c.added_at) DESC
-         LIMIT 3",
+         ORDER BY MAX(COALESCE(c.last_read_at,0)) DESC, MAX(c.added_at) DESC, s.id
+         LIMIT ?2",
+    )?;
+    let mut more = conn.prepare(
+        "SELECT id FROM (
+           SELECT c.id, c.series_id,
+             ROW_NUMBER() OVER (PARTITION BY c.series_id ORDER BY c.sort_key, c.id) AS nth,
+             MAX(COALESCE(c.last_read_at,0)) OVER (PARTITION BY c.series_id) AS last_read,
+             MAX(c.added_at) OVER (PARTITION BY c.series_id) AS added
+           FROM comics c JOIN series s ON s.id=c.series_id
+           WHERE s.collection_id=?1)
+         WHERE nth>1
+         ORDER BY last_read DESC, added DESC, series_id, nth
+         LIMIT ?2",
     )?;
     let mut st = conn.prepare(
         "SELECT col.id, col.name, COALESCE(col.reading='manga', col.is_manga),
@@ -605,7 +621,12 @@ pub fn collections(conn: &Connection) -> Result<Vec<CollectionSummary>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for c in &mut v {
-        c.covers = covers.query_map([c.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        c.covers = covers.query_map(params![c.id, PANEL_COVERS as i64], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let room = PANEL_COVERS - c.covers.len();
+        if room > 0 && c.comic_count as usize > c.covers.len() {
+            let rest = more.query_map(params![c.id, room as i64], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>()?;
+            c.covers.extend(rest);
+        }
     }
     Ok(v)
 }
@@ -2414,6 +2435,34 @@ mod meta_tests {
 
     fn get(conn: &Connection, col: &str) -> Option<String> {
         conn.query_row(&format!("SELECT {col} FROM comics WHERE id=1"), [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn panel_covers_go_by_series_then_fill_up() {
+        let path = std::env::temp_dir().join(format!("aion-panel-covers-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO collections(id, name) VALUES(1, 'DC'), (2, 'Empty');
+             INSERT INTO series(id, collection_id, name, rel_path) VALUES(1, 1, 'A', 'DC/A'), (2, 1, 'B', 'DC/B');
+             INSERT INTO comics(id, series_id, rel_path, file_name, sort_key, added_at, last_read_at) VALUES
+               (1, 1, 'DC/A/2.cbz', '2.cbz', 2, 5, NULL),
+               (2, 1, 'DC/A/1.cbz', '1.cbz', 1, 5, NULL),
+               (3, 2, 'DC/B/1.cbz', '1.cbz', 1, 1, NULL),
+               (4, 2, 'DC/B/3.cbz', '3.cbz', 3, 1, NULL),
+               (5, 2, 'DC/B/2.cbz', '2.cbz', 2, 1, 9);",
+        )
+        .unwrap();
+        let all = collections(&conn).unwrap();
+        assert_eq!(all[0].covers, [3, 2, 5, 4, 1], "each series once, the last read first, then the rest of each");
+        assert!(all[1].covers.is_empty());
+
+        for i in 0..PANEL_COVERS as i64 + 5 {
+            conn.execute("INSERT INTO comics(series_id, rel_path, file_name, sort_key, added_at) VALUES(1, ?1, 'x.cbz', ?2, 5)", params![format!("DC/A/x{i}.cbz"), 10 + i]).unwrap();
+        }
+        assert_eq!(collections(&conn).unwrap()[0].covers.len(), PANEL_COVERS);
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -175,7 +175,7 @@ ok("nothing left behind after closing", await clean());
 // 6. A library's panel on Home opens up into its page, the letters of its name run through covers,
 // and the mouse looks through a series.
 const move = (x, y) => c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-const home = async () => { await q(`window.__aionNav.nav.root({ name: "home" }); 1`); await until(() => q(`!!document.querySelector('.cols .col[title="DC"] .fan img')`)); await wait(700); };
+const home = async () => { await q(`window.__aionNav.nav.root({ name: "home" }); 1`); await until(() => q(`!!document.querySelector('.cols .col[title="DC"] .wall img')`)); await wait(700); };
 const intoLibrary = () => q(`document.querySelector('.cols .col[title="DC"]').click(); 1`);
 await home();
 await reset();
@@ -189,7 +189,7 @@ ok("nothing left behind after it opens", await clean());
 await reset();
 await q(`window.__aionNav.nav.back(); 1`);
 ok("going back closes the library", (await ghosts()) === 1, await ghosts());
-await until(() => q(`!!document.querySelector('.cols .col[title="DC"] .fan img')`));
+await until(() => q(`!!document.querySelector('.cols .col[title="DC"] .wall img')`));
 await wait(1500);
 ok("onto its panel, whole again", (await clean()) && (await q(`getComputedStyle(document.querySelector('.cols .col[title="DC"]')).opacity`)) === "1");
 await intoLibrary();
