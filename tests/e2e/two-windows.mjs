@@ -50,20 +50,22 @@ const dc = nav.collections.find((x) => x.name === "DC").id;
 const dcView = await B.inv("collection", { id: dc });
 const saga = dcView.series.find((s) => s.name === "Saga").id;
 
-// A copies a big book (600 MB) into Saga.
+// A copies a big book (600 MB) into Saga. B's small one is planned first: a fast drive is done with
+// the big one in under a second.
+const small = await B.inv("plan_add", { paths: [win(`${DL}/extra/Saga 005.cbz`)], seriesId: saga, collectionId: null, name: null, plan: null, regroup: null });
 const big = await A.inv("plan_add", { paths: [win(`${DL}/big/Saga 010.cbz`)], seriesId: saga, collectionId: null, name: null, plan: null, regroup: null });
 const jobA = await A.inv("queue_add", { plan: big.id, choices: { clashes: {}, fixes: [], moveOriginals: false }, title: "1 to Saga" });
-await until(() => existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`), 20000, 50);
+await until(() => existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`), 20000, 20);
 ok("window A is copying", existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`));
 
 // Meanwhile B adds a small one: it waits its turn, and says so.
-const small = await B.inv("plan_add", { paths: [win(`${DL}/extra/Saga 005.cbz`)], seriesId: saga, collectionId: null, name: null, plan: null, regroup: null });
 const jobB = await B.inv("queue_add", { plan: small.id, choices: { clashes: {}, fixes: [], moveOriginals: false }, title: "1 to Saga" });
-const toast = await until(() => B.ev(`!!document.querySelector('.toast[role="status"]') && document.querySelector('.toast[role="status"]').innerText.includes("other AionComics window")`), 15000);
-ok("window B says it's waiting for the other window", !!toast);
+let bWhile;
+const waits = await until(async () => { bWhile = (await B.inv("jobs_list")).find((j) => j.id === jobB); return bWhile?.state === "waiting" && !existsSync(`${ROOT}/DC/Saga/Saga 005.cbz`); }, 3000, 20);
+const toast = await until(() => B.ev(`!!document.querySelector('.toast[role="status"]') && document.querySelector('.toast[role="status"]').innerText.includes("other AionComics window")`), 15000, 50);
 await B.shot("W1 window B waiting");
-const bWhile = (await B.inv("jobs_list")).find((j) => j.id === jobB);
-ok("B's job waits, not started", bWhile?.state === "waiting" && !existsSync(`${ROOT}/DC/Saga/Saga 005.cbz`), JSON.stringify(bWhile && { state: bWhile.state, note: bWhile.note }));
+ok("window B says it's waiting for the other window", !!toast);
+ok("B's job waits, not started", !!waits, JSON.stringify(bWhile && { state: bWhile.state, note: bWhile.note }));
 
 // Both finish, one after the other, and nothing is left half-done.
 const doneA = await until(async () => { const j = (await A.inv("jobs_list")).find((x) => x.id === jobA); return j?.state === "done" ? j : null; }, 120000);
