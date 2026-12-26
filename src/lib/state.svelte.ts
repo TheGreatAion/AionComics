@@ -211,10 +211,13 @@ export const reader = $state({
   id: null as number | null,
   /** The image the reader grew out of, so it can shrink back into it. */
   from: null as HTMLImageElement | null,
+  /** The book's cover on screen, which opens like a book, when `from` isn't it. */
+  cover: null as HTMLImageElement | null,
 });
 
-export function openReader(id: number, from: HTMLImageElement | null = null) {
+export function openReader(id: number, from: HTMLImageElement | null = null, cover: HTMLImageElement | null = null) {
   reader.from = from;
+  reader.cover = cover ?? from;
   reader.id = id;
 }
 

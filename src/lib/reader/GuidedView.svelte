@@ -2,6 +2,7 @@
   import { pageUrl, remote, type Panel } from "$lib/api";
   import { untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
+  import { motionMs } from "$lib/look.svelte";
   import type { Ctl } from "./ctl.svelte";
   import { DIM_BLEED, dimClip, outline } from "./outline";
   import PageStatus from "./PageStatus.svelte";
@@ -29,9 +30,12 @@
     c,
     onzone,
     onready,
+    arriving = false,
     img = $bindable(),
   }: {
     c: Ctl;
+    /** The book is still opening onto the page. */
+    arriving?: boolean;
     onzone: (z: "left" | "middle" | "right") => void;
     onready: (img: HTMLImageElement) => void;
     img?: HTMLImageElement;
@@ -221,6 +225,113 @@
   });
   $effect(() => () => clearTimeout(settleTimer));
 
+  // ---------- the page coming apart ----------
+  // The first step onto a panel: the paper goes and the panels move apart, then the camera goes in to
+  // the first one as they close up again, onto the page as it always is in Guided View.
+  const SPREAD = 0.26; // how much further from the middle each panel goes
+  const BACK_OFF = 0.8; // the camera steps back to fit them
+  let turnEl = $state<HTMLDivElement>();
+  let partedOn = "";
+  let mending: (() => void) | undefined; // puts the page back at once
+  let closeUp: (() => void) | undefined; // goes in to the first panel
+
+  function takeApart() {
+    const [L, cameraEl, wrap, steps] = [layout, camera, turnEl, c.steps];
+    const pages = cameraEl ? [...cameraEl.querySelectorAll<HTMLImageElement>(":scope > img")] : [];
+    const [out, pause] = [motionMs(340, 500), motionMs(520, 720)];
+    c.apart = false;
+    if (!L || !cameraEl || !wrap || !steps?.length || !out) return void (c.step = 0);
+    const lit = 0.0025 * Math.max(L.W, L.H);
+    const bits = document.createElement("div");
+    bits.className = "bits";
+    bits.setAttribute("aria-hidden", "true");
+    Object.assign(bits.style, { position: "absolute", inset: "0" });
+    const pct = (v: number) => `${(v * 100).toFixed(3)}%`;
+    const runs = steps.flatMap((s) => {
+      const src = pages[order.indexOf(s.page)];
+      if (!s.panel || !src || !L.pages[s.page]) return [];
+      const ring = outline(inSpread(s.page, s.panel, L), lit / L.W, lit / L.H);
+      const [xs, ys] = [ring.map((q) => q[0]), ring.map((q) => q[1])];
+      const [x, y] = [Math.min(...xs), Math.min(...ys)];
+      const [w, h] = [Math.max(...xs) - x, Math.max(...ys) - y];
+      if (w <= 0 || h <= 0) return [];
+      const bit = document.createElement("div");
+      Object.assign(bit.style, {
+        position: "absolute",
+        left: pct(x),
+        top: pct(y),
+        width: pct(w),
+        height: pct(h),
+        overflow: "hidden",
+        clipPath: `polygon(${ring.map(([a, b]) => `${pct((a - x) / w)} ${pct((b - y) / h)}`).join(", ")})`,
+      });
+      const pic = document.createElement("img");
+      pic.decoding = "sync";
+      pic.src = src.currentSrc || src.src;
+      pic.alt = "";
+      const pg = L.pages[s.page];
+      Object.assign(pic.style, { left: pct((pg.x / L.W - x) / w), top: pct(-y / h), width: pct(pg.w / L.W / w), height: pct(1 / h) });
+      bit.appendChild(pic);
+      bits.appendChild(bit);
+      // From the middle of the page or spread, in shares of the panel's own size.
+      const to = `translate(${pct(((x + w / 2 - 0.5) * SPREAD) / w)}, ${pct(((y + h / 2 - 0.5) * SPREAD) / h)})`;
+      return [{ bit, to }];
+    });
+    // Over the dimming, whose edges would show as lines across the pieces.
+    cameraEl.appendChild(bits);
+    const apart = "cubic-bezier(.2,1.3,.4,1)";
+    const glide = "cubic-bezier(0.65, 0, 0.35, 1)";
+    const all: Animation[] = [];
+    const run = (el: Element, frames: Keyframe[], o: KeyframeAnimationOptions) => all.push(el.animate(frames, { fill: "forwards", ...o }));
+    for (const { bit, to } of runs) run(bit, [{ transform: "none" }, { transform: to }], { duration: out, easing: apart });
+    for (const p of pages) run(p, [{ opacity: 1 }, { opacity: 0 }], { duration: out * 0.45, easing: "ease-out" });
+    run(wrap, [{ scale: 1 }, { scale: BACK_OFF }], { duration: out, easing: "cubic-bezier(.3,0,.2,1)" });
+    let timer: ReturnType<typeof setTimeout>;
+    partedOn = key;
+    mending = () => {
+      clearTimeout(timer);
+      mending = closeUp = undefined;
+      bits.remove();
+      all.forEach((a) => a.cancel());
+    };
+    closeUp = () => {
+      clearTimeout(timer);
+      closeUp = undefined;
+      c.step = 0;
+      c.part = 0;
+      for (const { bit, to } of runs) run(bit, [{ transform: to }, { transform: "none" }], { duration: ms, easing: glide });
+      // The page is back, dimmed round its first panel, before the pieces fade off it.
+      for (const p of pages) run(p, [{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1, offset: 0.72 }, { opacity: 1 }], { duration: ms, easing: "linear" });
+      run(bits, [{ opacity: 1 }, { opacity: 1, offset: 0.68 }, { opacity: 0 }], { duration: ms, easing: "linear" });
+      run(wrap, [{ scale: BACK_OFF }, { scale: 1 }], { duration: ms, easing: glide });
+      timer = setTimeout(() => mending?.(), ms + 60);
+    };
+    timer = setTimeout(() => closeUp?.(), pause);
+  }
+  $effect(() => {
+    c.takeApart = takeApart;
+    return () => {
+      c.takeApart = null;
+      mending?.();
+    };
+  });
+  // Without the look at the whole page first, it comes apart by itself once it's there.
+  $effect(() => {
+    if (prefs.guidedOverview || !c.apart || arriving || c.step >= 0 || !c.steps?.length || !cam || !order.every((i) => painted[i])) return;
+    const t = setTimeout(takeApart, 120);
+    return () => clearTimeout(t);
+  });
+  // Any other move puts the page back together at once; going on early just closes it up sooner.
+  $effect(() => {
+    const now = `${key}:${c.step}`;
+    const card = c.endCard;
+    untrack(() => {
+      if (!mending) return;
+      if (now === `${partedOn}:0` && !card) closeUp?.();
+      else if (now !== `${partedOn}:-1` || card) mending();
+    });
+  });
+
   /** Scale baked into the layout: the camera's when sharp, none while it glides. */
   const k = $derived(crisp && view ? view.s : 1);
 
@@ -375,7 +486,7 @@
   role="presentation"
 >
   {#key key}
-    <div class="turn" in:turn out:turn>
+    <div class="turn" bind:this={turnEl} in:turn out:turn>
       <div
         class="camera"
         bind:this={camera}
@@ -439,10 +550,12 @@
   .camera.animate {
     transition: transform var(--ms) cubic-bezier(0.65, 0, 0.35, 1);
   }
-  .camera img {
+  .camera img,
+  .camera :global(.bits img) {
     position: absolute;
     top: 0;
     height: 100%;
+    max-width: none;
     user-select: none;
     filter: var(--page-filter, none);
   }

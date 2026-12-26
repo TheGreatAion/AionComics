@@ -68,6 +68,11 @@ export class Ctl {
   /** The panel the book was left on, to go back to once the page's panels have come in. */
   resume = $state<GuidedSpot | null>(null);
   fullscreen = $state(false);
+  /** Guided View has just been turned on, or a book opened in it: the first step onto a panel takes
+   *  the page apart (see GuidedView). Once only; after that the camera just glides. */
+  apart = $state(false);
+  /** Set by Guided View: takes the page apart, then goes to its first panel. */
+  takeApart: (() => void) | null = null;
   landOnLast = false; // stepping back into a page lands on its last panel
   /** A double-clicked point (page, and 0–1 across and down it) to zoom into once its panels load. */
   zoomAt: { page: number; x: number; y: number } | null = null;
@@ -173,6 +178,7 @@ export class Ctl {
     this.page = this.align(info.startPage);
     this.resume = spot && this.shown.includes(spot.page) ? spot : null;
     if (!this.resume) this.view.guided = wasGuided;
+    this.apart = this.view.guided && !this.resume;
     this.openedAt = this.page;
     this.seek++;
   }
@@ -446,6 +452,7 @@ export class Ctl {
       return;
     }
     if (this.mode === "guided" && this.steps && this.step < this.steps.length - 1) {
+      if (this.step < 0 && this.apart && this.takeApart) return this.takeApart();
       this.step++;
       this.part = 0;
       return;
@@ -597,6 +604,7 @@ export class Ctl {
     }
     this.zoomAt = { page, x, y };
     if (!this.guided) this.toggleGuided();
+    this.apart = false;
   }
 
   toggleGuided() {
@@ -604,6 +612,7 @@ export class Ctl {
     this.step = -1;
     this.part = 0;
     this.resume = null;
+    this.apart = this.guided;
     if (this.guided) this.magnifier = false;
   }
 
