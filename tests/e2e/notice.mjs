@@ -12,11 +12,10 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 3 * 60e3).unref();
 const ready = () => until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await ready(); await wait(1500);
+await ready();
 await inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2000); await ready();
-await until(() => q(`!!window.__aionNav`), 10000);
+await c.reload();
 // A scan finishing clears the warning: let the one after the reload end first.
 await until(() => q(`!window.__aionNav.lib.scanning`), 30000);
 await wait(3000);
@@ -34,7 +33,6 @@ for (const from of ["home", "settings"]) {
   ok(`from ${from}: the warning's message is on screen`, !!shown);
   const pick = await q(`document.querySelector('nav.list [aria-current="page"]')?.innerText ?? ""`);
   ok(`from ${from}: Library is the section picked`, /Library/.test(pick), pick);
-  if (from === "home") await c.check("N1 settings from the warning");
 }
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(0);

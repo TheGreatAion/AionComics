@@ -2,20 +2,22 @@
 // react to a click but can't be reached with the keyboard, pictures with no description, text
 // below the contrast minimum, small click targets, where Tab goes and whether you can see it,
 // dialog boxes keeping focus, the right-click menu from the keyboard, the reader shutting off the
-// page behind it, and the layout at 200% zoom. Writes shots/a11y/report.json and pictures, and
+// page behind it, and the layout at 200% zoom. Writes report.json and pictures to shots, and
 // checks the things that must hold. Reaches no one.
 import { writeFileSync } from "node:fs";
 import { connect, wait } from "./cdp.mjs";
 import { WORK as S, mine } from "./env.mjs";
-const OUT = S + "shots/a11y/";
+// In two halves that run side by side: "dark" walks every screen with Tab and at 200%, "light" does
+// the light theme's contrast, then search, the boxes, the menu and the reader.
+const PART = process.argv[2];
+const OUT = S + `shots/a11y-${PART}/`;
 const c = await connect(OUT);
 await c.size(1400, 900);
 const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
 const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 9 * 60e3).unref();
-await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`));
-await wait(1500);
+await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, .welcome"))`));
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
@@ -152,12 +154,17 @@ const FOCUS = `(() => {
 })()`;
 
 async function tabWalk(n = 60) {
-  await q(`document.activeElement?.blur(); window.focus(); 1`);
+  await q(`document.activeElement?.blur(); window.focus(); window.__walked = new Set(); 1`);
   const seen = [];
   for (let i = 0; i < n; i++) {
     await c.key("Tab", "Tab", 9);
-    await wait(120);
-    seen.push(await q(FOCUS));
+    await wait(60);
+    // Back on something already visited: the rest would only repeat.
+    if (await q(`(() => { const e = document.activeElement, w = window.__walked; if (!e || e === document.body) return false; if (w.has(e)) return true; w.add(e); return false; })()`)) break;
+    let at = await q(FOCUS);
+    // On a busy PC the outline can be drawn a moment late.
+    for (let k = 0; k < 10 && at.at !== "body" && !at.ring && !at.typing; k++) { await wait(100); at = await q(FOCUS); }
+    seen.push(at);
   }
   return seen;
 }
@@ -174,10 +181,9 @@ const pages = [
   ["story arc", { name: "people", kind: "arc", value: "The Zoo" }],
 ];
 const top = async () => { await q(`document.querySelectorAll("*").forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }); 1`); await wait(300); };
-for (const theme of ["dark", "light"]) {
-  await q(`localStorage.setItem("aion.theme", "${theme}"); location.reload()`);
-  await wait(2500);
-  await until(() => q(`!!window.__aionNav`), 10000);
+{
+  const theme = PART;
+  await c.reload(`localStorage.setItem("aion.theme", "${theme}")`);
   for (const [name, route] of pages) {
     await q(`window.__aionNav.nav.go(${JSON.stringify(route)}); 1`);
     await wait(2000);
@@ -202,10 +208,9 @@ for (const theme of ["dark", "light"]) {
   }
 }
 
+if (PART === "light") {
 // Search (Ctrl+K).
-await q(`localStorage.setItem("aion.theme", "dark"); location.reload()`);
-await wait(2500);
-await until(() => q(`!!window.__aionNav`), 10000);
+await c.reload(`localStorage.setItem("aion.theme", "dark")`);
 await c.key("k", "KeyK", 75, 2);
 await wait(800);
 report.search = { focusOnOpen: await q(FOCUS), scan: await q(SCAN) };
@@ -235,11 +240,12 @@ for (const [name, open] of [
 }
 
 // The right-click menu, from the keyboard.
-await q(`document.querySelector("[data-book]")?.focus(); 1`);
+await until(() => q(`(() => { document.querySelector("[data-book]")?.focus(); return !!document.activeElement?.closest("[data-book]"); })()`), 10000);
 const opener = (await q(FOCUS)).at;
-await c.key("ContextMenu", "ContextMenu", 93);
-await wait(500);
 const inMenu = `!!document.activeElement?.closest(".menu")`;
+await c.key("ContextMenu", "ContextMenu", 93);
+await until(() => q(inMenu), 5000);
+await wait(300);
 report.menu = { opener, byKey: await q(`!!document.querySelector(".menu")`), focus: await q(FOCUS), focusInMenu: await q(inMenu), roles: await q(`[...document.querySelectorAll(".menu [role], .menu")].slice(0, 4).map((e) => e.getAttribute("role"))`) };
 await c.key("ArrowDown", "ArrowDown", 40);
 await wait(150);
@@ -258,17 +264,18 @@ report.reader.scan = await q(SCAN);
 report.reader.tab = await tabWalk(30);
 await c.shot("reader");
 await c.key("Escape", "Escape", 27);
+}
 
 writeFileSync(OUT + "report.json", JSON.stringify(report, null, 1));
 
 let fails = 0;
 const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? "  ok  " : "  FAIL", what, extra); };
 for (const [name, p] of Object.entries(report.pages)) {
+  if (PART === "light") { ok(`${name}: text contrast, light`, !p.light.lowContrast.length, JSON.stringify(p.light.lowContrast)); continue; }
   ok(`${name}: every button and field has a name`, !p.dark.unnamed.length, p.dark.unnamed.join(" ;; "));
   ok(`${name}: nothing only works with a mouse`, !p.dark.clickOnly.length, p.dark.clickOnly.join(" ;; "));
   ok(`${name}: every picture is described`, !p.dark.noAlt.length, p.dark.noAlt.join(" ;; "));
   ok(`${name}: text contrast, dark`, !p.dark.lowContrast.length, JSON.stringify(p.dark.lowContrast));
-  ok(`${name}: text contrast, light`, !p.light.lowContrast.length, JSON.stringify(p.light.lowContrast));
   const unseen = p.tab.filter((f) => f.at !== "body" && !f.ring && !f.typing);
   ok(`${name}: you can see where Tab is`, !unseen.length, unseen.map((f) => `${f.at} [${f.outline}]`).join(" ;; "));
   ok(`${name}: no sideways scrolling at 200%`, !p.zoom200, (p.zoomPast ?? []).join(" ;; "));
@@ -278,11 +285,13 @@ for (const [name, d] of Object.entries(report.dialogs)) {
   ok(`${name} box: Tab stays inside`, !d.leftTheBox.length, d.leftTheBox.slice(0, 3).join(" ;; "));
   ok(`${name} box: gives the focus back`, d.after === d.before, d.after);
 }
+if (PART === "light") {
 ok("menu: opens from the keyboard onto its first item", report.menu.byKey && report.menu.focusInMenu && report.menu.roles[0] === "menu", report.menu.focus.at);
 ok("menu: arrow keys move through it", report.menu.afterArrow.at !== report.menu.focus.at && report.menu.arrowInMenu, report.menu.afterArrow.at);
 ok("menu: Escape gives the focus back", report.menu.afterEscape === report.menu.opener, report.menu.afterEscape);
 const behind = report.reader.tab.filter((f) => f.behind);
 ok("reader: Tab stays on the reader, not the page behind it", !behind.length, behind.slice(0, 4).map((f) => f.at).join(" ;; "));
+}
 console.log(fails ? `${fails} FAILED` : "all passed");
 console.log("errors:", c.errors.length, JSON.stringify(c.errors.slice(0, 3)));
 c.ws.close();

@@ -14,12 +14,10 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 3 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2000);
-await until(() => q(`!!window.__aionNav`), 10000);
+await c.reload();
 const away = () => c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
 
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
@@ -160,12 +158,12 @@ await c.check("A4 arcs row and heading");
 await c.clickText(".cvbar .sw", "Show missing");
 await wait(400);
 ok("the switch hides them", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
-await q(`location.reload()`); await wait(2000);
-await until(() => q(`!!window.__aionNav`), 10000);
+await c.reload();
 await q(`window.__aionNav.nav.go({ name: "series", id: ${saga.id} }); 1`);
 await until(() => q(`!!document.querySelector(".cvbar")`), 10000);
 await wait(500);
 ok("and stays hidden", (await q(`document.querySelectorAll(".card.ghost").length`)) === 0);
+await until(() => q(`!!document.querySelector(".runmap .bracket")`), 10000);
 await q(`document.querySelector(".runmap .bracket").click(); 1`);
 await until(() => q(`!!document.querySelector(".arc .order .part")`), 10000);
 ok("the bracket opens the arc's reading order", (await q(`document.querySelector(".arc h1")?.textContent`)) === "The Zoo");

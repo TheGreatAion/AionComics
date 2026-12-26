@@ -16,11 +16,10 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2000);
+await c.reload();
 await until(() => q(`!!window.__aionFiles`), 10000);
 
 const manga = (await inv("nav")).collections.find((x) => x.name === "Manga").id;
@@ -57,7 +56,8 @@ await c.clickText(`${R} .pill`, "^Add");
 const job = await until(async () => (await inv("jobs_list")).find((j) => j.kind === "add" && j.finished));
 ok("3 added, 2 old versions replaced", job?.state === "done" && job.outcome.added === 3 && job.outcome.replaced === 2, JSON.stringify(job?.outcome));
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
+// The new one is in once the scan after the job has run.
+await until(async () => (await cards()).length === 4, 10000);
 
 const K = `${ROOT}/Manga/Kingdom`;
 ok("old files gone, new ones in", !existsSync(`${K}/Kingdom v02.cbz`) && !existsSync(`${K}/Kingdom v03.cbz`) && existsSync(`${K}/Kingdom v02 (2026) (Digital).cbz`) && existsSync(`${K}/Kingdom v03 (2026) (Digital).cbz`));

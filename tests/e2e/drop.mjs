@@ -7,14 +7,11 @@ const c = await connect(S + "shots/drop/");
 const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 await until(() => c.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 // The scratch library, on its DC page.
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await c.ev(`location.reload(); 1`);
-await wait(2500);
-await until(() => c.ev(`!!window.__aionNav`), 10000);
+await c.reload();
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
 await c.ev(`window.__aionNav.nav.root({ name: "collection", id: ${dc} }); 1`);
 await wait(1500);

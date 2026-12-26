@@ -18,9 +18,9 @@ param(
   [int]$Port = 9333
 )
 $ErrorActionPreference = "Stop"
-$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "a11y", "motion")
+$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "a11y", "a11y-light", "motion")
 # The longest, started first so none is left running by itself at the end.
-$long = @("adding", "a11y", "sheets", "matcher", "welcome", "archives")
+$long = @("a11y", "adding", "a11y-light", "matcher", "sheets", "arcs")
 # These check animations and messages at set moments, so they wait for the PC to be quiet.
 $alone = @("notice", "motion")
 if ($Test -contains "all") { $Test = $all }
@@ -75,7 +75,11 @@ function Run([string]$dataHome, [string]$script, [string[]]$params = @()) {
   $p = Start-Process $copy -PassThru
   # Each line shown as it comes (and kept, to count what failed).
   $lines = @()
-  try { & node (Join-Path $PSScriptRoot $script) @params 2>&1 | ForEach-Object { Write-Host $_; $lines += "$_" } } finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; Clean }
+  try {
+    & node (Join-Path $PSScriptRoot $script) @params 2>&1 | ForEach-Object { Write-Host $_; $lines += "$_" }
+    # A test in two halves counts as passed only if both got to the end.
+    if ($LASTEXITCODE) { $script:stopped = $true }
+  } finally { Stop-Process -Id $p.Id -ErrorAction SilentlyContinue; Clean }
   return ($lines -join "`n")
 }
 
@@ -147,6 +151,7 @@ foreach ($t in $Test) {
   Write-Host "`n== $t" -ForegroundColor Cyan
   Clean
   $h = Fresh $t
+  $stopped = $false
   switch ($t) {
     "welcome" { Fixture "library"; $o = Run $h "welcome.mjs" @("folder"); $o += "`n" + (Run (Fresh "welcome-fresh") "welcome.mjs" @("fresh")) }
     "folders" { $o = Run $h "folders.mjs" }
@@ -174,13 +179,14 @@ foreach ($t in $Test) {
     "details" { Fixture "library"; $o = Run $h "details.mjs" }
     "sheets" { Fixture "library"; $o = Run $h "sheets.mjs" }
     "title-look" { Fixture "library"; $o = Run $h "title-look.mjs" }
-    "a11y" { Fixture "library"; $o = Run $h "a11y.mjs" }
+    "a11y" { Fixture "library"; $o = Run $h "a11y.mjs" @("dark") }
+    "a11y-light" { Fixture "library"; $o = Run $h "a11y.mjs" @("light") }
     "motion" { Fixture "library"; $o = Run $h "motion.mjs" }
     "reader-look" { Fixture "library"; Fixture "look" @((Join-Path $Work "io-comics\DC\Look")); $o = Run $h "reader-look.mjs" }
     default { $results[$t] = "unknown test"; continue }
   }
   $failed = ([regex]::Matches($o, "(?m)^\s*FAIL\b")).Count
-  $results[$t] = if ($failed) { "$failed FAILED" } elseif ($o -match "all passed") { "passed" } else { "did not finish" }
+  $results[$t] = if ($failed) { "$failed FAILED" } elseif (-not $stopped -and $o -match "all passed|pictures taken") { "passed" } else { "did not finish" }
 }
 Clean
 Write-Host "`n== Results" -ForegroundColor Cyan
