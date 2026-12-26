@@ -28,15 +28,20 @@
 
   let { id, book: startBook }: { id: number; book?: number } = $props();
   let data = $state<SeriesView | null>(null);
+  const visit = untrack(() => nav.visit);
 
   $effect(() => {
     void lib.version;
     const sid = id;
-    api.series(sid).then((d) => {
-      if (sid !== id) return;
-      data = d;
-      nav.restore();
-    });
+    api.series(sid).then(
+      (d) => {
+        if (sid !== id) return;
+        data = d;
+        nav.restore();
+      },
+      // Back to a series that has been removed since.
+      () => !data && !remote && nav.gone(visit),
+    );
   });
 
   const all = $derived(data?.sections.flatMap((s) => s.comics) ?? []);

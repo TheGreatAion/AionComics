@@ -18,7 +18,7 @@ param(
   [int]$Port = 9333
 )
 $ErrorActionPreference = "Stop"
-$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "a11y", "a11y-light", "motion")
+$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "back", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "a11y", "a11y-light", "motion")
 # The longest, started first so none is left running by itself at the end.
 $long = @("a11y", "adding", "a11y-light", "matcher", "sheets", "arcs")
 # These check animations and messages at set moments, so they wait for the PC to be quiet.
@@ -163,6 +163,7 @@ foreach ($t in $Test) {
     }
     "two-windows" { Fixture "library" @("--big"); $o = Run $h "two-windows.mjs" @($copy) }
     "home-library" { Fixture "library"; $o = Run $h "home-library.mjs" }
+    "back" { Fixture "library"; $o = Run $h "back.mjs" }
     "notice" { Fixture "library"; $o = Run $h "notice.mjs" }
     "drop" { Fixture "library"; $o = Run $h "drop.mjs" }
     "comicvine" {

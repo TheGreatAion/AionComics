@@ -39,6 +39,7 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 | `archives` | Adding `.rar`, solid `.rar`, `.7z`, archives of page folders and a single `.cbr`; every book opens with all its pages |
 | `two-windows` | Two windows on one library: one waits while the other copies, and both show the result |
 | `home-library` | Books for a new series dropped on Home ask which library they go in |
+| `back` | Back is on every page but Home, goes one page at a time and always ends at Home |
 | `drop` | A second drop while the review is open joins it |
 | `comicvine` | After adding: "Add a key" without a Comic Vine key, "Find on Comic Vine" per series with one |
 | `matcher` | The matcher's last step, for one book and for a whole series |

@@ -20,13 +20,22 @@ export type Route =
   | { name: "files" }
   | { name: "settings" };
 
-type Entry = { route: Route; scroll: number };
+/** `visit` tells two visits to the same page apart. */
+type Entry = { route: Route; scroll: number; visit: number };
+
+/** How many pages Back remembers; past that the oldest go, but never Home. */
+const STEPS = 60;
 
 class Nav {
-  stack = $state<Entry[]>([{ route: { name: "home" }, scroll: 0 }]);
+  /** Where you've been, Home first: Back always ends there. */
+  stack = $state<Entry[]>([{ route: { name: "home" }, scroll: 0, visit: 0 }]);
+  private visits = 0;
 
   get current(): Route {
     return this.stack[this.stack.length - 1].route;
+  }
+  get visit() {
+    return this.stack[this.stack.length - 1].visit;
   }
   /** Where Back goes. */
   get previous(): Route | undefined {
@@ -35,14 +44,30 @@ class Nav {
   get canGoBack() {
     return this.stack.length > 1;
   }
-  /** Drill deeper (keeps history and remembers where you were on this page). */
-  go(r: Route) {
-    this.stack[this.stack.length - 1].scroll = window.scrollY;
-    this.stack.push({ route: r, scroll: 0 });
+  private here(r: Route) {
+    return JSON.stringify(r) === JSON.stringify(this.current);
   }
-  /** Jump from the top bar (resets history). */
+  /** Opens a page, remembering this one and where you were on it. The page you're on opens afresh. */
+  go(r: Route) {
+    const next = { route: r, scroll: 0, visit: ++this.visits };
+    if (this.here(r)) {
+      this.stack[this.stack.length - 1] = next;
+      return;
+    }
+    this.stack[this.stack.length - 1].scroll = window.scrollY;
+    this.stack.push(next);
+    if (this.stack.length > STEPS) this.stack.splice(1, 1);
+  }
+  /** Goes to one of the app's own pages. Home starts over; the page you're on goes back to its top. */
   root(r: Route) {
-    this.stack = [{ route: r, scroll: 0 }];
+    const here = this.here(r);
+    if (!here && r.name !== "home") return this.go(r);
+    const top = { route: r, scroll: 0, visit: here ? this.visit : ++this.visits };
+    this.stack = r.name === "home" ? [top] : [...this.stack.slice(0, -1), top];
+  }
+  /** The page you're on isn't in the library anymore: on to the one before it. */
+  gone(visit: number) {
+    if (this.stack.length > 1 && this.visit === visit) this.stack.pop();
   }
   /** Set by a page that has something to do just before Back takes it away. */
   leaving: (() => void) | null = null;
