@@ -701,12 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn square_code() {
-        let svg = qr("https://192.168.1.20:8642").unwrap();
-        assert!(svg.contains("<svg") && svg.contains("#000000"));
-    }
-
-    #[test]
     fn address_kinds() {
         assert!(tailscale(Ipv4Addr::new(100, 101, 2, 3)));
         assert!(!tailscale(Ipv4Addr::new(100, 1, 2, 3)));

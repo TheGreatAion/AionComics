@@ -1630,29 +1630,6 @@ mod real_library {
 }
 
 #[cfg(test)]
-mod real_queries {
-    //! `AION_TEST_DB=<copy of library.db> AION_TEST_ROOT=H:\Comics cargo test --lib real_queries -- --ignored --nocapture`
-    use super::*;
-
-    #[test]
-    #[ignore]
-    fn home_rows() {
-        let conn = db::open(Path::new(&std::env::var("AION_TEST_DB").unwrap())).unwrap();
-        let now = scan::now();
-        let show = |name: &str, v: &[db::ComicCard]| {
-            println!("{name} ({}): {}", v.len(), v.iter().take(6).map(|c| format!("{} {}", c.series_name, c.label)).collect::<Vec<_>>().join(" | "));
-        };
-        show("continue", &db::continue_reading(&conn, now, 50).unwrap());
-        show("up next", &db::up_next(&conn, 50).unwrap());
-        show("pick up", &db::pick_up_again(&conn, now, 50).unwrap());
-        let vin: i64 = conn.query_row("SELECT id FROM series WHERE name='Vinland Saga'", [], |r| r.get(0)).unwrap();
-        let v = db::series_view(&conn, vin).unwrap();
-        println!("vinland backfill: {:?}", v.backfill.map(|b| (b.before_label, b.count)));
-        println!("search yukimura: {:?}", db::search_all(&conn, "yukimura").unwrap().creators.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
-    }
-}
-
-#[cfg(test)]
 mod crashes {
     #[test]
     fn crash_is_written_down() {
