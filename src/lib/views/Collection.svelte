@@ -19,6 +19,7 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look } from "$lib/look.svelte";
   import { CLOSE_EASE, carryIn, carrying, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
+  import { growMs, growOnto, growingInto } from "$lib/grow";
   import { Reflow } from "$lib/reflow";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { printed } from "$lib/titles";
@@ -79,6 +80,17 @@
   // flying back here from its series' page: that's a page you've just seen.
   const ARRIVE_MS = 1200;
   let arriving = $state(!carrying());
+  // Opened from its panel on Home: the panel grows into the frame round the name (see grow.ts).
+  let opening = $state(untrack(() => growingInto(id)));
+  const headerWait = untrack(() => (opening ? growMs() * 0.9 : 0));
+  // The grid waits for the rest of Home to clear it.
+  const gridWait = untrack(() => (opening ? Math.round(growMs() * 0.7) : 0));
+  let stopGrowing: (() => void) | undefined;
+  $effect(() => () => stopGrowing?.());
+  // The covers the name's letters run through as the page opens: the first ones in the grid, but not
+  // on the way back from a series.
+  const flick = carrying() ? [] : undefined;
+  const runs = $derived(flick ?? (data?.series ?? []).filter((s) => s.coverReady && s.coverId !== null).slice(0, 14).map((s) => s.coverId!));
   let arriveTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(arriveTimer));
   let page = $state<HTMLElement>();
@@ -96,6 +108,18 @@
       nav.restore();
       const back = takeCarried();
       if (back) laidOut().then(() => setDown(back.held, page?.querySelector<HTMLImageElement>(`[data-tile="${back.tile}"] img`), { ms: closeMs(), easing: CLOSE_EASE }));
+      if (opening && !stopGrowing) {
+        stopGrowing = () => {};
+        laidOut().then(() => {
+          const top = page?.querySelector<HTMLElement>(".top");
+          if (!top) return void (opening = false);
+          const art = (cover: number) => {
+            const s = d.series.find((x) => x.coverId === cover);
+            return (s && page?.querySelector<HTMLElement>(`[data-tile="s${s.id}"] :is(.art, .cover)`)) || null;
+          };
+          stopGrowing = growOnto(top, art, () => (opening = false));
+        });
+      }
       if (!whole) {
         wholeTimer = setTimeout(() => {
           whole = true;
@@ -241,7 +265,7 @@
 {/snippet}
 
 {#if data}
-  <div class="page collection" bind:this={page}>
+  <div class="page collection" class:opening bind:this={page}>
   <!-- The headline as a comic panel: inked frame, the collection's counts in a caption box on its
        corner, and a cover printed behind the letters. -->
   <div class="top" class:inked={look.backdrop && backdrop}>
@@ -261,7 +285,7 @@
         {#snippet aside()}{@render feature(features[0], data!.series[0], 160)}{/snippet}
       </LetterHeadline>
     {:else}
-      <LetterHeadline text={data.name} covers={letterCovers} />
+      <LetterHeadline text={data.name} covers={letterCovers} flick={runs} wait={headerWait} />
     {/if}
   </div>
   <div class="toolbar">
@@ -320,7 +344,7 @@
   {:else if few}
     <!-- The one series is beside the headline already. -->
   {:else if shown.length}
-    <div class="grid" class:arriving bind:this={grid}>
+    <div class="grid" class:arriving style:--hold="{gridWait}ms" bind:this={grid}>
       {#each drawn as s (s.id)}
         <SeriesTile
           tile="s{s.id}"
@@ -332,6 +356,7 @@
           detail={howFar(s)}
           stars={s.stars}
           ribbon={s.wanted}
+          series={s.id}
           onclick={(e) => open(e, s)}
           oncontextmenu={(e) => seriesMenu(e, s, false)}
         />
@@ -358,6 +383,16 @@
     padding: 44px 24px 40px;
     border: 4px solid var(--panel-line);
     background: var(--raised);
+  }
+  /* Its frame is still on its way here. */
+  .opening .top {
+    visibility: hidden;
+  }
+  .toolbar {
+    transition: opacity var(--normal);
+  }
+  .opening .toolbar {
+    opacity: 0;
   }
   .top > :global(.headline) {
     position: relative;
@@ -439,43 +474,43 @@
   /* Covers arrive in reading order when the page opens, the first dozen a little apart. Only the
      first screenful moves: animating every cover of a big library at once made opening it stutter. */
   .grid.arriving > :global(:nth-child(-n + 16)) {
-    animation: cover-in var(--slow) var(--ease) 0.06s both;
+    animation: cover-in var(--slow) var(--ease) calc(var(--hold, 0ms) + 60ms) both;
   }
   .grid.arriving > :global(:nth-child(1)) {
-    animation-delay: 0ms;
+    animation-delay: calc(var(--hold, 0ms) + 0ms);
   }
   .grid.arriving > :global(:nth-child(2)) {
-    animation-delay: 25ms;
+    animation-delay: calc(var(--hold, 0ms) + 25ms);
   }
   .grid.arriving > :global(:nth-child(3)) {
-    animation-delay: 50ms;
+    animation-delay: calc(var(--hold, 0ms) + 50ms);
   }
   .grid.arriving > :global(:nth-child(4)) {
-    animation-delay: 75ms;
+    animation-delay: calc(var(--hold, 0ms) + 75ms);
   }
   .grid.arriving > :global(:nth-child(5)) {
-    animation-delay: 100ms;
+    animation-delay: calc(var(--hold, 0ms) + 100ms);
   }
   .grid.arriving > :global(:nth-child(6)) {
-    animation-delay: 125ms;
+    animation-delay: calc(var(--hold, 0ms) + 125ms);
   }
   .grid.arriving > :global(:nth-child(7)) {
-    animation-delay: 150ms;
+    animation-delay: calc(var(--hold, 0ms) + 150ms);
   }
   .grid.arriving > :global(:nth-child(8)) {
-    animation-delay: 175ms;
+    animation-delay: calc(var(--hold, 0ms) + 175ms);
   }
   .grid.arriving > :global(:nth-child(9)) {
-    animation-delay: 200ms;
+    animation-delay: calc(var(--hold, 0ms) + 200ms);
   }
   .grid.arriving > :global(:nth-child(10)) {
-    animation-delay: 225ms;
+    animation-delay: calc(var(--hold, 0ms) + 225ms);
   }
   .grid.arriving > :global(:nth-child(11)) {
-    animation-delay: 250ms;
+    animation-delay: calc(var(--hold, 0ms) + 250ms);
   }
   .grid.arriving > :global(:nth-child(12)) {
-    animation-delay: 275ms;
+    animation-delay: calc(var(--hold, 0ms) + 275ms);
   }
   .page {
     position: relative;

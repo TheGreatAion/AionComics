@@ -250,6 +250,7 @@
         {#each shown as it (it.key)}
           <SeriesTile
             tile={it.key}
+            series={it.book ? undefined : it.series!.id}
             coverId={it.coverId}
             ratio={it.book ? it.book.coverRatio : it.series!.coverRatio}
             books={it.series?.count ?? 1}

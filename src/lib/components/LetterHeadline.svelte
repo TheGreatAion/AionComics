@@ -23,10 +23,11 @@
 
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { coverUrl } from "$lib/api";
+  import { coverUrl, remote } from "$lib/api";
   import { motionMs } from "$lib/look.svelte";
   import { warmImage } from "$lib/preload";
   import { LEAD, setName, setSub, splitTitle } from "$lib/titles";
+  import { flickLetters } from "$lib/flick";
 
   // A name set huge, each letter cut out of a cover. Covers take the letters in turn, so with fewer
   // books than letters they repeat, each time cut from a different part of the cover; with none the
@@ -45,6 +46,8 @@
     asideWidth = 460,
     beside = $bindable(false),
     series = false,
+    flick = [],
+    wait = 0,
   }: {
     text: string;
     covers: number[];
@@ -54,6 +57,10 @@
     beside?: boolean;
     /** A series' name, set by the rules in titles.ts; `tallest` and `aside` don't apply. */
     series?: boolean;
+    /** Covers each letter runs through before it stops on its own (none: it's just there). */
+    flick?: number[];
+    /** How long to hold off that, in ms, while the page is still opening. */
+    wait?: number;
   } = $props();
 
   // A cover that doesn't load (one being made for the first time can take a moment) is asked for
@@ -203,28 +210,58 @@
   const ALL_STEPS = 320;
   let svg = $state<SVGSVGElement>();
   let slipped = false;
+  let canvas = $state<HTMLCanvasElement>();
+  // While its letters run through covers the name is drawn on the canvas; before, not at all.
+  const flicks = untrack(() => !series && !remote && flick.length >= 4 && covers.length > 0 && motionMs(1, 1) > 0);
+  let running = $state(flicks);
+  let hushed = $state(flicks);
+  let stop: (() => void) | undefined;
+  $effect(() => () => stop?.());
   $effect(() => {
     if (!svg || !layout || slipped) return;
     slipped = true;
     const { off, letters } = layout;
     if (!motionMs(1, 1)) return;
     const step = Math.min(STEP, ALL_STEPS / letters.length);
-    for (const el of svg.querySelectorAll<SVGTextElement>("[data-second]"))
+    if (flicks && canvas) {
+      stop = flickLetters(canvas, layout, {
+        covers: untrack(() => flick).map(coverUrl),
+        own: letters.map((l) => (l.cover === null ? null : coverUrl(l.cover))),
+        font: `${layout.fs}px ${DISPLAY_FONT}`,
+        wait: untrack(() => wait),
+        // The second print slips out from behind each letter as it stops.
+        onstart: (lands) => {
+          hushed = false;
+          slip(off, (i) => lands[i]);
+        },
+        onend: () => (running = hushed = false),
+      });
+      return;
+    }
+    slip(off, (i) => motionMs(230, 340) + i * motionMs(step, step * 1.4));
+  });
+  // A name laid out again (the window resized) is no place for letters still running.
+  $effect(() => {
+    void layout;
+    return () => stop?.();
+  });
+  function slip(off: { x: number; y: number }, delay: (letter: number) => number) {
+    for (const el of svg!.querySelectorAll<SVGTextElement>("[data-second]"))
       el.animate(
         [
           { transform: `translate(${-off.x}px, ${-off.y}px)` },
           { transform: `translate(${off.x * 1.3}px, ${off.y * 1.3}px)`, offset: 0.55 },
           { transform: "none" },
         ],
-        { duration: motionMs(360, 520), delay: motionMs(230, 340) + Number(el.dataset.second) * motionMs(step, step * 1.4), easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" },
+        { duration: motionMs(360, 520), delay: delay(Number(el.dataset.second)), easing: "cubic-bezier(.2,.7,0,1)", fill: "backwards" },
       );
-  });
+  }
 </script>
 
 <div class="headline" class:side={layout?.side} bind:this={host} bind:clientWidth={width}>
   <h1 aria-label={text}>
     {#if layout}
-      <svg bind:this={svg} width={layout.w} height={layout.H} aria-hidden="true">
+      <svg bind:this={svg} class:running class:hushed width={layout.w} height={layout.H} aria-hidden="true">
         <defs>
           {#each layout.letters as l, i (i)}
             <clipPath id="{uid}-{i}">
@@ -279,6 +316,7 @@
           {/if}
         {/each}
       </svg>
+      {#if running}<canvas bind:this={canvas} aria-hidden="true"></canvas>{/if}
     {/if}
   </h1>
   {#if aside && layout?.side}
@@ -298,6 +336,7 @@
     justify-content: space-between;
   }
   h1 {
+    position: relative;
     margin: 0;
     font-weight: 400;
     line-height: 0;
@@ -312,6 +351,14 @@
   }
   .under {
     fill: var(--raised);
+  }
+  svg.hushed,
+  svg.running :is(.under, image, .line, .outline) {
+    visibility: hidden;
+  }
+  canvas {
+    position: absolute;
+    pointer-events: none;
   }
   image.waiting {
     visibility: hidden;
