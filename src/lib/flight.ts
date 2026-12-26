@@ -173,12 +173,19 @@ export function carryIn(trip: Trip, img: HTMLImageElement | null | undefined) {
 export function carryBack(series: number, find: (book: number) => HTMLImageElement | null | undefined, others: (number | undefined)[]) {
   const trip = camefrom?.series === series ? camefrom : { tile: `s${series}`, series, cover: null };
   const imgs = [trip.cover, ...others].map((b) => (b != null ? find(b) : null));
-  carry(trip, imgs.find((img) => img && visible(img.getBoundingClientRect())));
+  const img = imgs.find((img) => img && visible(img.getBoundingClientRect()));
+  carry(trip, img);
+  return img && carried ? { img, clone: carried.held.clone } : null;
 }
+
+/** A series' place on the screen it was opened from: its own, or that of one book on Want to read. */
+export const tileOf = (series: number) => (camefrom?.series === series ? camefrom.tile : `s${series}`);
 
 function carry(trip: Trip, img: HTMLImageElement | null | undefined) {
   if (carried) drop(carried.held);
   const held = hold(img);
+  // Under the bars, with the rest of what moves between two screens (see grow.ts).
+  if (held) held.clone.style.zIndex = "calc(var(--z-bar) - 2)";
   carried = held ? { ...trip, held } : null;
 }
 

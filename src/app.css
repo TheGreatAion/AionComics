@@ -687,3 +687,9 @@ li {
     transform: translateX(-14px);
   }
 }
+
+/* Copies of a screen on the move (see grow.ts) are only moved as a whole. */
+.growing * {
+  animation: none !important;
+  transition: none !important;
+}

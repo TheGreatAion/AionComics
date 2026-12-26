@@ -19,7 +19,7 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look } from "$lib/look.svelte";
   import { CLOSE_EASE, carryIn, carrying, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
-  import { growMs, growOnto, growingInto } from "$lib/grow";
+  import { growFrom, growMs, growOnto, growingInto, shrinkFrom, shrinkOnto, shrinking } from "$lib/grow";
   import { Reflow } from "$lib/reflow";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { printed } from "$lib/titles";
@@ -80,9 +80,10 @@
   // The first covers rise into place as the page opens (see .grid.arriving), but not when one is
   // flying back here from its series' page: that's a page you've just seen.
   const ARRIVE_MS = 1200;
-  let arriving = $state(!carrying());
+  const returning = carrying() || shrinking();
+  let arriving = $state(!returning);
   // Opened from its panel on Home: the panel grows into the frame round the name (see grow.ts).
-  let opening = $state(untrack(() => growingInto(id)));
+  let opening = $state(untrack(() => growingInto(`c${id}`)));
   const headerWait = untrack(() => (opening ? growMs() * 0.9 : 0));
   // The grid waits for the rest of Home to clear it.
   const gridWait = untrack(() => (opening ? Math.round(growMs() * 0.7) : 0));
@@ -90,7 +91,7 @@
   $effect(() => () => stopGrowing?.());
   // The covers the name's letters run through as the page opens: the first ones in the grid, but not
   // on the way back from a series.
-  const flick = carrying() ? [] : undefined;
+  const flick = returning ? [] : undefined;
   const runs = $derived(flick ?? (data?.series ?? []).filter((s) => s.coverReady && s.coverId !== null).slice(0, 14).map((s) => s.coverId!));
   let arriveTimer: ReturnType<typeof setTimeout> | undefined;
   $effect(() => () => clearTimeout(arriveTimer));
@@ -109,6 +110,7 @@
       nav.restore();
       const back = takeCarried();
       if (back) laidOut().then(() => setDown(back.held, page?.querySelector<HTMLImageElement>(`[data-tile="${back.tile}"] img`), { ms: closeMs(), easing: CLOSE_EASE }));
+      if (shrinking()) laidOut().then(() => page && (stopGrowing = shrinkOnto(page)));
       if (opening && !stopGrowing) {
         stopGrowing = () => {};
         laidOut().then(() => {
@@ -206,8 +208,18 @@
     });
   });
 
+  // Going Home, the page closes back onto its panel there.
+  $effect(() => {
+    const leaving = (to: { name: string }) => to.name === "home" && shrinkFrom(page?.querySelector<HTMLElement>(":scope > .top"), `c${id}`);
+    nav.leaving = leaving;
+    return () => {
+      if (nav.leaving === leaving) nav.leaving = null;
+    };
+  });
+
   function open(e: MouseEvent, s: SeriesSummary) {
     const from = (e.currentTarget as HTMLElement | null)?.closest("[data-tile]");
+    growFrom(from?.querySelector<HTMLElement>(".art, .fcover"), `s${s.id}`);
     carryIn({ tile: `s${s.id}`, series: s.id, cover: s.coverId }, from?.querySelector("img"));
     nav.go({ name: "series", id: s.id });
   }
