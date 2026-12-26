@@ -47,7 +47,7 @@ Needs Node and Python. The archives and Comic Vine tests also need WinRAR (to ma
 | `picking` | Picking books on a series page with the mouse alone (Pick books, clicking covers, the circle on a hovered cover) and the trash button going straight to the Recycle Bin check |
 | `a11y` | Every screen in the dark theme: names for buttons, fields and pictures, nothing that needs a mouse, text that stands out, seeing where Tab is, and nothing off the side at 200% |
 | `a11y-light` | Text that stands out in the light theme on every screen, and the keyboard in search, boxes, the menu and the reader |
-| `motion` | Covers flying into a series and back, closing up after a filter, dropping in when added, the check stamped on, the next book stepping forward; nothing left behind after any of them, and none with animations off |
+| `motion` | Libraries and series opening from their panel or cover and closing back onto it, covers closing up after a filter, dropping in when added, the check stamped on, the next book stepping forward; nothing left behind after any of them, and none with animations off |
 | `versions` | New versions of books you have (another name, the same number): paired on the review, and replacing carries your place, rating, read mark, bookmark and Want to read over to the new file |
 
 ## How they work
