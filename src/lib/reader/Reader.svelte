@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
-  import { STAR_WORDS, api, coverUrl, duration, remote, storyTitle, type BookStats, type BookTrouble, type ComicCard, type GuidedSpot, type Panel } from "$lib/api";
+  import { STAR_WORDS, api, coverUrl, duration, remote, storyTitle, type BookStats, type BookTrouble, type ComicCard, type GuidedSpot, type Panel, type SeriesEnd as SeriesEndInfo } from "$lib/api";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
@@ -23,6 +23,9 @@
   import Hints from "./Hints.svelte";
   import Ticks from "./Ticks.svelte";
   import { printed } from "$lib/titles";
+
+  import SeriesEnd from "$lib/components/SeriesEnd.svelte";
+  import { openBook } from "$lib/opening";
 
   const loadFlow = () => import("./Flow.svelte");
   const loadBookmarks = () => import("./Bookmarks.svelte");
@@ -59,6 +62,21 @@
   // (Not into continuous scroll, which has no one page to land on; see the load below.)
   let arriving = $state(!!reader.from && visible(reader.from.getBoundingClientRect()));
   let leaving = $state(false);
+  // The cover stays lit where it is while the library dims, until its book is ready to open.
+  let lit = untrack(() => (arriving && reader.cover ? hold(reader.cover, 1500) : null));
+  function unlit() {
+    if (!lit) return;
+    clearTimeout(lit.timer);
+    lit.clone.remove();
+    lit = null;
+  }
+  $effect(() => unlit);
+  // No page to land on after all (it scrolls, or was slow): it fades.
+  $effect(() => {
+    if (arriving || !lit) return;
+    drop(lit);
+    lit = null;
+  });
   let leaveMs = $state(0);
 
   // Never leave a blank screen: if the first page is slow, skip the flight and bring the controls back.
@@ -166,6 +184,7 @@
       const back = c.resume;
       const stop = back && c.page === c.openedAt ? c.stopOf(back) : -1;
       c.resume = null;
+      if (at || stop >= 0 || c.landOnLast || steps.length < 2 || !motionMs(1, 1)) c.apart = false;
       if (at && pages.includes(at.page)) {
         c.step = c.stopAt(at.page, at.x, at.y);
         c.part = 0;
@@ -173,7 +192,8 @@
         c.step = stop;
         c.part = back.part;
       } else if (c.landOnLast) c.step = steps.length - 1;
-      else if (!prefs.guidedOverview && steps.length && c.step < 0) c.step = 0;
+      // (With the page still to come apart, Guided View goes there itself.)
+      else if (!prefs.guidedOverview && steps.length && c.step < 0 && !c.apart) c.step = 0;
       c.zoomAt = null;
       c.landOnLast = false;
       c.holding = false;
@@ -194,7 +214,7 @@
     let timer: ReturnType<typeof setTimeout> | undefined;
     untrack(() => {
       c.steps = null;
-      c.holding = !prefs.guidedOverview || c.landOnLast || !!c.zoomAt || !!c.resume;
+      c.holding = (!prefs.guidedOverview && !c.apart) || c.landOnLast || !!c.zoomAt || !!c.resume;
       if (c.holding) timer = setTimeout(() => (c.holding = false), HOLD_MS);
     });
     Promise.all(pages.map((p) => panelsOf(book, p, rtl).catch(() => [] as Panel[]))).then((lists) => {
@@ -295,6 +315,17 @@
   $effect(() => {
     c.fromPile = waiting?.id ?? null;
   });
+  // The last book of a series known to be over, just read for the first time: the end card is the
+  // whole run (see SeriesEnd). Caught up with one still coming out, it's the usual card.
+  let over = $state<SeriesEndInfo | null>(null);
+  let overKnown = $state(false);
+  $effect(() => {
+    if (!c.endCard || !c.info) return void (overKnown = !!(over = null));
+    const book = c.id;
+    if (c.info.external || c.info.comic.read) return void (overKnown = true);
+    const settle = (v: SeriesEndInfo | null) => book === c.id && c.endCard && ((over = v), (overKnown = true));
+    flush().then(() => api.seriesEnd(book)).then(settle, () => settle(null));
+  });
 
   const readLine = $derived.by(() => {
     if (!read?.sittings) return [];
@@ -331,14 +362,39 @@
     }
     const from = reader.from;
     if (!arriving || !from) return (arriving = false);
+    // On its first page the book is still closed: the cover is the page, and lands as itself. So it
+    // does on a panel, where there's no whole page to open onto.
+    const cover = reader.cover;
+    if (cover?.isConnected && cover.naturalWidth && c.page > 0 && c.step < 0 && c.zoom === 1 && c.rotation === 0 && visible(cover.getBoundingClientRect())) {
+      const pages = [...(img.parentElement?.querySelectorAll("img") ?? [])];
+      const two = c.shown.length === 2 && pages.length === 2;
+      // Under the cover is the page after the spine; its back is the one before.
+      const [under, back] = two ? (c.flipped ? [pages[0], pages[1]] : [pages[1], pages[0]]) : [img, null];
+      openedOn = c.page;
+      stopOpening = openBook({ cover, sharp: c.src(0), under, back, rtl: c.flipped, started: unlit, done: () => (arriving = false) });
+      return;
+    }
+    const clone = from === cover ? lit?.clone : undefined;
+    if (clone && lit) clearTimeout(lit.timer);
+    else unlit();
+    lit = null;
     fly(from.currentSrc || from.src, from.getBoundingClientRect(), img.getBoundingClientRect(), {
+      clone,
       hide: [from, img],
       done: () => (arriving = false),
     });
   }
+  // Turning the page, or going, before the book is open: it's open.
+  let stopOpening: (() => void) | undefined;
+  let openedOn = 0;
+  $effect(() => {
+    if (c.page !== openedOn || c.step >= 0) stopOpening?.();
+  });
+  $effect(() => () => stopOpening?.());
 
   function close() {
     if (leaving) return;
+    stopOpening?.();
     const wasFull = c.fullscreen;
     if (wasFull) c.setFullscreen(false);
     if (pending && pending[0] !== c.id) flush();
@@ -541,6 +597,7 @@
   class:has-flow={c.overlay === "flow"}
   class:hide-cursor={!chrome && !c.magnifier}
   class:leaving
+  class:arriving
   style:--fade="{flightMs()}ms"
   style:--leave="{leaveMs}ms"
   style:--reader-bg={readerBg}
@@ -568,7 +625,7 @@
   {:else if c.info}
     {#key c.id}
       {#if c.mode === "guided"}
-        <GuidedView {c} onzone={zone} onready={arrive} bind:img={pageImg} />
+        <GuidedView {c} {arriving} onzone={zone} onready={arrive} bind:img={pageImg} />
       {:else if c.mode === "scroll"}
         <ScrollView {c} onzone={zone} />
       {:else}
@@ -582,7 +639,22 @@
       <div class="end" class:stepping={!!stepping} bind:this={endCard} role="dialog" aria-label="Finished">
         <!-- In the next book's color: it's what's waiting. -->
         <Wash color={(c.info.next ?? c.info.comic).coverColor} height="100%" strength={0.3} />
-        <div class="end-card">
+        {#if over}
+          {@const w = c.info.next ?? waiting}
+          <SeriesEnd end={over}>
+            <div class="end-foot">
+              {#if !c.info.external}
+                <Stars value={c.rating} size={24} gap={6} onrate={(n) => c.rate(n)} bind:preview={starPreview} label="Rate {c.info.comic.label || 'this book'}" />
+                <span class="word">{shown ? STAR_WORDS[shown - 1] : `Rate ${c.info.comic.label || "it"}`}</span>
+              {/if}
+              <span class="end-ways">
+                {#if w}<button class="btn icon-btn" onclick={() => step(w.id)}><Icon name="play" size={14} />{printed(w.seriesName)} {w.label}</button>{/if}
+                <button class="btn icon-btn" onclick={close}><Icon name="back" size={15} />Library</button>
+              </span>
+            </div>
+          </SeriesEnd>
+        {:else}
+        <div class="end-card" class:unsure={!overKnown}>
           <p class="done">You finished {[printed(c.info.comic.seriesName), c.info.comic.label].filter(Boolean).join(" ")}.</p>
           {#if readLine.length}
             <p class="read fine">{#each readLine as part, i}{#if i}<span class="dot">·</span>{/if}<span>{part}</span>{/each}</p>
@@ -637,6 +709,7 @@
             </div>
           </div>
         </div>
+        {/if}
       </div>
     {/if}
 
@@ -766,7 +839,7 @@
     {/if}
 
     <div class="note glass" class:on={!!c.note}>{c.note}</div>
-    <Hints {c} {overrides} />
+    {#if !arriving}<Hints {c} {overrides} />{/if}
   {:else if !arriving}
     <div class="center spinner"></div>
   {/if}
@@ -781,6 +854,10 @@
     color: var(--text);
     /* The library dims away behind the page as it flies in, and returns as it flies back. */
     animation: dim var(--fade) ease-out;
+  }
+  /* The page isn't seen until the cover gets there. */
+  .reader.arriving :global(.stage :is(img, .dim)) {
+    visibility: hidden;
   }
   @keyframes dim {
     from {
@@ -1147,6 +1224,23 @@
   }
   .end :is(.done, .read, .up, .nl, .nt, .end-actions) {
     transition: opacity var(--quick) ease-out;
+  }
+  /* Until it's known which card this is (a few thousandths of a second), neither shows. */
+  .unsure {
+    visibility: hidden;
+  }
+  .end-foot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    color: var(--text-2);
+  }
+  .end-ways {
+    display: flex;
+    gap: 10px;
+    margin-left: 18px;
   }
   .end-card {
     display: flex;
