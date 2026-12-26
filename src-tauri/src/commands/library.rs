@@ -277,6 +277,29 @@ pub(crate) fn series(state: State<Shared>, id: i64) -> CmdResult<db::SeriesView>
     Ok(view)
 }
 
+/// Up to `most` covers of a series' books, spread evenly from its first to its last. Only ones
+/// already made: a look through them never waits for a comic to be opened.
+#[tauri::command(async)]
+pub(crate) fn series_covers(state: State<Shared>, id: i64, most: usize) -> CmdResult<Vec<db::CoverCard>> {
+    let mut all = db::series_covers(&state.read(), id).map_err(err)?;
+    state.ensure_ready_sets();
+    let covers = state.ready_covers.read().unwrap();
+    all.retain(|c| covers.as_ref().is_some_and(|set| set.contains(&c.id)));
+    let (n, most) = (all.len(), most.clamp(2, 40));
+    if n > most {
+        let keep: std::collections::HashSet<usize> = (0..most).map(|i| i * (n - 1) / (most - 1)).collect();
+        let mut i = 0;
+        all.retain(|_| (keep.contains(&i), i += 1).0);
+    }
+    Ok(all)
+}
+
+/// The series a book just finished belongs to, if that was the end of it (see `db::series_end`).
+#[tauri::command(async)]
+pub(crate) fn series_end(state: State<Shared>, id: i64) -> CmdResult<Option<db::SeriesEnd>> {
+    db::series_end(&state.read(), id, scan::now()).map_err(err)
+}
+
 /// Your Want to read list.
 #[tauri::command(async)]
 pub(crate) fn want_list(state: State<Shared>) -> CmdResult<db::WantList> {
