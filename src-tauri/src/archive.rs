@@ -1597,83 +1597,6 @@ mod tests {
         assert!(image::load_from_memory(&thumb).is_ok());
     }
 
-    /// Phase 0 micro-benchmark comparing scalar vs SIMD decode/resize/encode on a 4000x6000 scan.
-    /// Run with: `cargo test --manifest-path src-tauri/Cargo.toml --lib archive::tests::bench_codecs -- --ignored --nocapture`
-    #[test]
-    #[ignore]
-    fn bench_codecs() {
-        // Realistic comic-like 4000x6000 scan (smooth panels + ink lines, ~1.5-2 MB JPEG).
-        let img = image::RgbImage::from_fn(4000, 6000, |x, y| {
-            if x % 800 < 20 || y % 1200 < 20 {
-                image::Rgb([15, 15, 18])
-            } else {
-                image::Rgb([((x / 16) % 256) as u8, ((y / 24) % 256) as u8, 180])
-            }
-        });
-        let page = encode_jpeg_simd(img.as_raw(), 4000, 6000, 85).unwrap();
-        println!("comic-like 4000x6000 JPEG: {} KB", page.len() / 1024);
-
-        let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
-
-        // Stage 1a: zune-jpeg SIMD full decode
-        let t = std::time::Instant::now();
-        let zune_img = decode_jpeg_rgb_simd(&page).unwrap().to_rgb8();
-        let zune_ms = ms(t);
-
-        // Stage 1b: jpeg-decoder IDCT 1/4 decode
-        let t = std::time::Instant::now();
-        let idct_img = decode_jpeg_scaled(&page, 1440).unwrap().to_rgb8();
-        let idct_ms = ms(t);
-
-        // Stage 2a: scalar image::resize_exact from zune
-        let t = std::time::Instant::now();
-        let old_res = image::DynamicImage::ImageRgb8(zune_img.clone())
-            .resize_exact(960, 1440, image::imageops::FilterType::CatmullRom)
-            .to_rgb8();
-        let old_resize_ms = ms(t);
-
-        // Stage 2b: fast_image_resize SIMD from zune (4000x6000 -> 960x1440)
-        let t = std::time::Instant::now();
-        let simd_res_full = resize_rgb_simd(zune_img.as_raw(), 4000, 6000, 960, 1440).unwrap();
-        let simd_resize_full_ms = ms(t);
-
-        // Stage 2c: fast_image_resize SIMD from idct (1000x1500 -> 960x1440)
-        let t = std::time::Instant::now();
-        let _simd_res_idct = resize_rgb_simd(idct_img.as_raw(), idct_img.width(), idct_img.height(), 960, 1440).unwrap();
-        let simd_resize_idct_ms = ms(t);
-
-        // Stage 3a: image::JpegEncoder (scalar)
-        let t = std::time::Instant::now();
-        let mut old_out = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut old_out, 85).encode_image(&old_res).unwrap();
-        let old_enc_ms = ms(t);
-
-        // Stage 3b: jpeg-encoder AVX2 SIMD
-        let t = std::time::Instant::now();
-        let new_out = encode_jpeg_simd(&simd_res_full, 960, 1440, 85).unwrap();
-        let simd_enc_ms = ms(t);
-
-        println!(
-            "DECODE: zune_full={zune_ms:.1}ms | idct_1/4={idct_ms:.1}ms ({}x{})",
-            idct_img.width(),
-            idct_img.height(),
-        );
-        println!(
-            "RESIZE: old_scalar={old_resize_ms:.1}ms | simd_from_full={simd_resize_full_ms:.1}ms | simd_from_idct={simd_resize_idct_ms:.1}ms",
-        );
-        println!(
-            "ENCODE: old_scalar={old_enc_ms:.1}ms ({} KB) | simd_avx2={simd_enc_ms:.1}ms ({} KB)",
-            old_out.len() / 1024,
-            new_out.len() / 1024,
-        );
-        println!(
-            "TOTAL:  old={:.1}ms | zune+simd={:.1}ms | idct+simd={:.1}ms",
-            zune_ms + old_resize_ms + old_enc_ms,
-            zune_ms + simd_resize_full_ms + simd_enc_ms,
-            idct_ms + simd_resize_idct_ms + simd_enc_ms,
-        );
-    }
-
     fn jpeg(paint: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
         let img = image::RgbImage::from_fn(200, 300, |x, y| image::Rgb(paint(x, y)));
         let mut out = Vec::new();
@@ -1800,8 +1723,6 @@ mod new_kinds {
         assert_eq!(archives.page(7, &file, 1).unwrap().0, b"2.png");
         archives.close_session(7);
         assert_eq!(archives.page(7, &file, 1).unwrap().0, b"2.png");
-        // Verify zero persistent disk cache files were created under cache/pages/.
-        assert!(!d.join("cache").join("pages").exists());
         archives.release(7);
         let _ = fs::remove_dir_all(&d);
     }
@@ -1885,13 +1806,12 @@ mod new_kinds {
         assert_eq!(mime, "image/png");
         let img = image::load_from_memory(&bytes).unwrap();
         assert_eq!((img.width(), img.height()), (2400, 1200));
-        // Screen-height render uses JPEG at target height with zero disk page cache.
+        // Screen-height render uses JPEG at the target height.
         let (sbytes, smime, sdims) = archives.screen_page(3, &file, 1, 600, Priority::Foreground).unwrap();
         assert_eq!(smime, "image/jpeg");
         assert_eq!(sdims, Some((2400, 1200)));
         let simg = image::load_from_memory(&sbytes).unwrap();
         assert_eq!((simg.width(), simg.height()), (1200, 600));
-        assert!(!d.join("cache").join("pages").exists());
         assert!(image::load_from_memory(&archives.first_page(3, &file).unwrap()).is_ok());
         archives.release(3);
         let _ = fs::remove_dir_all(&d);

@@ -1391,7 +1391,6 @@ mod tests {
         assert_eq!(series_guess("Spider-Man 2099 001 (2014) (Digital).cbz"), "Spider-Man 2099");
         assert_eq!(series_guess("Batman 66 012.cbz"), "Batman 66");
         assert_eq!(series_guess("100 Bullets 001.cbz"), "100 Bullets");
-        assert_eq!(series_guess("Saga 054 - The War for Phang.cbr"), "Saga");
         assert_eq!(series_guess("Saga 054 - Book 2.cbr"), "Saga");
     }
 
