@@ -20,7 +20,8 @@
   import { look, motionMs } from "$lib/look.svelte";
   import { printed } from "$lib/titles";
   import { drawFrame } from "$lib/ink";
-  import { growFrom } from "$lib/grow";
+  import { growFrom, shrinkOnto, shrinking } from "$lib/grow";
+  import { laidOut } from "$lib/flight";
 
   let data = $state.raw<Home | null>(null);
   // From your shelves: series you haven't started, by the people behind books you rated highly.
@@ -31,6 +32,7 @@
     loadHome().then((d) => {
       data = d;
       nav.restore();
+      if (shrinking()) laidOut().then(() => screen && (landing = shrinkOnto(screen)));
     });
     // Suggestions sit below the fold on Home; defer slightly on initial boot so first paint stays uncontended.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,6 +44,9 @@
     }
     return () => clearTimeout(timer);
   });
+  // Back from a library or one of the series below: its page closes onto its panel.
+  let landing: (() => void) | undefined;
+  $effect(() => () => landing?.());
   async function notInterested(s: Suggestion) {
     shelves = shelves.filter((x) => x.seriesId !== s.seriesId);
     dropSuggestion(s.seriesId);
@@ -491,7 +496,7 @@
         <div class="cols">
           {#each lib.collections as c (c.id)}
             <div class="slot" role="group" oncontextmenu={(e) => libraryMenu(e, c, false)}>
-              <button class="col" data-nav title={c.name} onclick={(e) => (growFrom(e.currentTarget, c.id), nav.root({ name: "collection", id: c.id }))}>
+              <button class="col" data-nav data-panel="c{c.id}" title={c.name} onclick={(e) => (growFrom(e.currentTarget, `c${c.id}`), nav.root({ name: "collection", id: c.id }))}>
                 <div class="caption">
                   <span class="named">{c.name}</span><span class="fine">{c.seriesCount.toLocaleString()} series · {c.comicCount.toLocaleString()}</span>
                 </div>
@@ -518,7 +523,7 @@
         <div class="cols">
           {#each shelves as s (s.seriesId)}
             <div class="slot" role="group">
-              <button class="col" data-nav title={printed(s.name)} onclick={() => nav.go({ name: "series", id: s.seriesId })}>
+              <button class="col" data-nav data-panel="s{s.seriesId}" title={printed(s.name)} onclick={(e) => (growFrom(e.currentTarget, `s${s.seriesId}`), nav.go({ name: "series", id: s.seriesId }))}>
                 <div class="caption">
                   <span class="named">{printed(s.name)}</span><span class="fine">{s.books} {unitWord(s.isManga, s.books)}</span>
                 </div>

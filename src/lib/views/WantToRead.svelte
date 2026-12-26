@@ -14,6 +14,7 @@
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
   import { CLOSE_EASE, carryIn, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
+  import { growFrom, shrinkOnto, shrinking } from "$lib/grow";
   import { Reflow } from "$lib/reflow";
   import { printed } from "$lib/titles";
 
@@ -42,11 +43,15 @@
     } catch {}
   });
 
+  let page = $state<HTMLElement>();
+  let landing: (() => void) | undefined;
+  $effect(() => () => landing?.());
   $effect(() => {
     void lib.version;
     api.wantList().then((d) => {
       data = d;
       nav.restore();
+      if (shrinking()) laidOut().then(() => page && (landing = shrinkOnto(page)));
       const back = takeCarried();
       if (back) laidOut().then(() => setDown(back.held, grid?.querySelector<HTMLImageElement>(`[data-tile="${back.tile}"] img`), { ms: closeMs(), easing: CLOSE_EASE }));
     });
@@ -133,6 +138,7 @@
 
   const detail = (it: Item) => it.book?.label ?? howFar(it.series!);
   function open(e: MouseEvent, it: Item) {
+    growFrom((e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(".art"), `s${it.book?.seriesId ?? it.series!.id}`);
     carryIn({ tile: it.key, series: it.book?.seriesId ?? it.series!.id, cover: it.coverId }, (e.currentTarget as HTMLElement | null)?.querySelector("img"));
     if (it.book) nav.go({ name: "series", id: it.book.seriesId, book: it.book.id });
     else nav.go({ name: "series", id: it.series!.id });
@@ -166,7 +172,7 @@
 {/snippet}
 
 {#if data}
-  <div class="page">
+  <div class="page" bind:this={page}>
     <div class="top" class:inked={look.backdrop && backdrop}>
       <div class="caption count">
         {#if items.length}

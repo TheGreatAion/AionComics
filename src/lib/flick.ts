@@ -1,11 +1,12 @@
-// A library's name with each letter running through covers, like the reels of a slot machine, before
-// it stops on the one it's cut from. Drawn on a canvas over the name, whose letters take over at the
-// end.
+// The name of a library or series with each letter running through covers, like the reels of a slot
+// machine, before it stops on the one it's cut from. Drawn on a canvas over the name, whose letters
+// take over at the end.
 
 import { motionMs } from "./look.svelte";
 
 type Crop = { x: number; y: number; w: number; h: number; fit: string };
 type Letter = { ch: string; x: number; base: number; crop: Crop };
+/** `line` is the ink line round each letter (0: none is drawn). */
 type Name = { letters: Letter[]; w: number; H: number; fs: number; line: number };
 
 const PAD = 14; // room round the name for a letter kicking up
@@ -88,13 +89,14 @@ export function flickLetters(
         const kick = Math.min(1, Math.max(0, (t - run.ms) / (220 * speed)));
         if (kick < 1) busy = true;
         c.setTransform(dpr, 0, 0, dpr, PAD * dpr, PAD * dpr);
-        c.clearRect(-PAD, -PAD, W, H);
         c.font = o.font;
+        const w = c.measureText(l.ch).width;
+        // Only its own strip of the canvas is cleared, drawn and copied.
+        c.clearRect(l.x - 8, -PAD, w + 16, H);
         c.globalCompositeOperation = "source-over";
         c.fillStyle = "#000";
         c.fillText(l.ch, l.x, l.base);
         c.globalCompositeOperation = "source-atop";
-        const w = c.measureText(l.ch).width;
         if (wipe < 1) fill(c, pick(k > 0 ? k - 1 : run.covers + 3), l.crop);
         c.save();
         c.beginPath();
@@ -103,13 +105,14 @@ export function flickLetters(
         fill(c, pick(k), l.crop);
         c.restore();
         c.globalCompositeOperation = "source-over";
-        c.strokeStyle = ink;
-        c.lineWidth = name.line;
-        c.lineJoin = "round";
-        c.strokeText(l.ch, l.x, l.base);
-        // Only its own strip of the canvas.
+        if (name.line) {
+          c.strokeStyle = ink;
+          c.lineWidth = name.line;
+          c.lineJoin = "round";
+          c.strokeText(l.ch, l.x, l.base);
+        }
         const [sx, sw] = [Math.max(0, Math.floor((l.x - 4 + PAD) * dpr)), Math.ceil((w + 8) * dpr)];
-        g.drawImage(cut, sx, 0, sw, cut.height, sx, -Math.sin(Math.PI * kick) * KICK * dpr, sw, cut.height);
+        g.drawImage(cut, sx, 0, sw, cut.height, sx, name.line ? -Math.sin(Math.PI * kick) * KICK * dpr : 0, sw, cut.height);
       });
       if (busy) frame = requestAnimationFrame(draw);
       else end();

@@ -62,6 +62,7 @@ class Nav {
   root(r: Route) {
     const here = this.here(r);
     if (!here && r.name !== "home") return this.go(r);
+    if (!here) this.leaving?.(r);
     const top = { route: r, scroll: 0, visit: here ? this.visit : ++this.visits };
     this.stack = r.name === "home" ? [top] : [...this.stack.slice(0, -1), top];
   }
@@ -69,11 +70,11 @@ class Nav {
   gone(visit: number) {
     if (this.stack.length > 1 && this.visit === visit) this.stack.pop();
   }
-  /** Set by a page that has something to do just before Back takes it away. */
-  leaving: (() => void) | null = null;
+  /** Set by a page that has something to do just before Back or Home takes it away. */
+  leaving: ((to: Route) => void) | null = null;
   back() {
     if (this.stack.length < 2) return;
-    this.leaving?.();
+    this.leaving?.(this.previous!);
     this.stack.pop();
   }
   /** Views call this once their content is on screen, so Back lands where you left off. */

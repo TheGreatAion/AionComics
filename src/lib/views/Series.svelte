@@ -19,7 +19,8 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
-  import { carryBack, laidOut, mostlyVisible, setDown, takeCarried } from "$lib/flight";
+  import { carryBack, laidOut, mostlyVisible, setDown, takeCarried, tileOf } from "$lib/flight";
+  import { growMs, growOnto, growingInto, shrinkFrom } from "$lib/grow";
   import { Reflow } from "$lib/reflow";
   import { stamp } from "$lib/stamp";
   import Icon from "$lib/components/Icon.svelte";
@@ -1054,9 +1055,46 @@
     if (!data || !book || landed === id || !gallery) return;
     landed = id;
     const fresh = !nav.stack[nav.stack.length - 1].scroll;
-    tick().then(() => {
+    const show = (behavior: ScrollBehavior) => {
       const card = gallery?.querySelector<HTMLElement>(`[data-book="${book!.id}"]`);
-      if (fresh && card && card.getBoundingClientRect().bottom > window.innerHeight - BAR) card.scrollIntoView({ block: "center" });
+      if (fresh && card && card.getBoundingClientRect().bottom > window.innerHeight - BAR) card.scrollIntoView({ block: "center", behavior });
+    };
+    if (untrack(() => opening)) goDown = () => show("smooth");
+    else tick().then(() => show("auto"));
+  });
+
+  // Opened from its cover, or its panel on Home: that grows into the frame round the name (see
+  // grow.ts), and the letters run through the series' covers. The book you're on is scrolled to once
+  // they've stopped, unless you've done something in the meantime.
+  let top = $state<HTMLElement>();
+  let opening = $state(untrack(() => growingInto(`s${id}`)));
+  const grown = untrack(() => opening);
+  const runs = $derived.by(() => {
+    const ids = grown ? (front?.sections.flatMap((s) => s.comics) ?? all).slice(0, 14).map((c) => c.id) : [];
+    return ids.length > 1 ? Array.from({ length: Math.max(4, ids.length) }, (_, i) => ids[i % ids.length]) : [];
+  });
+  let settled = $state(false);
+  let goDown: (() => void) | null = null;
+  $effect(() => {
+    if (opening || !settled || !goDown) return;
+    const t = setTimeout(() => (goDown?.(), (goDown = null)), 120);
+    return () => clearTimeout(t);
+  });
+  $effect(() => {
+    if (!grown) return;
+    const stay = () => (goDown = null);
+    const what = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+    what.forEach((w) => window.addEventListener(w, stay, { capture: true, passive: true }));
+    return () => what.forEach((w) => window.removeEventListener(w, stay, { capture: true }));
+  });
+  let stopGrowing: (() => void) | undefined;
+  $effect(() => () => stopGrowing?.());
+  $effect(() => {
+    if (!top || !gallery || !grown || stopGrowing) return;
+    const frame = top;
+    stopGrowing = () => {};
+    laidOut().then(() => {
+      stopGrowing = growOnto(frame, (cover) => gallery?.querySelector<HTMLElement>(`[data-book="${cover}"] .cover`) ?? null, () => (opening = false));
     });
   });
 
@@ -1073,9 +1111,9 @@
     });
   });
   $effect(() => {
-    const leaving = () => {
-      const to = nav.previous?.name;
-      if (to === "collection" || to === "wanted") carryBack(id, coverOf, [book?.id]);
+    const leaving = (to: { name: string }) => {
+      if (to.name === "collection" || to.name === "wanted") shrinkFrom(top, tileOf(id), carryBack(id, coverOf, [book?.id]));
+      else if (to.name === "home") shrinkFrom(top, `s${id}`);
     };
     nav.leaving = leaving;
     return () => {
@@ -1145,17 +1183,17 @@
 <svelte:window onkeydown={onkey} />
 
 {#if data}
-  <div class="screen">
+  <div class="screen" class:opening style:--grow="{growMs()}ms">
     <!-- The name as a comic panel, as on collection pages: inked frame, how many and how far in a
          caption box on its corner, a cover printed behind the letters. -->
-    <div class="top" class:inked={look.backdrop && backdrop}>
+    <div class="top" class:inked={look.backdrop && backdrop} bind:this={top}>
       <div class="caption count">
         {mainCount.toLocaleString()} {!edition ? unitWord(data.isManga, mainCount) : mainCount === 1 ? KIND_NAME[edition.format] : PLURAL[edition.format]} · {mainRead === mainCount && mainCount ? "all read" : `${mainRead.toLocaleString()} read`}
       </div>
       {#if look.backdrop && backdrop}
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />
       {/if}
-      <LetterHeadline text={headline.title} covers={letterCovers} series />
+      <LetterHeadline text={headline.title} covers={letterCovers} series flick={runs} wait={grown ? growMs() * 0.9 : 0} onsettle={() => (settled = true)} />
       {#if headline.by}<div class="caption byline">{headline.by}</div>{/if}
     </div>
     <!-- Where it lives and who made it; fetching its details, and more. -->
@@ -1539,6 +1577,18 @@
     justify-content: center;
     border: 4px solid var(--panel-line);
     background: var(--raised);
+  }
+  /* Its frame is still on its way here; the rest shows as it gets there. */
+  .opening > .top {
+    visibility: hidden;
+  }
+  .opening > :global(:not(.top)) {
+    animation: arrive calc(var(--grow) * 0.6) calc(var(--grow) * 0.4) backwards;
+  }
+  @keyframes arrive {
+    from {
+      opacity: 0;
+    }
   }
   .top:has(> .byline) {
     padding-bottom: 58px;

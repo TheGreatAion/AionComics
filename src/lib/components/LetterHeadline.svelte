@@ -48,6 +48,7 @@
     series = false,
     flick = [],
     wait = 0,
+    onsettle,
   }: {
     text: string;
     covers: number[];
@@ -61,6 +62,8 @@
     flick?: number[];
     /** How long to hold off that, in ms, while the page is still opening. */
     wait?: number;
+    /** The letters have stopped, or never ran. */
+    onsettle?: () => void;
   } = $props();
 
   // A cover that doesn't load (one being made for the first time can take a moment) is asked for
@@ -212,7 +215,7 @@
   let slipped = false;
   let canvas = $state<HTMLCanvasElement>();
   // While its letters run through covers the name is drawn on the canvas; before, not at all.
-  const flicks = untrack(() => !series && !remote && flick.length >= 4 && covers.length > 0 && motionMs(1, 1) > 0);
+  const flicks = untrack(() => !remote && flick.length >= 4 && covers.length > 0 && motionMs(1, 1) > 0);
   let running = $state(flicks);
   let hushed = $state(flicks);
   let stop: (() => void) | undefined;
@@ -221,10 +224,11 @@
     if (!svg || !layout || slipped) return;
     slipped = true;
     const { off, letters } = layout;
-    if (!motionMs(1, 1)) return;
+    if (!motionMs(1, 1)) return onsettle?.();
     const step = Math.min(STEP, ALL_STEPS / letters.length);
     if (flicks && canvas) {
-      stop = flickLetters(canvas, layout, {
+      // A series' letters have an edge of their own round them already.
+      stop = flickLetters(canvas, series ? { ...layout, line: 0 } : layout, {
         covers: untrack(() => flick).map(coverUrl),
         own: letters.map((l) => (l.cover === null ? null : coverUrl(l.cover))),
         font: `${layout.fs}px ${DISPLAY_FONT}`,
@@ -234,15 +238,21 @@
           hushed = false;
           slip(off, (i) => lands[i]);
         },
-        onend: () => (running = hushed = false),
+        onend: () => {
+          running = hushed = false;
+          onsettle?.();
+        },
       });
       return;
     }
-    slip(off, (i) => motionMs(230, 340) + i * motionMs(step, step * 1.4));
+    slip(off, (i) => untrack(() => wait) + motionMs(230, 340) + i * motionMs(step, step * 1.4));
+    onsettle?.();
   });
-  // A name laid out again (the window resized) is no place for letters still running.
+  // A name laid out again (the window resized) is no place for letters still running. Fresh details of
+  // the same books don't move it.
+  const shape = $derived(layout ? `${word}|${layout.w}|${layout.fs}|${layout.H}` : "");
   $effect(() => {
-    void layout;
+    void shape;
     return () => stop?.();
   });
   function slip(off: { x: number; y: number }, delay: (letter: number) => number) {
