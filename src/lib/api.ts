@@ -576,6 +576,17 @@ export interface ReaderInfo {
   nextDims: [number, number] | null;
 }
 
+/** A series read to its end: every book read, and known to be over. */
+export interface SeriesEnd {
+  name: string;
+  isManga: boolean;
+  /** Every book in it, in reading order. */
+  books: number[];
+  pages: number;
+  /** From the first book read to the last, in days. */
+  days: number;
+}
+
 /** What the library check found wrong with a book. */
 export type HealthKind = "missing" | "damaged" | "empty" | "cover";
 
@@ -864,6 +875,8 @@ export const api = {
   search: (q: string) => call<SearchHits>("search", { q }),
   collection: (id: number) => call<CollectionView>("collection", { id }),
   series: (id: number) => call<SeriesView>("series", { id }),
+  seriesCovers: (id: number, most: number) => call<{ id: number; label: string }[]>("series_covers", { id, most }),
+  seriesEnd: (id: number) => call<SeriesEnd | null>("series_end", { id }),
   people: (kind: PeopleKind, name: string) => call<PeopleView>("people", { kind, name }),
   bookTrouble: (id: number) => call<BookTrouble>("book_trouble", { id }),
   bookStats: (id: number) => call<BookStats>("book_stats", { id }),

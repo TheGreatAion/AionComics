@@ -1778,6 +1778,78 @@ fn new_issues(conn: &Connection, series_id: i64) -> Result<Vec<String>> {
     Ok(numbers.into_iter().filter(|n| n.parse::<f64>().map_or(true, |v| !have.contains(&v))).collect())
 }
 
+/// A book's cover, for looking through a series without opening it.
+#[derive(Serialize)]
+pub struct CoverCard {
+    pub id: i64,
+    pub label: String,
+}
+
+/// A series' books in the order they're read, extras last: the first is the one whose cover the
+/// series shows.
+pub fn series_covers(conn: &Connection, series_id: i64) -> Result<Vec<CoverCard>> {
+    let mut st = conn.prepare_cached("SELECT id, label FROM comics WHERE series_id=?1 ORDER BY section!='', sort_key")?;
+    let rows = st.query_map([series_id], |r| Ok(CoverCard { id: r.get(0)?, label: r.get(1)? }))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A series read to its end, for the last book's end card.
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesEnd {
+    pub name: String,
+    pub is_manga: bool,
+    /// Every book in it, in reading order.
+    pub books: Vec<i64>,
+    pub pages: i64,
+    /// From the first book read to the last, in days.
+    pub days: i64,
+}
+
+/// How long after its last book a series counts as over, in years.
+const OVER_AFTER_YEARS: i64 = 2;
+
+/// The series `book` belongs to, once every book in it is read and it's known to be over: matched
+/// on Comic Vine, all of it here, nothing newer out, and its last book at least two years old.
+/// Being caught up with a series still coming out is not the end of it, and when there's no telling,
+/// it isn't either.
+pub fn series_end(conn: &Connection, book: i64, now: i64) -> Result<Option<SeriesEnd>> {
+    let (series, name, is_manga): (i64, String, bool) = conn.query_row(
+        "SELECT s.id, s.name, col.is_manga FROM comics c JOIN series s ON s.id=c.series_id JOIN collections col ON col.id=s.collection_id WHERE c.id=?1",
+        [book],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let Some(data) = conn
+        .query_row(
+            "SELECT v.data FROM cv_series v JOIN cv_new n ON n.series_id=v.series_id WHERE v.series_id=?1",
+            [series],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let known = serde_json::from_str::<serde_json::Value>(&data).ok().and_then(|v| v["count"].as_i64());
+    let (unread, main, newest, pages, first, last): (i64, i64, Option<i64>, i64, Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT SUM(read=0), SUM(section=''), MAX(CAST(substr(COALESCE(year, date), 1, 4) AS INTEGER)), COALESCE(SUM(num_pages), 0),
+                MIN(last_read_at), MAX(last_read_at)
+         FROM comics WHERE series_id=?1",
+        [series],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+    )?;
+    let year = 1970 + now.div_euclid(31_556_952);
+    let over = unread == 0
+        && known.is_some_and(|n| n > 1 && main >= n)
+        && newest.is_some_and(|y| y > 0 && year - y >= OVER_AFTER_YEARS)
+        && new_issues(conn, series)?.is_empty();
+    if !over {
+        return Ok(None);
+    }
+    let books = series_covers(conn, series)?.into_iter().map(|c| c.id).collect();
+    let days = first.zip(last).map_or(1, |(a, b)| (b - a + 43_200) / 86_400 + 1);
+    Ok(Some(SeriesEnd { name, is_manga, books, pages, days }))
+}
+
 /// Every book in the library and its file, in folder order.
 pub fn all_book_paths(conn: &Connection) -> Result<Vec<(i64, String)>> {
     let mut st = conn.prepare("SELECT id, rel_path FROM comics ORDER BY rel_path")?;
@@ -2507,6 +2579,45 @@ mod meta_tests {
     }
 }
 
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+
+    #[test]
+    fn a_series_ends_only_once_its_over() {
+        let path = std::env::temp_dir().join(format!("aion-end-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let conn = open(&path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO collections(id, name, is_manga) VALUES(1, 'DC', 0);
+             INSERT INTO series(id, collection_id, name, rel_path) VALUES(1, 1, 'Short run', 'DC/1');
+             INSERT INTO comics(id, series_id, rel_path, file_name, label, number, sort_key, year, num_pages, read, last_read_at) VALUES
+               (10, 1, 'DC/1/a', 'a', '#1', '1', 1, '2015', 20, 1, 86400),
+               (11, 1, 'DC/1/b', 'b', '#2', '2', 2, '2016', 22, 0, NULL);",
+        )
+        .unwrap();
+        let now = 1_798_000_000; // the end of 2026
+        let end = || series_end(&conn, 11, now).unwrap();
+        let run = |sql: &str| conn.execute_batch(sql).unwrap();
+        assert_eq!(end(), None, "one book still unread");
+        run("UPDATE comics SET read=1, last_read_at=259200 WHERE id=11");
+        assert_eq!(end(), None, "not matched, so there's no telling");
+        run("INSERT INTO cv_series(series_id, volume_id, data, updated_at) VALUES(1, '7', '{\"count\":2}', 0)");
+        assert_eq!(end(), None, "not looked at for newer issues yet");
+        run("INSERT INTO cv_new(series_id, numbers, checked_at) VALUES(1, '[]', 1)");
+        let over = end().expect("all read, all here, long over");
+        assert_eq!((over.books.as_slice(), over.pages, over.days), (&[10, 11][..], 42, 3));
+        run("UPDATE cv_new SET numbers='[\"3\"]'");
+        assert_eq!(end(), None, "a newer issue is out");
+        run("UPDATE cv_new SET numbers='[]'; UPDATE cv_series SET data='{\"count\":5}'");
+        assert_eq!(end(), None, "some of the run isn't here");
+        run("UPDATE cv_series SET data='{\"count\":2}'; UPDATE comics SET year='2026' WHERE id=11");
+        assert_eq!(end(), None, "caught up with one still coming out");
+        drop(conn);
+        let _ = std::fs::remove_file(&path);
+    }
+}
 
 #[cfg(test)]
 mod print_tests {
