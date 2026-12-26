@@ -356,7 +356,7 @@
   <TopBar />
   {#if viewport.narrow && side.open}<button class="scrim" aria-label="Hide the side panel" onclick={toggleSide}></button>{/if}
   <SidePanel />
-  {#key nav.stack.length + JSON.stringify(route)}
+  {#key nav.visit}
     <main>
       {#if route.name === "home"}
         <Home />

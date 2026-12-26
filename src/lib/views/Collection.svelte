@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { addMenu } from "$lib/add.svelte";
   import { libraryMenu, noteLibrary, seriesMenu } from "$lib/manage.svelte";
-  import { api, howFar, listText, plainText, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
+  import { api, howFar, listText, plainText, remote, unitWord, type CollectionView, type SeriesSummary, type SeriesView } from "$lib/api";
   import { lib, nav, openReader } from "$lib/state.svelte";
   import {
     computeHeaderPick,
@@ -48,6 +48,7 @@
   })();
 
   let { id }: { id: number } = $props();
+  const visit = untrack(() => nav.visit);
   // Seed synchronously from the in-memory collection cache + pre-warmed header pick so switching
   // publisher tabs paints the headline, letter covers, and inked backdrop on frame 0.
   const initialData = untrack(() => getCachedCollection(id));
@@ -145,7 +146,8 @@
         }
         data = d;
         settle(d);
-      });
+      // Back to a library that has been removed since.
+      }, () => !data && !remote && nav.gone(visit));
     }
     return () => {
       clearTimeout(wholeTimer);
