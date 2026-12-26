@@ -21,6 +21,8 @@ Some of them, or another build:
 
 Four tests run at once, each with its own copy of the app, comics folder and debug port. `notice` and `motion` check things at set moments, so they run by themselves at the end. `-Lanes 1` runs everything one at a time, and `-Lanes 2` is easier on a smaller PC.
 
+The tests start the app about 20 times and make a lot of small files, so a slow drive holds them up. `-Work` (or `AION_E2E_DIR`) puts the work folder on a faster one.
+
 While working on a change, `npm run build:trial` and `-Exe src-tauri\target\trial\AionComics.exe` save most of the wait for a release build.
 
 It prints each test's checks as it ends, then a summary, and exits with an error if any failed or stopped before its end. Screenshots of each step go to `aion-e2e\shots` in your temp folder (or the folder in `AION_E2E_DIR`).
