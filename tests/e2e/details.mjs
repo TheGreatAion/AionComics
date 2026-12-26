@@ -10,7 +10,7 @@ const ok = (what, cond, extra = "") => { if (!cond) fails++; console.log(cond ? 
 const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(args)})`);
 const q = (js) => c.ev(js);
 async function until(fn, ms = 10000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(50); } return null; }
-setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 125e3).unref();
+setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, .welcome"))`), 30000);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });

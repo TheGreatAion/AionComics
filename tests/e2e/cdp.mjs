@@ -2,6 +2,13 @@
 import { writeFileSync, mkdirSync } from "node:fs";
 import { PORT } from "./env.mjs";
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits for the app's first screen (Welcome on a new home, which has no <main>). A drive that stalls
+// can hold it up for most of a minute; going on without it only fails later, somewhere else.
+export async function opened(ev, ready = "true") {
+  for (const end = Date.now() + 90e3; Date.now() < end; await wait(100))
+    if ((await ev(`${ready} && !!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome"))`)) === true) return;
+  throw Error("The app didn't show its first screen within 90 seconds");
+}
 export async function connect(outDir, port = PORT) {
   mkdirSync(outDir, { recursive: true });
   let t;
@@ -35,10 +42,11 @@ export async function connect(outDir, port = PORT) {
   // Reloads and waits for the new page. The old one still answers for a moment, so it's marked first.
   const reload = async (first = "") => {
     await ev(`${first}; window.__old = 1; location.reload(); 1`);
-    for (let i = 0; i < 100 && (await ev(`!window.__old && !!window.__aionNav`)) !== true; i++) await wait(100);
+    await opened(ev, `!window.__old && !!window.__aionNav`);
     // The page starts listening for drops, file jobs and updates a little after it draws.
     await wait(500);
   };
+  await opened(ev);
   const key = async (k, code, vk, modifiers = 0) => {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, modifiers });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk, modifiers });

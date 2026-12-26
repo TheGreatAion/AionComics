@@ -1,6 +1,6 @@
 // Two AionComics windows on one library: window A copies a big book while window B adds another.
 // B waits its turn with a notice, then its book goes in, and both windows end up showing it done.
-import { wait } from "./cdp.mjs";
+import { opened, wait } from "./cdp.mjs";
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { WORK as S, HOME, PORT, mine } from "./env.mjs";
@@ -30,22 +30,21 @@ async function attach(t) {
   return { ws, ev, shot, inv, id: t.id };
 }
 const pages = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((t) => t.type === "page" && /tauri\.localhost/.test(t.url));
-await until(async () => { try { return (await pages()).length >= 1; } catch { return false; } });
+await until(async () => { try { return (await pages()).length >= 1; } catch { return false; } }, 90000);
 const A = await attach((await pages())[0]);
-await until(() => A.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
+await opened(A.ev);
 await A.inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await A.inv("get_settings")).lastScan?.comics === 8);
 await A.ev(`window.__old = 1; location.reload(); 1`);
-await until(() => A.ev(`!window.__old && !!window.__aionFiles`), 10000);
+await opened(A.ev, `!window.__old && !!window.__aionFiles`);
 
 // Window B: the same exe on the same library (its own process, same web view folder).
 const env = { ...process.env, AION_TEST_HOME: win(HOME), AION_MULTI_INSTANCE: "1", WEBVIEW2_USER_DATA_FOLDER: win(HOME) + "\\webview" };
 spawn(EXE, [], { env, detached: true, stdio: "ignore" }).unref();
-const bt = await until(async () => (await pages()).find((t) => t.id !== A.id), 30000);
+const bt = await until(async () => (await pages()).find((t) => t.id !== A.id), 90000);
 ok("a second window opened", !!bt);
 const B = await attach(bt);
-await until(() => B.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header"))`));
-await until(() => B.ev(`!!window.__aionFiles`), 10000);
+await opened(B.ev, `!!window.__aionFiles`);
 const nav = await B.inv("nav");
 const dc = nav.collections.find((x) => x.name === "DC").id;
 const dcView = await B.inv("collection", { id: dc });
