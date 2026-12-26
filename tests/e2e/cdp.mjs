@@ -4,12 +4,12 @@ import { PORT } from "./env.mjs";
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function connect(outDir, port = PORT) {
   mkdirSync(outDir, { recursive: true });
-  let targets = [];
-  for (let i = 0; i < 40; i++) {
-    try { targets = await (await fetch("http://127.0.0.1:" + port + "/json")).json(); if (targets.some((t) => t.type === "page" && /tauri\.localhost/.test(t.url))) break; } catch {}
-    await wait(1000);
+  let t;
+  for (let i = 0; i < 360 && !t; i++) {
+    try { t = (await (await fetch("http://127.0.0.1:" + port + "/json")).json()).find((t) => t.type === "page" && /tauri\.localhost/.test(t.url)); } catch {}
+    if (!t) await wait(250);
   }
-  const t = targets.find((t) => t.type === "page");
+  if (!t) throw Error("The app's page didn't open within 90 seconds");
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0;
   const pending = new Map();
@@ -31,6 +31,13 @@ export async function connect(outDir, port = PORT) {
     const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.result?.exceptionDetails) return "THROWN " + JSON.stringify(r.result.exceptionDetails).slice(0, 400);
     return r.result?.result?.value;
+  };
+  // Reloads and waits for the new page. The old one still answers for a moment, so it's marked first.
+  const reload = async (first = "") => {
+    await ev(`${first}; window.__old = 1; location.reload(); 1`);
+    for (let i = 0; i < 100 && (await ev(`!window.__old && !!window.__aionNav`)) !== true; i++) await wait(100);
+    // The page starts listening for drops, file jobs and updates a little after it draws.
+    await wait(500);
   };
   const key = async (k, code, vk, modifiers = 0) => {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk, modifiers });
@@ -101,5 +108,5 @@ export async function connect(outDir, port = PORT) {
       });
     });
   };
-  return { ws, send, ev, key, shot, size, clickText, check, errors, listeners, intercept, calls, problems: () => problems };
+  return { ws, send, ev, reload, key, shot, size, clickText, check, errors, listeners, intercept, calls, problems: () => problems };
 }

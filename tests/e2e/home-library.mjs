@@ -14,10 +14,10 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(400); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
 const ready = () => until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await ready(); await wait(1500);
+await ready();
 await inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2000); await ready();
+await c.reload();
 await until(() => q(`!!window.__aionFiles`), 10000);
 const R = '[aria-label="Adding comics"]';
 // Paper Girls (new anywhere) and Saga 003 (already a series in DC), dropped on Home.

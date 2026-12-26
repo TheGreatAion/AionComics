@@ -14,10 +14,9 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 5 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 await inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2000);
+await c.reload();
 await until(() => q(`!!window.__aionFiles`), 10000);
 const nav = await inv("nav");
 const dc = nav.collections.find((x) => x.name === "DC").id;
@@ -27,7 +26,8 @@ const R = '[aria-label="Adding comics"]';
 const paths = readdirSync(DL).map((f) => win(`${DL}/${f}`));
 await q(`window.__aionFiles.review = { paths: ${JSON.stringify(paths)}, target: { series: null, collection: ${dc}, title: "DC" } }; 1`);
 await until(() => q(`document.querySelectorAll('${R} .group').length >= 6`), 20000);
-await wait(2500);
+// Its covers, and what each series has already, come in a moment later.
+await until(() => q(`[...document.querySelectorAll('${R} .cov img')].filter((i) => i.naturalWidth > 0).length >= 11 && [...document.querySelectorAll('${R} .where')].some((w) => w.innerText.includes("there now"))`), 15000);
 await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
 await c.check("R1 review of rar and 7z");
 const groups = await q(`[...document.querySelectorAll('${R} .group')].map((g) => g.querySelector('.name').innerText.replace(/\\s+/g, " ").trim() + " | " + g.querySelector('.where').innerText + " | " + g.querySelector('.n').innerText.replace("▾", "").trim())`);
@@ -65,13 +65,11 @@ const scratch = HOME + "/cache/bundles";
 ok("nothing left unpacked in the scratch folder", !existsSync(scratch) || readdirSync(scratch).length === 0, existsSync(scratch) ? readdirSync(scratch).join(", ") : "");
 ok("the originals are left where they were", readdirSync(DL).length === 6);
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
 ok("the job is named for where they went", done?.title === "11 to DC", done?.title);
 // The finished job: a row per series, with how many went in.
 await q(`window.__aionFiles.panel = true; 1`);
-await wait(1500);
-const head = await q(`document.querySelector('.activity .job .t')?.innerText`);
 await until(() => q(`document.querySelectorAll(".activity .dest").length >= 6`), 8000);
+const head = await q(`document.querySelector('.activity .job .t')?.innerText`);
 const dests = await q(`[...document.querySelectorAll(".activity .dest")].map((d) => d.innerText.split(String.fromCharCode(10)).join(" ").trim())`);
 console.log("   " + head + "\n   " + dests.join("\n   "));
 ok("finished: titled by count, a row per series with its count", head === "Added 11 books" && dests.length === 6 && dests.some((d) => /^Saga 2 books/.test(d)) && dests.some((d) => /^Preacher 1 book/.test(d)));

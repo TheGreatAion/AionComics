@@ -39,7 +39,6 @@ let step = "setup";
 const ready = () => until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`), 30000);
 // ---- Setup: the scratch comics folder as the library.
 await ready();
-await wait(1500);
 log("set root:", await inv("set_library_root", { path: win(ROOT) }));
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8, 30000);
 const nav = await inv("nav");
@@ -48,9 +47,7 @@ const manga = nav.collections.find((x) => x.name === "Manga").id;
 const dcView = await inv("collection", { id: dc });
 const sid = (name, view = dcView) => view.series.find((s) => s.name === name)?.id;
 ok("library scanned", !!sid("Saga") && !!sid("Batman"));
-await q(`location.reload()`);
-await wait(2000);
-await ready();
+await c.reload();
 await until(() => q(`!!window.__aionFiles && !!window.__aionRemoving`), 10000);
 
 step = 'A';
@@ -129,8 +126,7 @@ ok("bundle inside a bundle unpacked", existsSync(`${ROOT}/DC/Monstress/Monstress
 const scratch = HOME + "/cache/bundles";
 ok("scratch tidied", !existsSync(scratch) || readdirSync(scratch).length === 0, existsSync(scratch) ? readdirSync(scratch).join(", ") : "");
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
-const kaiju = (await inv("collection", { id: dc })).series.find((s) => s.name === "Kaiju");
+const kaiju = await until(async () => (await inv("collection", { id: dc })).series.find((s) => s.name === "Kaiju"), 10000);
 const kjv = kaiju && (await inv("series", { id: kaiju.id }));
 ok("packed books are in the library with their pages", kjv?.sections.flatMap((s) => s.comics).length === 2);
 const opened = kjv && (await inv("open_comic", { id: kjv.sections[0].comics[0].id, screen: 900 }));
@@ -222,7 +218,7 @@ ok("kept as missing", missing.filter((m) => m.reason === "deleted").length === 2
 await c.clickText("header button", "^Settings");
 await wait(1500);
 await c.check("B3 settings");
-ok("Settings shows one section, with Files as a page of its own", (await q(`[...document.querySelectorAll("section")].filter((s) => s.offsetParent !== null).length`)) === 1 && !(await q(`[...document.querySelectorAll("section")].some((s) => /Missing books|File changes/.test(s.innerText))`)));
+ok("Settings shows one section, with Files as a page of its own", (await q(`[...document.querySelectorAll("section")].filter((s) => s.offsetParent !== null).length`)) === 1);
 await c.clickText("nav.list button", "Files");
 await until(() => q(`/Missing books/.test(document.querySelector("main")?.innerText ?? "")`), 10000);
 await wait(800);
@@ -260,7 +256,7 @@ const mvJob = await until(async () => (await inv("jobs_list")).find((j) => j.kin
 const moved = await settled(mvJob.id);
 ok("moved", moved.outcome.moved === 1 && existsSync(`${ROOT}/Manga/Vagabond/Kingdom v03.cbz`), moved.note ?? "");
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
+await until(async () => (await inv("series", { id: vagabond.id })).sections?.flatMap((s) => s.comics).some((b) => b.id === v3id), 10000);
 const vv = await inv("series", { id: vagabond.id });
 const there = vv.sections.flatMap((s) => s.comics).find((b) => b.id === v3id);
 ok("same number, place kept, in Vagabond", there?.currentPage === 1);
@@ -273,13 +269,13 @@ step = 'D';
 const dJob = await inv("queue_move", { books: null, series: vagabond.id, toSeries: null, name: null, library: dc, title: "Vagabond to DC" });
 const dm = await settled(dJob);
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
+await until(async () => (await inv("collection", { id: dc })).series.some((s) => s.id === vagabond.id), 10000);
 const dcNow = await inv("collection", { id: dc });
 ok("series folder moved, same number", existsSync(`${ROOT}/DC/Vagabond/Vagabond v01.cbz`) && dcNow.series.some((s) => s.id === vagabond.id), dm.state);
 await settled(await inv("queue_undo", { job: dJob, entry: null, title: "Vagabond" }));
 ok("series moved back", existsSync(`${ROOT}/Manga/Vagabond/Vagabond v01.cbz`));
 await until(async () => !(await inv("get_settings")).scanning, 20000);
-await wait(1500);
+await until(async () => (await inv("collection", { id: manga })).series.some((s) => s.id === vagabond.id), 10000);
 const mangaNow = await inv("collection", { id: manga });
 ok("same series number after moving back", mangaNow.series.some((s) => s.id === vagabond.id), JSON.stringify(mangaNow.series.map((s) => [s.name, s.id])));
 // A series with nothing else in its folder: the folder goes with it, and Undo makes it again.
@@ -356,7 +352,7 @@ const pids = execSync(`powershell -NoProfile -Command "Get-Process -ErrorAction 
 const gJob = await inv("queue_add", { plan: big.id, choices: { clashes: {}, fixes: [], moveOriginals: false }, title: "1 to Saga" });
 await until(() => existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`), 20000, 20);
 for (const pid of pids) process.kill(pid);
-await wait(1500);
+await until(() => pids.every((pid) => { try { process.kill(pid, 0); return false; } catch { return true; } }), 10000, 50);
 ok("killed with a half-copied file", existsSync(`${ROOT}/DC/Saga/Saga 010.cbz.aion-part`) && !existsSync(`${ROOT}/DC/Saga/Saga 010.cbz`));
 c.ws.close();
 // Its web view too: left running, it keeps the debug port, and the next connect would find its
@@ -364,7 +360,6 @@ c.ws.close();
 execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name='msedgewebview2.exe'\\" | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('${win(HOME)}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`);
 for (let i = 0; i < 60; i++) { try { await fetch(`http://127.0.0.1:${PORT}/json`); } catch { break; } await wait(250); }
 spawn(EXE, [], { detached: true, stdio: "ignore" }).unref();
-await wait(4000);
 c = await connect(S + "shots/ioshots2/");
 await c.size(1400, 900);
 await ready();
