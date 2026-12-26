@@ -26,10 +26,10 @@ for (const from of ["home", "settings"]) {
   await q(`window.__aionNav.nav.root({ name: ${JSON.stringify(from)} }); 1`);
   await wait(800);
   if (from === "settings") await c.clickText('nav.list button', "^Look$");
-  await q(`Object.assign(window.__aionNav.lib, { notice: ${JSON.stringify(MSG)}, noticeLabel: "Some books missing" }); 1`);
-  await until(() => q(`!!document.querySelector('${BTN}')`), 5000);
-  await q(`document.querySelector('${BTN}').click(); 1`);
-  const shown = await until(() => q(`[...document.querySelectorAll("section.shown")].some((s) => s.innerText.includes(${JSON.stringify(MSG)}))`), 5000);
+  // Put up again each time it's looked for: a late scan's end would take it down.
+  const warn = `Object.assign(window.__aionNav.lib, { notice: ${JSON.stringify(MSG)}, noticeLabel: "Some books missing" })`;
+  await until(() => q(`${warn}; !!document.querySelector('${BTN}') && (document.querySelector('${BTN}').click(), true)`), 15000);
+  const shown = await until(() => q(`${warn}; [...document.querySelectorAll("section.shown")].some((s) => s.innerText.includes(${JSON.stringify(MSG)}))`), 15000);
   ok(`from ${from}: the warning's message is on screen`, !!shown);
   const pick = await q(`document.querySelector('nav.list [aria-current="page"]')?.innerText ?? ""`);
   ok(`from ${from}: Library is the section picked`, /Library/.test(pick), pick);
