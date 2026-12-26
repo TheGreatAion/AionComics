@@ -2,6 +2,11 @@
   // A series (or one book) in a grid of covers: its cover, a run of books standing as a small pile
   // behind it, a slim bar that fills in once you start reading, and its name. A ribbon on the cover says
   // it's on your Want to read list.
+  // Moving the mouse across the cover of a series looks through its books, left to right, their covers
+  // turning like pages.
+  import { api, coverUrl, remote } from "$lib/api";
+  import { motionMs } from "$lib/look.svelte";
+  import { lib } from "$lib/state.svelte";
   import Cover from "./Cover.svelte";
 
   let {
@@ -15,6 +20,7 @@
     stars = null,
     ribbon = false,
     tile,
+    series,
     onclick,
     oncontextmenu,
   }: {
@@ -33,16 +39,105 @@
     ribbon?: boolean;
     /** Marks its place in the grid, for a cover flying back to it. */
     tile?: string;
+    /** The series, whose books can be looked through. */
+    series?: number;
     onclick: (e: MouseEvent) => void;
     oncontextmenu?: (e: MouseEvent) => void;
   } = $props();
+
+  const LEAVES = 12;
+  const REST_MS = 140; // the mouse only passing over a cover opens nothing
+  const TURN_MS = 45; // between one cover turning and the next
+  type Leaf = { id: number; label: string };
+  let leaves = $state.raw<Leaf[]>([]);
+  let at = $state(0);
+  let art = $state<HTMLElement>();
+  let target = 0;
+  let inside = false;
+  let resting: ReturnType<typeof setTimeout> | undefined;
+  let turning: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => () => (clearTimeout(resting), clearTimeout(turning)));
+
+  function enter(e: PointerEvent) {
+    if (remote || e.pointerType !== "mouse" || series === undefined || books < 2 || !motionMs(1, 1)) return;
+    inside = true;
+    looked = false;
+    aim(e);
+  }
+  // Only once the mouse is moved here: a page opening under one that's lying still asks for nothing.
+  let looked = false;
+  function move(e: PointerEvent) {
+    if (!inside) return;
+    aim(e);
+    if (looked || (!e.movementX && !e.movementY)) return;
+    looked = true;
+    clearTimeout(resting);
+    resting = setTimeout(look, REST_MS);
+  }
+  async function look() {
+    if (leaves.length || series === undefined) return;
+    const version = lib.version;
+    const all = await api.seriesCovers(series, LEAVES).catch(() => [] as Leaf[]);
+    // The cover already showing comes first, whatever else does.
+    const rest = all.filter((l) => l.id !== coverId);
+    if (rest.length === all.length || !rest.length) return;
+    await Promise.all(
+      rest.map((l) => {
+        const img = new Image();
+        img.src = coverUrl(l.id);
+        return img.decode().catch(() => {});
+      }),
+    );
+    if (!inside || version !== lib.version) return;
+    leaves = [all.find((l) => l.id === coverId)!, ...rest];
+    at = 0;
+    turn();
+  }
+  let across = 0;
+  function aim(e: PointerEvent) {
+    const r = art?.getBoundingClientRect();
+    if (r) across = Math.min(0.999, Math.max(0, (e.clientX - r.left) / r.width));
+    turn();
+  }
+  function turn() {
+    if (!leaves.length || turning) return;
+    target = inside ? Math.floor(across * leaves.length) : 0;
+    if (at === target) {
+      // Closed again: gone once the last cover has swung back.
+      if (!inside) turning = setTimeout(() => ((turning = undefined), inside ? turn() : (leaves = [])), 260);
+      return;
+    }
+    at += Math.sign(target - at);
+    turning = setTimeout(() => ((turning = undefined), turn()), TURN_MS);
+  }
+  function leave() {
+    inside = false;
+    clearTimeout(resting);
+    turn();
+  }
+  function press(e: MouseEvent) {
+    // The cover that goes along to the series' page is its first.
+    inside = false;
+    clearTimeout(resting);
+    leaves = [];
+    onclick(e);
+  }
 </script>
 
-<button class="tile" data-nav data-tile={tile} {onclick} {oncontextmenu}>
-  <span class="art">
+<button class="tile" data-nav data-tile={tile} onclick={press} {oncontextmenu}>
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span class="art" bind:this={art} onpointerenter={enter} onpointermove={move} onpointerleave={leave}>
     {#if books > 2}<span class="sheet far"></span>{/if}
     {#if books > 1}<span class="sheet"></span>{/if}
     <Cover id={coverId} {ratio} pages={null} />
+    {#if leaves.length}
+      <span class="leaves" aria-hidden="true">
+        {#each leaves as l, i (l.id)}
+          <img src={coverUrl(l.id)} alt="" decoding="sync" draggable="false" class:turned={i < at} style:z-index={leaves.length - i} />
+        {/each}
+        {#if leaves[at].label}<span class="which">{leaves[at].label}</span>{/if}
+      </span>
+    {/if}
     {#if ribbon}
       <svg class="ribbon" width="18" height="28" viewBox="0 0 18 28" role="img" aria-label="On your Want to read list">
         <path d="M1.5 0v26L9 20.5l7.5 5.5V0" style="fill: var(--paper); stroke: var(--ink)" stroke-width="1.5" stroke-linejoin="round" />
@@ -121,6 +216,47 @@
   }
   .tile:hover .art::after {
     opacity: 1;
+  }
+  /* The covers looked through: a stack, each turning away on its left edge to show the next. */
+  .leaves {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    perspective: 900px;
+  }
+  .leaves img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: var(--r-xs);
+    transform-origin: 0 50%;
+    backface-visibility: hidden;
+    transition:
+      transform 0.24s cubic-bezier(0.4, 0, 0.3, 1),
+      opacity 0.24s cubic-bezier(0.7, 0, 1, 1);
+  }
+  .leaves img.turned {
+    transform: rotateY(-112deg);
+    opacity: 0;
+  }
+  .which {
+    position: absolute;
+    left: -4px;
+    bottom: 10px;
+    z-index: 40;
+    max-width: calc(100% - 12px);
+    padding: 6px 9px 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--caption-bg);
+    color: var(--caption-ink);
+    border: 2px solid var(--caption-edge);
+    font: 400 17px/1 var(--display);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
   /* A paper bookmark, inked round its edge, tucked in over the top of the cover. */
   .ribbon {

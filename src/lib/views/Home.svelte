@@ -1,3 +1,8 @@
+<script module lang="ts">
+  // Home is drawn on once, as AionComics starts.
+  let drawn = false;
+</script>
+
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
@@ -14,6 +19,8 @@
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look, motionMs } from "$lib/look.svelte";
   import { printed } from "$lib/titles";
+  import { drawFrame } from "$lib/ink";
+  import { growFrom } from "$lib/grow";
 
   let data = $state.raw<Home | null>(null);
   // From your shelves: series you haven't started, by the people behind books you rated highly.
@@ -106,7 +113,8 @@
   const heroH = $derived(Math.max(300, winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0)));
 
   const pages = new Map<number, HTMLImageElement>();
-  const resume = () => hero && openReader(hero.id, pages.get(hero.id) ?? null);
+  const read = (id: number) => openReader(id, pages.get(id) ?? null, units.get(id)?.querySelector<HTMLImageElement>(".cover img"));
+  const resume = () => hero && read(hero.id);
 
   // Off the pile, with the page you're on kept; reading the book again brings it back. Taking off
   // the book on top leaves the next one on top.
@@ -117,7 +125,7 @@
   }
   const bookMenu = (e: MouseEvent, c: ComicCard) =>
     showMenu(e, [
-      { label: "Resume", icon: "play", action: () => openReader(c.id, pages.get(c.id) ?? null) },
+      { label: "Resume", icon: "play", action: () => read(c.id) },
       { label: `All ${unitWord(c.isManga, 2)}`, icon: "arrowRight", action: () => nav.go({ name: "series", id: c.seriesId }) },
       "separator",
       { label: "Remove from Continue reading", icon: "close", action: () => remove(c) },
@@ -270,6 +278,73 @@
     e.preventDefault();
   }
 
+  /* ---- As AionComics starts, Home is drawn: the frames in two strokes each, the cover printed
+     behind the book you're in, then the caption slapped on, the words, and the books dropped on the
+     pile one at a time. Everything's in place underneath and can be pressed the whole time. */
+  const START_WITHIN = 20_000; // after this Home isn't starting, only shown for the first time
+  let screen = $state<HTMLElement>();
+  const inking = untrack(() => !drawn && performance.now() < START_WITHIN && motionMs(1, 1) > 0);
+  drawn = true;
+  let inkedAt = 0;
+  const ink = (el: Element | null | undefined, frames: Keyframe[], start: number, secs: number, easing = "cubic-bezier(.2,.7,0,1)") =>
+    el?.animate(frames, {
+      duration: motionMs(secs * 700, secs * 1000),
+      delay: motionMs(start * 700, start * 1000) - (performance.now() - inkedAt),
+      easing,
+      fill: "backwards",
+    });
+  $effect(() => {
+    if (!inking || !screen || inkedAt) return;
+    inkedAt = performance.now();
+    const panels = [...screen.querySelectorAll<HTMLElement>(".cols .col")];
+    const box = screen.querySelector<HTMLElement>(".hero");
+    let from = 0;
+    if (box) {
+      const print = box.querySelector(".print");
+      const paper = getComputedStyle(box).backgroundColor;
+      drawFrame(box, 0, motionMs(420, 600));
+      const wipe = (el: Element | null) => ink(el, [{ clipPath: "polygon(0 0, 0 0, 0 0)" }, { clipPath: "polygon(0 0, 240% 0, 0 240%)" }], 0.42, 0.55, "cubic-bezier(.5,0,.4,1)");
+      wipe(print);
+      if (print) {
+        // The paper under the picture is inked along with it: filled in first, it's a dark slab on a light page.
+        const under = document.createElement("div");
+        Object.assign(under.style, { position: "absolute", inset: "0", background: paper });
+        print.before(under);
+        const bare = { backgroundColor: "transparent" };
+        box.animate([bare, bare], { duration: motionMs(680, 970) });
+        wipe(under)?.finished.then(() => under.remove(), () => under.remove());
+      }
+      ink(box.querySelector(".when"), [{ opacity: 0, transform: "scale(1.7) rotate(-7deg)" }, { opacity: 1, offset: 0.3 }, { transform: "none" }], 0.62, 0.2, "cubic-bezier(.5,0,.8,.6)");
+      ink(box.querySelector(".text"), [{ opacity: 0, transform: "translateX(-26px)" }, { opacity: 1, transform: "none" }], 0.7, 0.45);
+      from = 0.28;
+    }
+    panels.forEach((p, i) => {
+      const at = from + Math.min(i, 9) * 0.09;
+      drawFrame(p, motionMs(at * 700, at * 1000), motionMs(290, 420));
+      ink(p.querySelector(".caption"), [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], at + 0.24, 0.28);
+      ink(p.querySelector(".fan"), [{ opacity: 0, transform: "translateY(46px)" }, { opacity: 1, offset: 0.4 }, { transform: "none" }], at + 0.34, 0.42, "cubic-bezier(.3,1.35,.5,1)");
+      ink(p.parentElement?.querySelector(":scope > :is(.add, .shelf-tools)"), [{ opacity: 0 }, { opacity: 1 }], at + 0.5, 0.3);
+      ink(p.querySelector(".why"), [{ opacity: 0 }, { opacity: 1 }], at + 0.4, 0.3);
+    });
+  });
+  // The pile is measured a moment after the rest, and the page behind each cover comes with it.
+  let piled = false;
+  $effect(() => {
+    if (!inking || !fit || piled) return;
+    piled = true;
+    untrack(() => {
+      const seen = Math.min(pile.length - 1, BEHIND);
+      const books = [...(screen?.querySelectorAll<HTMLElement>(".pile .unit") ?? [])];
+      books.forEach((book, i) => {
+        const d = depth(i);
+        if (d > seen) return;
+        const [start, dy] = [0.78 + (seen - d) * 0.09, -150];
+        ink(book, [{ opacity: 0, translate: `0 ${dy}px`, rotate: `${d % 2 ? 3 : -3}deg` }, { opacity: 1, offset: 0.35 }, { translate: "0 0", rotate: "0deg" }], start, 0.34, "cubic-bezier(.4,0,.5,1)");
+      });
+      ink(screen?.querySelector(".turns"), [{ opacity: 0 }, { opacity: 1 }], 1.25, 0.25);
+    });
+  });
+
   // The first time there's a pile, the top book lifts once to show there's more behind it.
   $effect(() => {
     if (pile.length < 2 || !fit) return;
@@ -301,7 +376,7 @@
 
 {#if data}
   <!-- The first screen: the book you're in, with your library along the bottom. -->
-  <div class="screen" class:solo={!hero}>
+  <div class="screen" class:solo={!hero} bind:this={screen}>
     <!-- The book you're in tints the top of Home in its cover's color. -->
     {#if hero}
       <!-- A splash panel: the book you're in, over its cover printed in one ink. -->
@@ -416,7 +491,7 @@
         <div class="cols">
           {#each lib.collections as c (c.id)}
             <div class="slot" role="group" oncontextmenu={(e) => libraryMenu(e, c, false)}>
-              <button class="col" data-nav title={c.name} onclick={() => nav.root({ name: "collection", id: c.id })}>
+              <button class="col" data-nav title={c.name} onclick={(e) => (growFrom(e.currentTarget, c.id), nav.root({ name: "collection", id: c.id }))}>
                 <div class="caption">
                   <span class="named">{c.name}</span><span class="fine">{c.seriesCount.toLocaleString()} series · {c.comicCount.toLocaleString()}</span>
                 </div>
