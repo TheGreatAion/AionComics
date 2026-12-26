@@ -8,7 +8,7 @@ const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.s
 const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
-await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`));
+await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, .welcome"))`));
 await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
@@ -58,6 +58,6 @@ for (const theme of ["dark", "light"]) {
     console.log("  pictured", name, theme);
   }
 }
-console.log("errors:", c.errors.length, JSON.stringify(c.errors.slice(0, 3)));
+console.log("pictures taken · errors:", c.errors.length, JSON.stringify(c.errors.slice(0, 3)));
 c.ws.close();
 process.exit(0);

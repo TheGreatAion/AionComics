@@ -11,13 +11,11 @@ const inv = (cmd, args = {}) => c.ev(`window.__TAURI_INTERNALS__.invoke(${JSON.s
 const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 3 * 60e3).unref();
-await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main"))`));
-await wait(1500);
+await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, .welcome"))`));
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
 await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-await q(`location.reload()`); await wait(2500);
-await until(() => q(`!!window.__aionNav`), 10000);
+await c.reload();
 const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
 const series = (await inv("collection", { id: dc })).series.find((s) => s.name === "Saga");
 const books = (await inv("series", { id: series.id })).sections.flatMap((x) => x.comics);

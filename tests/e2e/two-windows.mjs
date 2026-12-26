@@ -33,11 +33,10 @@ const pages = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).
 await until(async () => { try { return (await pages()).length >= 1; } catch { return false; } });
 const A = await attach((await pages())[0]);
 await until(() => A.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 await A.inv("set_library_root", { path: win(ROOT) });
 await until(async () => (await A.inv("get_settings")).lastScan?.comics === 8);
-await A.ev(`location.reload(); 1`);
-await wait(2500);
+await A.ev(`window.__old = 1; location.reload(); 1`);
+await until(() => A.ev(`!window.__old && !!window.__aionFiles`), 10000);
 
 // Window B: the same exe on the same library (its own process, same web view folder).
 const env = { ...process.env, AION_TEST_HOME: win(HOME), AION_MULTI_INSTANCE: "1", WEBVIEW2_USER_DATA_FOLDER: win(HOME) + "\\webview" };
@@ -46,7 +45,6 @@ const bt = await until(async () => (await pages()).find((t) => t.id !== A.id), 3
 ok("a second window opened", !!bt);
 const B = await attach(bt);
 await until(() => B.ev(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header"))`));
-await wait(2500);
 await until(() => B.ev(`!!window.__aionFiles`), 10000);
 const nav = await B.inv("nav");
 const dc = nav.collections.find((x) => x.name === "DC").id;

@@ -17,7 +17,6 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(300); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 const panel = async () => { await q(`window.__aionFiles.panel = true; 1`); await wait(1500); };
 const R = '[aria-label="Adding comics"]';
@@ -25,7 +24,7 @@ const R = '[aria-label="Adding comics"]';
 if (PHASE === "nokey") {
   await inv("set_library_root", { path: (S + "io-comics").replaceAll("/", "\\") });
   await until(async () => (await inv("get_settings")).lastScan?.comics === 8);
-  await q(`location.reload()`); await wait(2500);
+  await c.reload();
   await until(() => q(`!!window.__aionFiles`), 10000);
   const dc = (await inv("nav")).collections.find((x) => x.name === "DC").id;
   const paths = readdirSync(S + "io-downloads/archives").map((f) => (S + "io-downloads/archives/" + f).replaceAll("/", "\\"));

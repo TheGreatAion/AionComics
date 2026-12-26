@@ -14,7 +14,6 @@ const q = (js) => c.ev(js);
 async function until(fn, ms = 30000) { const t = Date.now(); while (Date.now() - t < ms) { const v = await fn(); if (v) return v; await wait(200); } return null; }
 setTimeout(() => { console.log("TIMEOUT"); process.exit(2); }, 4 * 60e3).unref();
 await until(() => q(`!!(window.__TAURI_INTERNALS__ && document.querySelector("main, header, .welcome, h1"))`));
-await wait(1500);
 if (!mine((await inv("get_settings")).dataDir)) { console.log("WRONG WINDOW"); process.exit(1); }
 
 // Enough series for a grid of covers.
@@ -26,9 +25,7 @@ const TOTAL = 8 + NAMES.length * 2;
 await until(async () => (await inv("get_settings")).lastScan?.comics === TOTAL);
 
 const motion = async (m) => {
-  await q(`localStorage.setItem("aion.motion", "${m}"); localStorage.removeItem("aion.collectionShow"); location.reload()`);
-  await wait(2000);
-  await until(() => q(`!!window.__aionNav`), 10000);
+  await c.reload(`localStorage.setItem("aion.motion", "${m}"); localStorage.removeItem("aion.collectionShow")`);
   // Every animation started and every cover copied, noted as it happens.
   await q(`(() => {
     const was = Element.prototype.animate;
@@ -152,7 +149,7 @@ const bar = await q(`(() => { const r = document.querySelector(".reader header .
 ok("the reader's bar hangs from the top edge", bar[0] === 0 && bar[1] > 0, bar);
 await c.shot("5 next book");
 await c.key("Escape", "Escape", 27);
-await wait(1200);
+await until(() => q(`!document.querySelector(".reader")`), 5000);
 ok("the reader closes", await q(`!document.querySelector(".reader")`));
 
 // Finished in the reader: its check waits for the page to fly back, then lands.
