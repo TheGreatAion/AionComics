@@ -214,7 +214,8 @@ export interface CollectionSummary {
   comicCount: number;
   /** How you've said its series read, if you have. */
   reading: "comic" | "manga" | "webtoon" | null;
-  /** Covers for the fanned stack on Home: the three most recently read series. */
+  /** Covers for its panel on Home: each series' first book, the most recently read first, then more
+   *  books of the same series when there are few of them. */
   covers: number[];
 }
 

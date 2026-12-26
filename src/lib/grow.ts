@@ -120,7 +120,7 @@ function captionOf(panel: HTMLElement) {
   return caption;
 }
 
-/** Loose copies of the covers fanned out in a panel. */
+/** Loose copies of the covers in a panel. */
 function fanOf(panel: HTMLElement, into: HTMLElement) {
   return [...panel.querySelectorAll<HTMLElement>(".cover")].flatMap((c): Loose[] => {
     const img = c.querySelector("img");
@@ -250,6 +250,8 @@ export function growOnto(top: HTMLElement, art: (cover: number) => HTMLElement |
     inner.animate([{ transform: `scale(${small})`, opacity: 0 }, { opacity: 1, offset: 0.4 }, { transform: "none", opacity: 1 }], { duration: ms, easing: EASE, fill: "both" });
   }
 
+  // One after another, however many there are: the last leaves at the same moment.
+  const gap = (ms * 0.16) / Math.max(2, g.covers.length - 1);
   const hidden: HTMLElement[] = [];
   const show = (e: HTMLElement) => (e.style.visibility = "");
   const flights = g.covers.map((c, i) => {
@@ -263,7 +265,7 @@ export function growOnto(top: HTMLElement, art: (cover: number) => HTMLElement |
     target.style.visibility = "hidden";
     hidden.push(target);
     const settle = place(r.left + r.width / 2, r.top + r.height / 2, c.w, c.h, 0, r.width / c.w);
-    const fly = c.el.animate([{ transform: c.at }, { transform: settle, filter: "brightness(1)" }], { duration: ms * 1.06, delay: i * ms * 0.08, easing: OUT, fill: "both" });
+    const fly = c.el.animate([{ transform: c.at }, { transform: settle, filter: "brightness(1)" }], { duration: ms * 1.06, delay: i * gap, easing: OUT, fill: "both" });
     return fly.finished.then(() => (show(target), c.el.remove()));
   });
 
@@ -353,7 +355,7 @@ export const shrinking = () => !!coming;
 
 /**
  * The screen gone back to is laid out: the page's frame closes onto the panel or cover it came from,
- * its covers go back into their fan, and the rest of the screen comes back in. When that place isn't
+ * its covers go back to their places, and the rest of the screen comes back in. When that place isn't
  * in view, the screen is simply there. Returns a way to end it early.
  */
 export function shrinkOnto(root: HTMLElement): () => void {

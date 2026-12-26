@@ -356,7 +356,7 @@
               {#each libraries as c (c.id)}
                 <div class="shelf">
                   <div class="cap"><b title={c.name}>{c.name}</b><span>{many(c.seriesCount, "series", "series")} · {c.comicCount.toLocaleString()}</span></div>
-                  <div class="fan">{#each c.covers as id (id)}<Cover {id} width={74} pages={null} />{/each}</div>
+                  <div class="fan">{#each c.covers.slice(0, Math.min(3, c.seriesCount)) as id (id)}<Cover {id} width={74} pages={null} />{/each}</div>
                   <div class="reads">
                     <span>{DIRECTIONS.find((d) => d.key === reads(c))?.name}{#if c.seriesCount > 1}<button class="link" onclick={() => (bySeries = c)}>Set each series</button>{/if}</span>
                     <DirectionPick value={reads(c)} of={c.name} onpick={(d) => setDirection(c, d)} />
