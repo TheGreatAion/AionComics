@@ -1,9 +1,11 @@
 # A scratch comics folder and a Downloads folder of test books, all real (openable) CBZs with
 # small PNG pages, for testing adding, deleting, moving and putting back. Made in the work folder
 # (AION_E2E_DIR, or aion-e2e in the temp folder); nothing outside it is touched.
+import io
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import zipfile
 import zlib
@@ -22,16 +24,46 @@ def png(rgb, w=60, h=90):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
-def book(path, rgb, pages=3, pad=0):
+def book(path, rgb, pages=3):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
         for i in range(pages):
             z.writestr(f"{i + 1:03}.png", png([min(255, c + i * 20) for c in rgb]))
-        if pad:
-            z.writestr("zz-padding.bin", os.urandom(pad))
 
 
-import subprocess
+class Holes:
+    """A new file whose blocks of zeros are skipped over instead of written, so they take no disk."""
+    ZEROS = bytes(4 << 20)
+
+    def __init__(self, path):
+        open(path, "wb").close()
+        subprocess.run(["fsutil", "sparse", "setflag", path], check=True, capture_output=True)
+        self.f = open(path, "r+b")
+
+    def write(self, data):
+        if data is not self.ZEROS:
+            return self.f.write(data)
+        self.f.seek(len(data), 1)
+        return len(data)
+
+    def __getattr__(self, name):
+        return getattr(self.f, name)
+
+
+def big_book(path, rgb, size):
+    book(path, rgb)
+    with open(path, "rb") as f:
+        small = zipfile.ZipFile(io.BytesIO(f.read()))
+    out = Holes(path)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        for name in small.namelist():
+            z.writestr(name, small.read(name))
+        with z.open("zz-padding.bin", "w") as pad:
+            for _ in range(size // len(Holes.ZEROS)):
+                pad.write(Holes.ZEROS)
+    out.close()
+
+
 if os.path.lexists(ROOT):
     subprocess.run(["cmd", "/c", "rmdir", ROOT], check=False)
 for d in (ROOT, ROOT_REAL, DL):
@@ -70,7 +102,6 @@ book(os.path.join(DL, "official", "Kingdom v03 (2026) (Digital).cbz"), (40, 40, 
 book(os.path.join(DL, "official", "Kingdom v04 (2026) (Digital).cbz"), (40, 240, 40), pages=5)
 
 # Archives: a bundle of books, a zip of folders of pages, and a bundle inside a bundle.
-import io
 os.makedirs(os.path.join(DL, "bundles"), exist_ok=True)
 
 
@@ -97,5 +128,5 @@ with zipfile.ZipFile(os.path.join(DL, "bundles", "Nested.zip"), "w", zipfile.ZIP
     z.writestr("Inner bundle.zip", inner.getvalue())
 # One big book, for stopping in the middle.
 if "--big" in sys.argv:
-    book(os.path.join(DL, "big", "Saga 010.cbz"), (10, 10, 10), pad=600 << 20)
+    big_book(os.path.join(DL, "big", "Saga 010.cbz"), (10, 10, 10), 600 << 20)
 print("ok", ROOT, DL)
