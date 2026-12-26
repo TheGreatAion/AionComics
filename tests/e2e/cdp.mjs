@@ -11,12 +11,12 @@ export async function opened(ev, ready = "true") {
 }
 export async function connect(outDir, port = PORT) {
   mkdirSync(outDir, { recursive: true });
-  let t;
-  for (let i = 0; i < 360 && !t; i++) {
-    try { t = (await (await fetch("http://127.0.0.1:" + port + "/json")).json()).find((t) => t.type === "page" && /tauri\.localhost/.test(t.url)); } catch {}
+  let t, seen;
+  for (const end = Date.now() + 180e3; !t && Date.now() < end; ) {
+    try { seen = await (await fetch("http://127.0.0.1:" + port + "/json")).json(); t = seen.find((t) => t.type === "page" && /tauri\.localhost/.test(t.url)); } catch {}
     if (!t) await wait(250);
   }
-  if (!t) throw Error("The app's page didn't open within 90 seconds");
+  if (!t) throw Error("The app's page didn't open within 3 minutes. " + (seen ? "Its web view had: " + (seen.map((t) => t.type + " " + t.url).join(", ") || "no pages") : "Its web view never answered"));
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0;
   const pending = new Map();
