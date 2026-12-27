@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Settings › Help & feedback: starting a report, your reports and their replies, and what's kept.
+  // Settings › Help & feedback: starting a report, the Ko-fi page, your reports and their replies, and what's kept.
   import { onMount } from "svelte";
+  import { api } from "$lib/api";
   import Icon from "$lib/components/Icon.svelte";
   import { crashOffer, deleteAll, deleteReport, loadList, newReplies, openDraft, openThread, rep, setCrashOffer, startReport, statusOf, kindOf, type Report } from "./report.svelte";
 
@@ -39,6 +40,13 @@
   </button>
 </div>
 <p class="keys">Or press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> anywhere. In a book, it remembers the page you're on.</p>
+
+<h2 class="section-title gap">Support the Aion apps</h2>
+<button class="start tip" onclick={() => api.openSupportPage()}>
+  <Icon name="cup" size={26} />
+  <span><b>Leave a tip on Ko-fi</b>Tips help cover app store fees and the time spent making the apps</span>
+  <Icon name="external" size={18} />
+</button>
 
 <h2 class="section-title gap">Your reports</h2>
 {#if rep.list.length}
@@ -115,6 +123,13 @@
     flex: none;
     margin-top: 2px;
     color: var(--text);
+  }
+  .tip {
+    width: 100%;
+  }
+  .tip :global(svg:last-child) {
+    margin: 0 0 0 auto;
+    align-self: center;
   }
   .start b {
     display: block;

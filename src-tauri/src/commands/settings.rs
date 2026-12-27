@@ -351,6 +351,13 @@ pub(crate) fn open_project_page(url: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// The Ko-fi page for tips, in your browser.
+#[tauri::command]
+pub(crate) fn open_support_page() -> CmdResult<()> {
+    std::process::Command::new("explorer").arg("https://ko-fi.com/thegreataion").spawn().map_err(err)?;
+    Ok(())
+}
+
 fn is_project_page(url: &str) -> bool {
     url.strip_prefix("https://github.com/TheGreatAion/AionComics/")
         .is_some_and(|rest| !rest.contains("..") && rest.chars().all(|c| c.is_ascii_alphanumeric() || "/._-#".contains(c)))

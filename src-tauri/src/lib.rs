@@ -1438,6 +1438,7 @@ pub fn run() {
             commands::settings::install_kind,
             commands::settings::open_release,
             commands::settings::open_project_page,
+            commands::settings::open_support_page,
             commands::library::rate_book,
             commands::library::rate_series,
             commands::library::suggestions,
