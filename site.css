@@ -428,6 +428,10 @@ body:has(#zoom[open]){overflow:hidden}
 #download .pill,.builds .outlined:hover{color:var(--bg)}
 .builds a+a{margin-top:12px}
 .builds span{font-size:14px}
+#download .tip{display:flex;align-items:center;gap:12px;color:var(--text)}
+.tip svg{flex:none}
+.builds .tip a{display:inline;padding:0}
+.builds .tip span{font-size:inherit}
 @media(max-width:1100px){
   #cv{grid-template-columns:1fr}
   #cv .show{min-height:380px;padding:24px 32px}
