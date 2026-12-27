@@ -65,7 +65,9 @@ h1{max-width:62ch;font:400 clamp(18px,1.5vw,22px)/1.35 "Geist",sans-serif;letter
 #library{padding:44px var(--pad) 72px}
 .lead{display:grid;grid-template-columns:1.5fr 1fr;gap:20px 6vw;align-items:end;margin-bottom:44px}
 .lead p{color:var(--text-2);max-width:40ch}
-.shot{width:100%;height:auto;border-radius:8px;box-shadow:0 0 0 1px var(--line)}
+/* The app's window has its own lit edge in every screenshot: cut each one along that curve. */
+.shot,#shotL,#shotR,#expand,#expand img,#actual img{border-radius:2.4%/3.8%}
+.shot{width:100%;height:auto}
 /* Collection.svelte: the library panel and the series used to print its title. */
 #artwork{padding:44px var(--pad) 0}
 .artwork-head{display:flex;align-items:center;justify-content:space-between;gap:24px 48px;flex-wrap:wrap;margin-bottom:32px}
@@ -360,8 +362,10 @@ a.outlined{display:inline-flex;align-items:center;justify-content:center;text-de
 .switch button[aria-pressed=true],#tabs button[aria-selected=true]{background:rgb(255 255 255/.09);color:var(--text)}
 #tabs{display:flex;gap:4px;margin:20px 0 24px}
 #expand,#actual{display:block;margin:0 auto;position:relative;border:0;background:none;color:inherit;cursor:zoom-in;padding:0}
-#expand{width:min(100%,max(56vw,calc((100svh - 300px)*1.6)));box-shadow:0 0 0 1px #515156,0 20px 56px -30px black;border-radius:8px}
-#expand img{width:100%;height:auto;border-radius:8px}
+#expand{width:min(100%,max(56vw,calc((100svh - 300px)*1.6)));box-shadow:0 20px 56px -30px black}
+/* The reader has no lit edge. */
+#expand:has([src*=reader]){box-shadow:0 0 0 1px #515156,0 20px 56px -30px black}
+#expand img{width:100%;height:auto}
 #expand span{position:absolute;bottom:14px;right:14px;display:grid;place-items:center;background:#141414d9;color:var(--text);border-radius:50%;width:40px;height:40px;transition:background .15s}
 #expand:hover span{background:var(--raised)}
 #screen-note{margin:20px auto 0;text-align:center;color:var(--text-2);text-wrap:balance}
@@ -374,9 +378,9 @@ body:has(#zoom[open]){overflow:hidden}
 .viewer-bar button:hover{background:var(--line)}
 .zoom-body{max-height:calc(96dvh - 110px);overflow:auto;background:var(--ink)}
 #actual{width:100%}
-#actual img{width:100%;max-height:calc(96dvh - 110px);object-fit:contain}
+#actual img{max-width:100%;height:auto;max-height:calc(96dvh - 110px);margin:auto}
 #actual.full{width:1440px;cursor:zoom-out}
-#actual.full img{max-height:none}
+#actual.full img{max-width:none;max-height:none}
 #actual:focus-visible{outline-offset:-3px}
 
 /* Issue comparison */
