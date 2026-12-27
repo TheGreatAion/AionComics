@@ -3,6 +3,7 @@ name = "aion-panels"
 version = "1.0.0"
 description = "Isolated ONNX Runtime panel detection worker for AionComics"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [[bin]]
 name = "aion-panels"

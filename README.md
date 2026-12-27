@@ -321,7 +321,7 @@ npm run tauri build    # the app, and an installer at src-tauri/target/release/b
 
 The trial build skips the slowest optimizing steps and only rebuilds what changed. It runs a little slower than the installed app, so don't use it to measure speed.
 
-Builds from this repository use Standard Guided View. The GNU GPL v3 covers the application code. Kilo 89 and its weights have [separate terms](KILO89-LICENSE.txt). The model and the code that opens it are excluded from the repository. [Metron](https://metron.cloud) data is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), adapted.
+Builds from this repository use Standard Guided View. The Advanced Guided View model and the code that opens it are excluded from the repository.
 
 <details>
 <summary><b>Tests</b></summary>
@@ -379,6 +379,17 @@ src/lib/
 ```
 
 </details>
+
+## License
+
+Copyright (C) 2026 TheGreatAion
+
+The code is under the [GNU General Public License v3.0](LICENSE). You can use, change and share it. If you share a version of your own, its source code has to be available under the same license.
+
+- **Name and logo.** The license doesn't cover them. A version of your own needs a different name and icon: see [Trademarks](TRADEMARKS.md).
+- **Kilo 89.** The model and its weights have [separate terms](KILO89-LICENSE.txt). They and the code that opens the model come with the Windows installer and aren't under the GPL.
+- **UnRAR and DirectML.** As an additional permission under section 7 of the GPL v3, you may combine AionComics with the UnRAR library and Microsoft DirectML, and share the result. Each keeps its own license.
+- **Metron.** [Metron](https://metron.cloud) data is [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), adapted.
 
 <br>
 

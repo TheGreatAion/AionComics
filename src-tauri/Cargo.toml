@@ -6,6 +6,7 @@ name = "aion"
 version = "1.7.6"
 description = "A comic and manga reader"
 edition = "2024"
+license = "GPL-3.0-only"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

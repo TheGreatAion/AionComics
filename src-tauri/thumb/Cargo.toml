@@ -3,6 +3,7 @@ name = "aion-thumb"
 version = "1.5.2"
 description = "Windows Explorer thumbnail provider for comic archives (.cbz, .cbr, .cb7)"
 edition = "2024"
+license = "GPL-3.0-only"
 
 [lib]
 name = "aion_thumb"
