@@ -45,21 +45,23 @@
       <div id="page">
         <img id="sheet" src="img/page.webp" alt="">
         <div id="found"><i style="left:0.98%;top:0.78%;width:46.90%;height:28.00%"><b>1</b></i><i style="left:48.37%;top:0.89%;width:49.02%;height:28.00%"><b>2</b></i><i style="left:1.63%;top:28.89%;width:95.75%;height:29.89%"><b>3</b></i><i style="left:1.47%;top:58.78%;width:38.89%;height:39.78%"><b>4</b></i><i style="left:40.36%;top:59.00%;width:25.65%;height:39.67%"><b>5</b></i><i style="left:66.67%;top:58.78%;width:32.03%;height:39.89%"><b>6</b></i></div>
-        <div id="tier" class="waiting">
+        <div id="tier">
           <div id="scene">
             <div class="night">
               <div class="ink"></div><div class="color"></div>
               <div class="lamps"></div>
             </div>
           </div>
-          <div id="hud"><div class="name" id="name"></div></div>
+          <div id="hud"><canvas id="name"></canvas></div>
         </div>
       </div>
       <div id="shade"></div>
       <img id="shotR" src="img/app-reader.webp" alt="">
     </div>
+    <svg id="strokes" aria-hidden="true"><path/></svg>
+    <canvas id="reels" aria-hidden="true"></canvas>
     <button id="replay" type="button" aria-label="Replay intro" title="Replay intro" hidden>
-      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5"/></svg>
     </button>
     <div id="bar">
       <h1>Your comic and manga collection, organized and read the way it should be.</h1>

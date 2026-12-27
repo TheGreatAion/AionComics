@@ -45,19 +45,8 @@ function setName(host, width, rows, tallest) {
       k++;
     });
   });
-  if (host === title) {
-    // Keep the cover artwork still inside the SVG. Move the two prints as
-    // whole layers so a landing doesn't repaint each clipped cover per frame.
-    const paper = svg.cloneNode(false);
-    paper.classList.add("paper-shadow");
-    paper.append(back);
-    host.style.setProperty("--dx", off + "px");
-    host.style.setProperty("--dy", fs * .0125 + "px");
-    host.replaceChildren(paper, svg);
-  } else {
-    host.replaceChildren(svg);
-    host.dataset.size = fs;
-  }
+  host.replaceChildren(svg);
+  host.dataset.size = fs;
   return { w, h, off };
 }
 // The second print slips out from behind the letters, one after another.
@@ -82,11 +71,10 @@ function measure() {
   const s = fw / (wide ? SCENE.w : 1000), r = { w: fw / s, h: fh / s };
   r.x = SCENE.x + SCENE.w - r.w; r.y = SCENE.y + SCENE.h - r.h;
   const hero = { s, cx: r.x + r.w / 2, cy: r.y + r.h / 2, ax: vw / 2, ay: top + fh / 2 };
-  stage.style.setProperty("--replay-bottom", bar.offsetHeight + 14 + "px");
+  stage.style.setProperty("--replay-bottom", bar.offsetHeight + 8 + "px");
   Object.assign(tier.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
   Object.assign(hud.style, { width: fw + "px", height: fh + "px", transform: `scale(${1 / s})` });
-  const gap = wide ? 44 : 18, n = setName($("#name"), fw - 8 - 2 * gap, wide ? ["AIONCOMICS"] : ["AION", "COMICS"], fh * 0.62);
-  Object.assign($("#name").style, { left: (fw - 8 - n.w) / 2 + "px", top: (wide ? 40 : 24) + "px" });
+  layName(pad, top, fw, fh);
   setName($("#name2"), $("#name2").clientWidth, ["AIONCOMICS"], 200);
   const a = wide ? [0.56, 0.84, 0.67, 0.53] : [0.88, 0.56, 0.5, 0.36];
   const g = wide ? [0.56, 0.82, 0.67, 0.535] : [0.9, 0.6, 0.5, 0.38];
@@ -109,24 +97,27 @@ function measure() {
 const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t * t * t * (t * (6 * t - 15) + 10));
 const mix = (a, b, t) => a + (b - a) * t;
 const fade = (el, v) => { el.style.opacity = v; el.style.visibility = v < 0.01 ? "hidden" : "visible"; };
-// Guided View's cubic-bezier(.65,0,.35,1). Scrub the same curve on scroll.
-function glide(x) {
+// A CSS cubic-bezier. Guided View moves on (.65,0,.35,1), scrubbed here on scroll.
+function curve(x1, y1, x2, y2, x) {
+  if (x <= 0 || x >= 1) return x <= 0 ? 0 : 1;
   let lo = 0, hi = 1;
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 16; i++) {
     const t = (lo + hi) / 2;
-    if (3 * t * (1 - t) * (.65 - .3 * t) + t ** 3 < x) lo = t;
+    if (3 * t * (1 - t) ** 2 * x1 + 3 * t * t * (1 - t) * x2 + t ** 3 < x) lo = t;
     else hi = t;
   }
-  return hi * hi * (3 - 2 * hi);
+  return 3 * hi * (1 - hi) ** 2 * y1 + 3 * hi * hi * (1 - hi) * y2 + hi ** 3;
 }
+const glide = (x) => curve(.65, 0, .35, 1, x);
+// How far the page scrolls while the name draws up, before the camera moves.
+const lead = () => vh * 1.1;
 function draw() {
-  const len = trip.offsetHeight - vh, raw = Math.min(1, Math.max(0, scrollY / len)) * (stops.length - 1);
+  const len = trip.offsetHeight - vh - lead(), raw = Math.min(1, Math.max(0, (scrollY - lead()) / len)) * (stops.length - 1);
   let i = Math.min(stops.length - 2, Math.floor(raw)), t = ease((raw - i - 0.12) / 0.7);
   const guided = i >= 1 && i < editor;
   if (guided) t = glide(raw - i);
   if (still) t = t < 0.5 ? 0 : 1;
-  if (scrollY > 4 && tier.className) finishIntro();
-  replay.hidden = still || scrollY > 4 || tier.classList.contains("waiting");
+  replay.hidden = still || !wide || scrollY > 4 || introAt !== null;
   const at = i + t, A = stops[i], B = stops[i + 1];
   const s = guided ? mix(A.s, B.s, t) : Math.exp(mix(Math.log(A.s), Math.log(B.s), t));
   // Going from one zoom to another, the center follows the zoom, so the move stays smooth at both ends.
@@ -161,19 +152,21 @@ function draw() {
   page.style.boxShadow = at > 0.6 && at < R - 0.4 ? "0 0 0 1px #000" : "none";
   for (const e of document.querySelectorAll(".say")) { const a = +e.dataset.from, z = +e.dataset.to; fade(e, Math.min(ease((at - a + 0.35) / 0.3), a === H ? 1 : 1 - ease((at - z - 0.12) / 0.25))); }
   document.body.classList.toggle("away", at > 0.3);
+  const up = Math.min(1, Math.max(0, scrollY / lead()));
+  opening(still ? Math.round(up) : up);
 }
 // A click or Space advances one panel at the reader's normal speed.
 let flight = 0;
 function stopGlide() { cancelAnimationFrame(flight); flight = 0; }
 function stepReader(direction) {
-  const unit = (trip.offsetHeight - vh) / H, start = scrollY;
+  const unit = (trip.offsetHeight - vh - lead()) / H, start = scrollY - lead();
   const target = Math.round(start / unit) + direction;
   if (target < 1 || target > editor || stepPanel.hidden) return false;
   stopGlide();
   const time = performance.now();
   const tick = now => {
     const progress = still ? 1 : Math.min(1, Math.max(0, (now - time) / 650));
-    scrollTo(0, mix(start, target * unit, progress));
+    scrollTo(0, lead() + mix(start, target * unit, progress));
     flight = progress < 1 ? requestAnimationFrame(tick) : 0;
   };
   tick(time);
@@ -190,59 +183,185 @@ addEventListener("keydown", e => {
 let due = false;
 const ask = () => { if (!due) { due = true; requestAnimationFrame(() => { due = false; draw(); }); } };
 addEventListener("scroll", ask, { passive: true });
-addEventListener("resize", () => { measure(); ask(); });
-// Decode the opening panel and its ten covers before starting the press.
-const title = $("#name");
+addEventListener("resize", () => { finishIntro(); measure(); ask(); });
+// The opening. The page is drawn the way Home is when the app starts: the frame in two pen strokes,
+// then the picture and the name inked from the corner, each letter running through covers before it
+// stops. The name fills the panel; scrolling draws it up to the top and brings in the color.
+// Letter shapes from Bebas Neue, 700 units tall, so they can grow without their strokes getting thicker.
+const LETTERS = {
+  A: { w: 401, l: 12, r: 12, d: "M126 700L275 700L389 0L279 0L259 139L259 137L134 137L114 0L12 0ZM246 232L197 578L195 578L147 232Z" },
+  I: { w: 192, l: 41, r: 41, d: "M41 700L151 700L151 0L41 0Z" },
+  O: { w: 400, l: 33, r: 33, d: "M33 166L33 534Q33 618 76 664Q119 710 200 710Q281 710 324 664Q367 618 367 534L367 166Q367 82 324 36Q281 -10 200 -10Q119 -10 76 36Q33 82 33 166ZM257 159L257 541Q257 610 200 610Q143 610 143 541L143 159Q143 90 200 90Q257 90 257 159Z" },
+  N: { w: 427, l: 41, r: 41, d: "M41 700L179 700L286 281L288 281L288 700L386 700L386 0L273 0L141 511L139 511L139 0L41 0Z" },
+  C: { w: 383, l: 34, r: 25, d: "M34 162L34 538Q34 620 75.5 665Q117 710 196 710Q275 710 316.5 665Q358 620 358 538L358 464L254 464L254 545Q254 610 199 610Q144 610 144 545L144 154Q144 90 199 90Q254 90 254 154L254 261L358 261L358 162Q358 80 316.5 35Q275 -10 196 -10Q117 -10 75.5 35Q34 80 34 162Z" },
+  M: { w: 538, l: 41, r: 41, d: "M41 700L198 700L268 199L270 199L340 700L497 700L497 0L393 0L393 530L391 530L311 0L219 0L139 530L137 530L137 0L41 0Z" },
+  S: { w: 372, l: 22, r: 22, d: "M22 166L22 206L126 206L126 158Q126 90 183 90Q211 90 225.5 106.5Q240 123 240 160Q240 204 220 237.5Q200 271 146 318Q78 378 51 426.5Q24 475 24 536Q24 619 66 664.5Q108 710 188 710Q267 710 307.5 664.5Q348 619 348 534L348 505L244 505L244 541Q244 577 230 593.5Q216 610 189 610Q134 610 134 543Q134 505 154.5 472Q175 439 229 392Q298 332 324 283Q350 234 350 168Q350 82 307.5 36Q265 -10 184 -10Q104 -10 63 35.5Q22 81 22 166Z" },
+};
+for (const l of Object.values(LETTERS)) l.path = l.d.match(/[MLQZ][^MLQZ]*/g).map(c => [c[0], ...(c.slice(1).match(/-?[\d.]+/g) || []).map(Number)]);
+// Where a letter may grow: [height in the letter, share of the extra height below it].
+const GROW = { S: [[160, 0], [206, .5], [505, .5], [540, 1]], C: [[162, 0], [261, .32], [464, .68], [538, 1]] }, STEMS = [[282, 0], [510, 1]];
+function lift(ch, y, extra) {
+  const g = GROW[ch] || STEMS;
+  if (y <= g[0][0]) return y;
+  for (let i = 1; i < g.length; i++) if (y <= g[i][0]) return y + extra * mix(g[i - 1][1], g[i][1], (y - g[i - 1][0]) / (g[i][0] - g[i - 1][0]));
+  return y + extra;
+}
+// A letter in place: {ch, x, base (its feet), s (pixels per unit), cap (its height)}.
+function shape(b) {
+  const extra = b.cap / b.s - 700;
+  return new Path2D(LETTERS[b.ch].path.map(([op, ...v]) => op + v.map((n, i) => i % 2 ? b.base - lift(b.ch, n, extra) * b.s : b.x + n * b.s).join(" ")).join(""));
+}
+const unitsOf = (text) => [...text].reduce((n, ch) => n + LETTERS[ch].w, 0) - LETTERS[text[0]].l - LETTERS[text.at(-1)].r;
+function setRow(text, x, width, top, cap) {
+  const s = width / unitsOf(text), h = cap ?? 700 * s;
+  let at = x - LETTERS[text[0]].l * s;
+  return [...text].map(ch => { const b = { ch, x: at, base: top + h, s, cap: h }; at += LETTERS[ch].w * s; return b; });
+}
+const PAPER = "#e6dfd1", INK = "#0d0c0b";
+const strokes = $("#strokes path"), reels = $("#reels"), scene = $("#scene"), ink = $("#scene .ink"), lamps = $("#scene .lamps"), title = $("#name"), claim = $("#bar h1"), actions = $("#bar .actions");
+const covers = Array.from({ length: 10 }, (_, i) => Object.assign(new Image(), { src: `img/l${i}.webp` }));
+let frame, tall, small, wiped = false; // the panel in the window, and the name in it at both sizes
+function layName(x, y, w, h) {
+  frame = { x, y, w, h };
+  const rows = w > h * 1.5 ? ["AIONCOMICS"] : ["AION", "COMICS"], gap = rows.length > 1 ? Math.max(14, h * .035) : 0;
+  const side = wide ? 48 : 22, top = wide ? 36 : 22, room = h - 2 * top;
+  const natural = rows.reduce((n, r) => n + 700 * (w - 2 * side) / unitsOf(r), gap), k = Math.min(1, h * .6 / natural);
+  const width = (w - 2 * side) * k, left = x + (w - width) / 2;
+  small = []; tall = [];
+  let at = y + top;
+  rows.forEach((row, i) => {
+    const cap = (room - gap) / rows.length;
+    small.push(...setRow(row, left, width, at));
+    tall.push(...setRow(row, left, width, y + top + i * (cap + gap), cap));
+    at += small.at(-1).cap + gap;
+  });
+  setTitle();
+}
+// The covers are cut the way a series' name is in the app: ink round a second print, a paper edge, an ink line.
+const landed = (i) => ({ now: covers[i], wipe: 1, up: 0, slip: 1.3 });
+function drawName(canvas, w, h, letters, state) {
+  const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(w * dpr), H = Math.round(h * dpr), g = canvas.getContext("2d");
+  if (canvas.width !== W || canvas.height !== H) Object.assign(canvas, { width: W, height: H });
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.lineJoin = "round";
+  const all = letters.map((b, i) => ({ b, i, d: shape(b), line: Math.max(1.4, b.s * 12), ...state(i) }));
+  const at = (l, off = 0) => g.setTransform(dpr, 0, 0, dpr, off * dpr, (off - l.up) * dpr);
+  const stroke = (l, color, width) => { g.strokeStyle = color; g.lineWidth = width * l.line; g.stroke(l.d); };
+  for (const l of all) { at(l, Math.max(2, l.b.s * 15) * l.slip); stroke(l, INK, 4); g.fillStyle = PAPER; g.fill(l.d); }
+  for (const l of all) { at(l); stroke(l, PAPER, 4); }
+  for (const l of all) {
+    at(l);
+    stroke(l, INK, 2);
+    g.save();
+    g.clip(l.d);
+    if (l.wipe < 1) putCover(g, l.was, l.b, l.i);
+    g.beginPath();
+    g.rect(l.b.x, 0, LETTERS[l.b.ch].w * l.b.s * l.wipe + 2, h);
+    g.clip();
+    putCover(g, l.now, l.b, l.i);
+    g.restore();
+  }
+}
+function putCover(g, img, b, i) {
+  const l = LETTERS[b.ch], x = b.x + l.l * b.s, w = (l.w - l.l - l.r) * b.s;
+  // A cover that didn't load leaves its letter plain.
+  if (!img.naturalWidth) { g.fillStyle = PAPER; g.fillRect(x - 9, b.base - b.cap * 1.1, w + 18, b.cap * 1.2); return; }
+  const ratio = img.naturalWidth / img.naturalHeight, h = Math.max(b.cap * 1.18, w * 1.5 / ratio), spot = (i * .382 + .3) % 1;
+  g.drawImage(img, x - spot * (h * ratio - w), b.base - b.cap - .45 * (h - b.cap), h * ratio, h);
+}
+// The name as part of the panel, for the camera to pull away from.
+function setTitle() {
+  drawName(title, frame.w, frame.h, small.map(b => ({ ...b, x: b.x - frame.x - 4, base: b.base - frame.y - 4 })), landed);
+  Object.assign(title.style, { width: frame.w + "px", height: frame.h + "px" });
+}
+const part = (p, a, b) => ease((p - a) / (b - a));
+// p: 0 on the first screen, 1 once the name is up and the camera starts.
+function opening(p) {
+  if (introAt !== null) return;
+  if (p < 1) {
+    const t = part(p, .03, .88), tint = part(p, .3, .85);
+    drawName(reels, vw, vh, tall.map((b, i) => ({ ...b, base: mix(b.base, small[i].base, t), cap: mix(b.cap, small[i].cap, t) })), landed);
+    wiped = false;
+    color.style.opacity = .68 * part(p, .25, .9);
+    lamps.style.opacity = .9 * part(p, .2, .55) - .64 * part(p, .6, 1);
+    ink.style.filter = tint < 1 ? `grayscale(${1 - tint}) brightness(${mix(2.5, 1, tint)})` : "";
+  } else if (!wiped) {
+    reels.getContext("2d").clearRect(0, 0, reels.width, reels.height);
+    wiped = true;
+    lamps.style.opacity = ink.style.filter = "";
+  }
+  title.style.visibility = p < 1 ? "hidden" : "";
+}
+
+// The timings are the app's (ink.ts, flick.ts, Home.svelte), in ms.
+const WAIT = 150, SPIN = WAIT + 420, STOPPED = SPIN + 1920 + 560;
+const runs = covers.map((_, i) => ({ covers: 8 + 2 * i, ms: 750 + 130 * i, skip: i * 5 % 10 }));
+const span = (t, from, ms) => Math.min(1, Math.max(0, (t - from) / ms));
+const pace = (x) => x < .5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
+let introAt = null, introFrame = 0; // ms into the opening; null when it isn't playing
+function drawIntro(T) {
+  introAt = T;
+  const t = T - WAIT, { x, y, w, h } = frame, stroke = pace(span(t, 0, 600)), turn = w / (w + h);
+  const side = (from, to) => Math.min(1, Math.max(0, (stroke - from) / (to - from)));
+  hud.style.borderColor = "transparent";
+  title.style.visibility = "hidden";
+  color.style.opacity = lamps.style.opacity = 0;
+  ink.style.filter = "grayscale(1) brightness(2.5)";
+  // Along the top and down, and down and along the foot.
+  strokes.setAttribute("d", `M${x} ${y}h${side(0, turn) * w}v4h${-side(0, turn) * w}ZM${x + w - 4} ${y}h4v${side(turn, 1) * h}h-4ZM${x} ${y}h4v${side(0, 1 - turn) * h}h-4ZM${x} ${y + h - 4}h${side(1 - turn, 1) * w}v4h${-side(1 - turn, 1) * w}Z`);
+  const wash = 2.4 * curve(.5, 0, .4, 1, span(t, 420, 550)), letters = 2.4 * curve(.5, 0, .4, 1, span(t, 500, 620));
+  scene.style.clipPath = wash < 2.4 ? `polygon(0 0,${wash * 100}% 0,0 ${wash * 100}%)` : "";
+  reels.style.clipPath = letters < 2.4 ? `polygon(${x}px ${y}px,${x + w * letters}px ${y}px,${x}px ${y + h * letters}px)` : "";
+  const words = curve(.2, .7, 0, 1, span(t, 700, 450));
+  Object.assign(claim.style, { opacity: words, transform: `translateX(${-26 * (1 - words)}px)` });
+  actions.style.opacity = curve(.2, .7, 0, 1, span(t, 850, 450));
+  if (letters <= 0) return;
+  drawName(reels, vw, vh, tall, (i) => {
+    const run = runs[i], since = T - SPIN, p = span(since, 0, run.ms), at = (1 - (1 - p) ** 2.2) * run.covers, n = Math.min(run.covers - 1, Math.floor(at));
+    const pick = (n) => n >= run.covers - 1 ? covers[i] : covers[(run.skip + n) % 10], out = span(since, run.ms, 520);
+    return {
+      now: pick(n), was: n ? pick(n - 1) : covers[(run.skip + 3) % 10], wipe: p < 1 ? at - n : 1,
+      up: 7 * Math.sin(Math.PI * span(since, run.ms, 220)),
+      // The second print slips out from behind the letter as it stops.
+      slip: 1.3 * (out < .55 ? 1.3 * ease(out / .55) : mix(1.3, 1, ease((out - .55) / .45))),
+    };
+  });
+}
 function finishIntro() {
-  tier.classList.remove("waiting", "playing");
+  if (introAt === null) return;
+  introAt = null;
+  cancelAnimationFrame(introFrame);
+  strokes.setAttribute("d", "");
+  hud.style.borderColor = scene.style.clipPath = reels.style.clipPath = claim.style.opacity = claim.style.transform = actions.style.opacity = "";
+  draw();
 }
 function playIntro() {
-  finishIntro();
-  if (still || scrollY > 4) return;
-  // Restart the CSS timeline even if Replay was pressed during the landing.
-  void tier.offsetWidth;
-  tier.classList.add("playing");
+  cancelAnimationFrame(introFrame);
+  replay.hidden = true;
+  let began;
+  drawIntro(0);
+  introFrame = requestAnimationFrame(function tick(now) {
+    began ??= now;
+    if (scrollY > 4 || now - began >= STOPPED) return finishIntro();
+    drawIntro(now - began);
+    introFrame = requestAnimationFrame(tick);
+  });
 }
 replay.onclick = playIntro;
-tier.addEventListener("animationend", event => {
-  if (event.animationName === "approach") finishIntro();
-});
 measure();
-draw();
-const typeReady = document.fonts.load('100px "Bebas Neue"').then(() => { measure(); draw(); });
+const artReady = Promise.allSettled([...["img/scene-ink.webp", "img/scene.webp"].map(src => Object.assign(new Image(), { src })), ...covers].map(img => img.decode()));
 if (still || scrollY > 4) {
-  finishIntro();
+  wiped = true;
+  draw();
 } else {
-  const sources = ["img/scene-ink.webp", "img/scene.webp",
-    ...Array.from(title.querySelectorAll("image"), img => img.getAttribute("href"))];
-  const artReady = sources.map(src => {
-    const img = new Image();
-    img.src = src;
-    return img.decode();
-  });
-  // Leave the panel usable even on a slow connection or with a missing file.
-  const fallback = setTimeout(() => { finishIntro(); draw(); }, 1800);
-  Promise.allSettled([typeReady, ...artReady]).then(() => {
-    clearTimeout(fallback);
-    // Start after the first paint and a few steady frames. On slower
-    // devices let the intro run after at most 600ms of preparation.
-    const canTrackPaint = window.PerformanceObserver?.supportedEntryTypes?.includes("paint");
-    const deadline = performance.now() + 600;
-    let previous = -Infinity, steadySince;
-    requestAnimationFrame(function start(now) {
-      if (!tier.classList.contains("waiting")) return;
-      const painted = !canTrackPaint || performance.getEntriesByType("paint").length > 0;
-      if (!painted || now - previous > 34) steadySince = now;
-      previous = now;
-      if (now < deadline && now - steadySince < 60) {
-        requestAnimationFrame(start);
-        return;
-      }
-      tier.classList.replace("waiting", "playing");
-      draw();
-    });
-  });
+  // An empty page until the art is in, or for 1.8 seconds at most.
+  drawIntro(0);
+  draw();
+  Promise.race([artReady, new Promise(done => setTimeout(done, 1800))]).then(() => { if (introAt === 0) playIntro(); });
 }
+artReady.then(() => { setTitle(); draw(); });
+document.fonts.load('100px "Bebas Neue"').then(() => { measure(); draw(); });
 new IntersectionObserver((e, o) => { if (e[0].isIntersecting) { slip($("#name2")); o.disconnect(); } }).observe($("#name2"));
 
 // The three singles in this sample volume share its reading progress.
