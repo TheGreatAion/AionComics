@@ -117,19 +117,23 @@
   const fanH = $derived(Math.max(FAN_MIN, Math.floor(Math.min(FAN_MAX, winH * 0.32 - LIBRARY_PAD - PANEL_FRAME))));
   const heroH = $derived(Math.max(300, winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0)));
 
-  /* A library's panel is covers from edge to edge: the series you read last large, the next ones two
-     high beside it, as many as the panel's width has room for at a cover's shape. */
+  /* A library's panel is a shop rack: the series you read last along the front, and two rows behind
+     with only their tops showing. As many go side by side as the panel has room for at a cover's shape. */
   const PANEL_GAP = 20;
   const PANEL_MIN = 130; // as in .cols
-  const MOST_ACROSS = 31; // the 60 covers a library comes with, the first as wide as two
+  const RACK_ROWS = [1, 0.955, 0.91]; // how large each row is, the front one first
+  const MOST_ACROSS = 20; // three rows of the 60 covers a library comes with
+  const RACK_TOP = 4;
+  const RACK_FOOT = 9;
   const wallH = $derived(fanH + 36);
+  const peek = $derived(Math.round(wallH * 0.135)); // how much shows of each row behind
+  const rackH = $derived(wallH - RACK_TOP - RACK_FOOT - peek * (RACK_ROWS.length - 1));
   let colsW = $state(0);
   const across = $derived.by(() => {
     const row = Math.min(lib.collections.length, Math.max(1, Math.floor((colsW + PANEL_GAP) / (PANEL_MIN + PANEL_GAP))));
     const w = (colsW - PANEL_GAP * (row - 1)) / row - 8;
-    return Math.min(MOST_ACROSS, Math.max(2, Math.round(w / (wallH / 2 / 1.53))));
+    return Math.min(MOST_ACROSS, Math.max(1, Math.round((w - 16) / (rackH / 1.52 + 10))));
   });
-  const spots = $derived(1 + (across - 2) * 2);
 
   const pages = new Map<number, HTMLImageElement>();
   const read = (id: number) => openReader(id, pages.get(id) ?? null, units.get(id)?.querySelector<HTMLImageElement>(".cover img"));
@@ -341,7 +345,7 @@
       const at = from + Math.min(i, 9) * 0.09;
       drawFrame(p, motionMs(at * 700, at * 1000), motionMs(290, 420));
       ink(p.querySelector(".caption"), [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0 0 0)" }], at + 0.24, 0.28);
-      wipe(p.querySelector(".wall"), at + 0.3);
+      wipe(p.querySelector(".rack"), at + 0.3);
       ink(p.querySelector(".fan"), [{ opacity: 0, transform: "translateY(46px)" }, { opacity: 1, offset: 0.4 }, { transform: "none" }], at + 0.34, 0.42, "cubic-bezier(.3,1.35,.5,1)");
       ink(p.parentElement?.querySelector(":scope > :is(.add, .shelf-tools)"), [{ opacity: 0 }, { opacity: 1 }], at + 0.5, 0.3);
       ink(p.querySelector(".why"), [{ opacity: 0 }, { opacity: 1 }], at + 0.4, 0.3);
@@ -507,7 +511,7 @@
 
     {#if lib.collections.length}
       <!-- The library as a tier of panels, each collection's name and counts in a caption box. -->
-      <section class="library walls" aria-label="Library">
+      <section class="library racks" aria-label="Library">
         <div class="cols" bind:clientWidth={colsW}>
           {#each lib.collections as c (c.id)}
             <div class="slot" role="group" oncontextmenu={(e) => libraryMenu(e, c, false)}>
@@ -515,9 +519,12 @@
                 <div class="caption">
                   <span class="named">{c.name}</span><span class="fine">{c.seriesCount.toLocaleString()} series · {c.comicCount.toLocaleString()}</span>
                 </div>
-                <div class="wall" style:height="{wallH}px" style:grid-template-columns="repeat({across}, minmax(0, 1fr))">
-                  {#each c.covers.slice(0, spots) as id (id)}<Cover {id} eager />{/each}
-                  {#each { length: Math.max(0, spots - c.covers.length) }}<span></span>{/each}
+                <div class="rack" class:tight={wallH < 170} style:height="{wallH}px" style:--across={across}>
+                  {#each RACK_ROWS as size, row}
+                    <div class="row" style:--size={size} style:top="{RACK_TOP + peek * (RACK_ROWS.length - 1 - row)}px" style:height="{rackH * size}px">
+                      {#each c.covers.slice(row * across, (row + 1) * across) as id (id)}<Cover {id} eager />{/each}
+                    </div>
+                  {/each}
                 </div>
               </button>
               <button class="ico add pc-only" title="Add a series to {c.name}" aria-label="Add a series to {c.name}" onclick={(e) => addMenu(e, { collection: c.id, title: c.name })}>
@@ -823,44 +830,82 @@
     top: 4px;
     z-index: 3;
   }
-  .walls .col > .caption {
+  .racks .col > .caption {
     padding-right: 44px;
   }
-  :global(html.remote) .walls .col > .caption {
+  :global(html.remote) .racks .col > .caption {
     padding-right: 14px;
   }
   @container (max-width: 265px) {
-    .walls .caption .fine {
+    .racks .caption .fine {
       display: none;
     }
   }
-  .walls .col {
+  /* As a flex box, the slot kept the height of the rack before when the window changed size. */
+  .racks .slot {
+    display: block;
+  }
+  .racks .col {
+    width: 100%;
     padding: 36px 0 0;
   }
-  /* The gaps between covers are ink. A spot with no book for it yet is the panel's own shade. */
-  .wall {
-    display: grid;
-    grid-template-rows: repeat(2, minmax(0, 1fr));
-    gap: 3px;
-    background: var(--ink);
-  }
-  .wall > span {
-    background: color-mix(in srgb, var(--raised) 88%, #000);
-  }
-  .wall > :global(:first-child) {
-    grid-area: 1 / 1 / 3 / 3;
-  }
-  .wall :global(.cover) {
-    min-width: 0;
-    height: 100%;
+  .rack {
+    --pad: 13px;
+    --gap: 10px;
+    position: relative;
     overflow: hidden;
-    border-radius: 0;
+    /* Its rows overlap among themselves only. */
+    isolation: isolate;
+    background: linear-gradient(color-mix(in srgb, var(--raised) 86%, var(--ink)), var(--raised));
   }
-  .wall :global(.face) {
-    transition: transform var(--long) var(--ease);
+  .rack.tight {
+    --pad: 8px;
+    --gap: 5px;
   }
-  .col:is(:hover, :focus-visible) .wall :global(.face) {
-    transform: scale(1.06);
+  .row {
+    position: absolute;
+    left: var(--pad);
+    right: var(--pad);
+    display: grid;
+    grid-template: minmax(0, 1fr) / repeat(var(--across), minmax(0, 1fr));
+    gap: var(--gap);
+  }
+  .row :global(.cover) {
+    width: calc(100% * var(--size));
+    height: 100%;
+    justify-self: center;
+    box-shadow:
+      0 0 0 1px rgb(0 0 0 / 0.6),
+      0 -4px 12px rgb(0 0 0 / 0.5);
+    transition:
+      transform var(--long) var(--ease),
+      filter var(--long) var(--ease);
+  }
+  /* A title is mostly at the top: what doesn't fit goes from the bottom. */
+  .row :global(img) {
+    object-position: 50% 0;
+  }
+  .row:nth-child(1) :global(.cover) {
+    z-index: 3;
+  }
+  .row:nth-child(2) :global(.cover) {
+    z-index: 2;
+    filter: brightness(0.88);
+  }
+  .row:nth-child(3) :global(.cover) {
+    z-index: 1;
+    filter: brightness(0.76);
+  }
+  /* Pointed at, more shows of the rows behind. */
+  .col:is(:hover, :focus-visible) .row:nth-child(1) :global(.cover) {
+    transform: translateY(7px);
+  }
+  .col:is(:hover, :focus-visible) .row:nth-child(2) :global(.cover) {
+    filter: brightness(1);
+  }
+  .col:is(:hover, :focus-visible) .row:nth-child(3) :global(.cover) {
+    transform: translateY(-3px);
+    filter: brightness(0.95);
   }
   .col {
     position: relative;

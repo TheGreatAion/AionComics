@@ -143,11 +143,12 @@ function fanOf(panel: HTMLElement, into: HTMLElement) {
       width: `${w}px`,
       height: `${h}px`,
       objectFit: "cover",
+      objectPosition: getComputedStyle(img).objectPosition,
       borderRadius: "2px",
       boxShadow: s.boxShadow,
       filter: dim,
       transform: at,
-      zIndex: s.zIndex === "1" ? "2" : "1",
+      zIndex: String((Number(s.zIndex) || 0) + 1),
       willChange: "transform",
     });
     into.appendChild(el);
