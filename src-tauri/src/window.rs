@@ -134,13 +134,24 @@ pub fn note(window: &Window) {
 
 /// Whether the page has been told it's out of sight (see `rest`).
 static RESTING: AtomicBool = AtomicBool::new(false);
+/// Closed, but still running for other devices (see tray.rs).
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 
-/// Minimized, the page is told it can't be seen, so it stops drawing, and WebView2 gives back the
+pub fn is_hidden() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
+}
+
+pub fn hidden(window: &Window, yes: bool) {
+    HIDDEN.store(yes, Ordering::SeqCst);
+    rest(window);
+}
+
+/// Minimized or hidden, the page is told it can't be seen, so it stops drawing, and WebView2 gives back the
 /// memory held for what was on screen. Both are undone as the window comes back. Not while a clip
 /// is being recorded for a report: a page out of sight can't have its picture taken.
 pub fn rest(window: &Window) {
-    let minimized = window.is_minimized().unwrap_or(false) && !crate::reports::recording();
-    if RESTING.swap(minimized, Ordering::SeqCst) == minimized {
+    let away = (is_hidden() || window.is_minimized().unwrap_or(false)) && !crate::reports::recording();
+    if RESTING.swap(away, Ordering::SeqCst) == away {
         return;
     }
     #[cfg(windows)]
@@ -151,10 +162,10 @@ pub fn rest(window: &Window) {
         use windows::core::Interface;
         let _ = page.with_webview(move |view| unsafe {
             let controller = view.controller();
-            let _ = controller.SetIsVisible(!minimized);
+            let _ = controller.SetIsVisible(!away);
             // Not in older versions of WebView2, where only the drawing stops.
             if let Ok(web) = controller.CoreWebView2().and_then(|w| w.cast::<ICoreWebView2_19>()) {
-                let level = if minimized { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
+                let level = if away { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL };
                 let _ = web.SetMemoryUsageTargetLevel(level);
             }
         });

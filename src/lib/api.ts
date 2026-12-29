@@ -683,6 +683,8 @@ export interface Options {
   backupsKeep: number;
   /** Story arcs on screen (Settings, Beta; off at first). */
   storyArcs: boolean;
+  /** Keep the PC from sleeping while another device can read. */
+  remoteAwake: boolean;
 }
 
 /** Where a comic dropped on the window would be copied. */
@@ -1002,6 +1004,9 @@ export const api = {
   remoteStatus: () => call<RemoteStatus>("remote_status"),
   setRemote: (on: boolean, address: string) => call<RemoteStatus>("set_remote", { on, address }),
   newRemoteCode: () => call<RemoteStatus>("new_remote_code"),
+  /** Close the window and stay by the clock for other devices, or close AionComics altogether. */
+  keepSharing: () => call<void>("keep_sharing"),
+  quit: () => call<void>("quit"),
   panelModelStatus: () => call<PanelModelStatus>("panel_model_status"),
   setPanelModelEnabled: (enabled: boolean) => call<PanelModelStatus>("set_panel_model_enabled", { enabled }),
 };

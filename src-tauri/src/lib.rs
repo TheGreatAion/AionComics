@@ -22,6 +22,7 @@ mod rarindex;
 mod scan;
 mod secrets;
 mod stats;
+mod tray;
 mod warm;
 mod window;
 mod pdf;
@@ -394,6 +395,9 @@ struct Options {
     /// Story arcs on screen, and their parts fetched from Comic Vine (a beta, off at first).
     #[serde(default)]
     story_arcs: bool,
+    /// Keep the PC from sleeping while another device can read (see tray.rs).
+    #[serde(default)]
+    remote_awake: bool,
 }
 
 impl Options {
@@ -405,6 +409,7 @@ impl Options {
             backups_keep: backup::keep(conn),
             yacreader_sync: yacsync::enabled(conn),
             story_arcs: cv::arcs_on(conn),
+            remote_awake: get("remote_awake").is_some_and(|v| v == "1"),
         }
     }
 
@@ -414,7 +419,8 @@ impl Options {
         db::set_setting(conn, "read_file_details", flag(self.read_file_details))?;
         db::set_setting(conn, "backups_keep", &self.backups_keep.to_string())?;
         db::set_setting(conn, yacsync::SETTING, flag(self.yacreader_sync))?;
-        db::set_setting(conn, cv::ARCS_SETTING, flag(self.story_arcs))
+        db::set_setting(conn, cv::ARCS_SETTING, flag(self.story_arcs))?;
+        db::set_setting(conn, "remote_awake", flag(self.remote_awake))
     }
 }
 
@@ -1140,10 +1146,7 @@ pub fn run() {
     // (AION_MULTI_INSTANCE lets a test copy run beside it.)
     if std::env::var_os("AION_MULTI_INSTANCE").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
+            tray::open(app);
             if let Some(path) = comic_arg(argv) {
                 let _ = app.emit("open-file", path);
             }
@@ -1159,10 +1162,14 @@ pub fn run() {
                 window::rest(w);
             }
             // Closing, and whenever you leave it, in case the PC goes off with the window still open.
-            tauri::WindowEvent::CloseRequested { .. } => {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 if let Some(state) = w.try_state::<Shared>() {
                     window::save(&state.data_dir);
-                    state.panel_model.stop();
+                    if tray::closing(w) {
+                        api.prevent_close();
+                    } else {
+                        state.panel_model.stop();
+                    }
                 }
             }
             tauri::WindowEvent::Focused(false) => {
@@ -1500,6 +1507,8 @@ pub fn run() {
             commands::settings::remote_status,
             commands::settings::set_remote,
             commands::settings::new_remote_code,
+            commands::settings::keep_sharing,
+            commands::settings::quit,
             reports::report_list,
             reports::report_save,
             reports::report_delete,

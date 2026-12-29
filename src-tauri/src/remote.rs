@@ -321,6 +321,10 @@ pub fn start(app: &AppHandle, conn: &Connection, selected: Option<&str>) -> anyh
     Ok(())
 }
 
+pub fn on() -> bool {
+    RUNNING.lock().unwrap().is_some()
+}
+
 pub fn stop() {
     if let Some(server) = RUNNING.lock().unwrap().take() {
         *server.access.lock().unwrap() = Access::default();

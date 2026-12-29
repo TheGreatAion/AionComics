@@ -48,6 +48,7 @@
   const loadMoveSheet = () => import("$lib/components/MoveSheet.svelte");
   const loadActivityPanel = () => import("$lib/components/ActivityPanel.svelte");
   const loadStoppedSheet = () => import("$lib/components/StoppedSheet.svelte");
+  const loadSharingSheet = () => import("$lib/components/SharingSheet.svelte");
   const loadReportHost = () => import("$lib/report/ReportHost.svelte");
 
   const route = $derived(nav.current);
@@ -148,6 +149,7 @@
             lib.version++;
           }, Math.max(0, refreshedAt + 4000 - performance.now()));
         }),
+        listen("closing-shared", () => (sheets.closing = true)),
         listen<string>("open-file", (e) => openFile(e.payload)),
         listen<string>("scan-failed", (e) => {
           lib.scanning = false;
@@ -416,6 +418,7 @@
 {#if removing.target !== null}<Lazy load={loadRemoveBox} />{/if}
 {#if undo.text}<Lazy load={loadUndoBar} />{/if}
 {#if updates.sheet}<Lazy load={loadUpdateSheet} />{/if}
+{#if sheets.closing}<Lazy load={loadSharingSheet} />{/if}
 {#if !remote && reportShell.hostNeeded}<Lazy load={loadReportHost} />{/if}
 
 <style>

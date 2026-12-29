@@ -82,7 +82,7 @@ pub fn export_current(conn: &Connection, data: &Path, thumbs: Option<&Path>, des
     let clean = Connection::open(&db)?;
     clean.execute_batch(
         "PRAGMA secure_delete=ON;
-        DELETE FROM settings WHERE key IN ('remote_keys','remote_on','remote_code','cv_api_key','yac_write_back','library_drive');
+        DELETE FROM settings WHERE key IN ('remote_keys','remote_on','remote_code','remote_awake','close_note_shown','cv_api_key','yac_write_back','library_drive');
         DELETE FROM jobs; DELETE FROM file_log; DELETE FROM yac_outbox; UPDATE cv_queue SET last_error=NULL;",
     )?;
     drop(clean);

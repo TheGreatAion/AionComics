@@ -18,11 +18,12 @@ param(
   [int]$Port = 9333
 )
 $ErrorActionPreference = "Stop"
-$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "back", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "a11y", "a11y-light", "motion")
+$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "back", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "sharing", "sharing-quit", "a11y", "a11y-light", "motion")
 # The longest, started first so none is left running by itself at the end.
 $long = @("a11y", "adding", "a11y-light", "matcher", "sheets", "arcs")
-# These check animations and messages at set moments, so they wait for the PC to be quiet.
-$alone = @("notice", "motion")
+# These check animations and messages at set moments, so they wait for the PC to be quiet. Sharing
+# opens a menu of Windows' own, which closes when another window comes in front.
+$alone = @("notice", "motion", "sharing")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -179,6 +180,13 @@ foreach ($t in $Test) {
     "arcs" { Fixture "library"; $o = Run $h "arcs.mjs" }
     "details" { Fixture "library"; $o = Run $h "details.mjs" }
     "sheets" { Fixture "library"; $o = Run $h "sheets.mjs" }
+    { $_ -in "sharing", "sharing-quit" } {
+      $env:AION_REMOTE_LOCAL = "1"
+      try {
+        if ($t -eq "sharing") { Fixture "library"; $o = Run $h "sharing.mjs" @($copy, "first"); $o += "`n" + (Run $h "sharing.mjs" @($copy, "quit")) }
+        else { $o = Run $h "sharing.mjs" @($copy, "off"); $o += "`n" + (Run (Fresh "sharing-instead") "sharing.mjs" @($copy, "instead")) }
+      } finally { Remove-Item Env:AION_REMOTE_LOCAL }
+    }
     "title-look" { Fixture "library"; $o = Run $h "title-look.mjs" }
     "a11y" { Fixture "library"; $o = Run $h "a11y.mjs" @("dark") }
     "a11y-light" { Fixture "library"; $o = Run $h "a11y.mjs" @("light") }

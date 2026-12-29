@@ -8,7 +8,7 @@
   import Stars from "$lib/components/Stars.svelte";
   import { motionMs } from "$lib/look.svelte";
   import { CLOSE_EASE, closeMs, drop, fadeMs, fly, flightMs, hold, setDown, visible, type Held } from "$lib/flight";
-  import { lib, menu, reader, showMenu } from "$lib/state.svelte";
+  import { lib, menu, reader, sheets, showMenu } from "$lib/state.svelte";
   import { ACTIONS, chapterName, keysFor, menuItems } from "./actions";
   import { Ctl, FIT_LABEL, type Step } from "./ctl.svelte";
   import { live } from "./live.svelte";
@@ -429,8 +429,8 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    // A box over the reader (a report) has the keyboard.
-    if (menu.open || leaving || reportUp()) return;
+    // A box over the reader (a report, the note about sharing) has the keyboard.
+    if (menu.open || leaving || reportUp() || sheets.closing) return;
     if (c.error) {
       if (e.key === "Escape") {
         e.preventDefault();

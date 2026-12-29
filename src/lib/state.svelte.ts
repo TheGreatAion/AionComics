@@ -255,6 +255,8 @@ export const sheets = $state({
   editing: null as number | null,
   /** With `comicId`, just that one book is matched (`label` names it; `count`: how many books of its format the series has). */
   matching: null as { seriesId: number; isManga: boolean; name: string; comicId?: number; comicIds?: number[]; label?: string; count?: number; others?: boolean } | null,
+  /** Closing the window while another device can read (see SharingSheet). */
+  closing: false,
 });
 
 export type MenuItem =

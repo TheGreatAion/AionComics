@@ -116,6 +116,9 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
             }
         });
     }
+    if options.remote_awake != before.remote_awake {
+        tray::sync(&app);
+    }
     if options.story_arcs && !before.story_arcs {
         let queued = cv::arcs_turned_on(&state.conn.lock().unwrap(), scan::now()).map_err(err)?;
         if queued > 0 {
@@ -369,12 +372,26 @@ pub(crate) fn remote_status(state: State<Shared>) -> CmdResult<remote::Status> {
     remote::status(&state.conn.lock().unwrap(), None).map_err(err)
 }
 
-/// Share only on the selected adapter until switched off or the app closes.
+/// Share only on the selected adapter until switched off or the app quits.
 #[tauri::command(async)]
 pub(crate) fn set_remote(app: AppHandle, state: State<Shared>, on: bool, address: Option<String>) -> CmdResult<remote::Status> {
     let conn = state.conn.lock().unwrap();
     let problem = if on { remote::start(&app, &conn, address.as_deref()).err().map(|e| e.to_string()) } else { remote::stop(); None };
-    remote::status(&conn, problem).map_err(err)
+    let status = remote::status(&conn, problem).map_err(err);
+    drop(conn);
+    tray::sync(&app);
+    status
+}
+
+/// The note about staying open for other devices, answered: hide the window, or quit after all.
+#[tauri::command]
+pub(crate) fn keep_sharing(app: AppHandle) {
+    tray::hide(&app);
+}
+
+#[tauri::command]
+pub(crate) fn quit(app: AppHandle) {
+    tray::quit(&app);
 }
 
 /// A new code: every device has to type it to get back in.

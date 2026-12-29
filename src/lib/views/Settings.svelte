@@ -921,8 +921,12 @@
               </select>
             </div>
             <div class="row">
-              <div class="lbl">Read on another device<small>Share your library until you turn this off or close AionComics.</small></div>
+              <div class="lbl">Read on another device<small>Share your library until you turn this off or quit AionComics. Closing the window keeps it going.</small></div>
               {@render toggle(!!remoteSt?.on, () => remoteDo(() => api.setRemote(!remoteSt?.on, selectedAddress)), "Read on another device")}
+            </div>
+            <div class="row">
+              <div class="lbl">Keep this PC awake while sharing<small>The screen can still turn off, but the PC won’t go to sleep on its own.</small></div>
+              {@render toggle(s.options.remoteAwake, () => setOption("remoteAwake", !s!.options.remoteAwake), "Keep this PC awake while sharing")}
             </div>
             {#if remoteError || remoteSt?.problem}<p class="err"><Icon name="alert" size={14} />{remoteError || remoteSt?.problem}</p>{/if}
             {#if remoteSt?.on}
