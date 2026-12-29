@@ -1,0 +1,86 @@
+# Builds and checks AionComics on a real Mac. Runs only when started by hand, or on a push to the
+# "macos" branch. The app it makes isn't signed by Apple, and nothing is released from here.
+name: macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Apple silicon, then Intel.
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - name: Tests
+        working-directory: src-tauri
+        run: cargo test --locked --no-fail-fast
+      - name: Saved keys in the Keychain
+        working-directory: src-tauri
+        run: cargo test --locked --lib the_keychain_keeps_the_key -- --ignored
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      # One app for Apple silicon and Intel. Update files need the signing key, which stays off GitHub.
+      - name: Build the app
+        run: npx tauri build --target universal-apple-darwin --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Look at what was built
+        run: |
+          cd src-tauri/target/universal-apple-darwin/release/bundle
+          lipo -info macos/AionComics.app/Contents/MacOS/AionComics
+          codesign --verify --deep --strict --verbose=2 macos/AionComics.app
+          plutil -p macos/AionComics.app/Contents/Info.plist
+          ditto -c -k --keepParent macos/AionComics.app "$RUNNER_TEMP/AionComics.app.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AionComics-macOS-unsigned
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            ${{ runner.temp }}/AionComics.app.zip
+          if-no-files-found: error
+      - name: Start it
+        run: bash scripts/smoke-macos.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/AionComics.app "$RUNNER_TEMP/smoke"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke
+          path: ${{ runner.temp }}/smoke
+          if-no-files-found: ignore
