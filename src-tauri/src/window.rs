@@ -84,6 +84,16 @@ pub fn initial_placement(app: &tauri::AppHandle, data_dir: &Path) -> Option<Init
     })
 }
 
+/// How big the window is the first time. A MacBook's screen can be smaller than that, and the
+/// window's own buttons would end up under the menu bar.
+pub fn first_size(app: &tauri::AppHandle) -> (f64, f64) {
+    let (width, height) = (1400.0, 900.0);
+    let screen = if cfg!(target_os = "macos") { app.primary_monitor().ok().flatten() } else { None };
+    let Some(screen) = screen else { return (width, height) };
+    let room = screen.work_area().size.to_logical::<f64>(screen.scale_factor());
+    (width.min(room.width - 40.0), height.min(room.height - 40.0))
+}
+
 /// Fine-tune exact physical outer size on borderless Windows frames after creation, if needed.
 pub fn settle_physical(window: &WebviewWindow, initial: &InitialPlacement) {
     if initial.maximized {

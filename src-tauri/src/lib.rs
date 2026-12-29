@@ -1307,7 +1307,8 @@ pub fn run() {
             if let Some(ref p) = initial {
                 wb = wb.position(p.x, p.y).inner_size(p.width, p.height).maximized(p.maximized);
             } else {
-                wb = wb.inner_size(1400.0, 900.0).center();
+                let (width, height) = window::first_size(app.handle());
+                wb = wb.inner_size(width, height).center();
             }
             let main_win = wb.build()?;
             if let Some(e) = &state.backup_error {
