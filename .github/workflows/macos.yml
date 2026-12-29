@@ -46,7 +46,7 @@ jobs:
         run: cargo test --locked --lib the_keychain_keeps_the_key -- --ignored
 
   app:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
@@ -76,11 +76,28 @@ jobs:
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
             ${{ runner.temp }}/AionComics.app.zip
           if-no-files-found: error
+
+  start:
+    needs: app
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: AionComics-macOS-unsigned
+          path: built
       - name: Start it
-        run: bash scripts/smoke-macos.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/AionComics.app "$RUNNER_TEMP/smoke"
+        run: |
+          ditto -x -k "$(find built -name AionComics.app.zip)" app
+          bash scripts/smoke-macos.sh app/AionComics.app "$RUNNER_TEMP/smoke"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: smoke
+          name: smoke-${{ matrix.os }}
           path: ${{ runner.temp }}/smoke
           if-no-files-found: ignore
