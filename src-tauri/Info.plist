@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>To read the comics you keep there.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>To read the comics you keep there.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>To read the comics you keep there.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>To read the comics on your drive.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>To read the comics on your network drive.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>To let your other devices read your comics, when you turn that on.</string>
+</dict>
+</plist>
