@@ -44,7 +44,6 @@ zune-core = "0.5"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 notify = "8.2.0"
 tauri-plugin-single-instance = "2.5.4"
-trash = "5.2.9"
 sevenz-rust2 = { version = "0.24.2", default-features = false }
 # Reading from another device: a small web server, its square code, and this PC's addresses.
 hyper = { version = "1", features = ["server", "http1"] }
@@ -128,6 +127,22 @@ webview2-com = "0.39"
 windows = { version = "0.62", features = ["Data_Pdf", "Foundation", "Graphics_Imaging", "Storage", "Storage_Streams", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_System_Power", "Win32_Graphics_Gdi", "Win32_System_SystemInformation", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # Finding the installed copy, for updating it from a copy that isn't installed.
 winreg = "0.56"
+
+# A Mac has no way to put things back from its Trash through this, so that part is in mac.rs.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+trash = "5.2.9"
+
+# macOS' own Trash, Keychain, PDF reader and web view.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSBitmapImageRep", "NSImage", "NSImageRep"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKWebView", "WKSnapshotConfiguration"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFURL"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage", "CGPDFDocument", "CGPDFPage"] }
+security-framework = "3.7"
 
 [dev-dependencies]
 sevenz-rust2 = { version = "0.24.2", default-features = false, features = ["compress"] }
