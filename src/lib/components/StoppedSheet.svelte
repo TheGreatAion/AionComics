@@ -3,13 +3,14 @@
   // cleaned up, and what's left, with the way to carry on. Asked once; it stays in the activity
   // panel after that.
   import { api } from "$lib/api";
+  import { BIN } from "$lib/os";
   import { files } from "$lib/files.svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
 
   const job = $derived(files.jobs.find((j) => j.state === "stopped" && !files.asked.includes(j.id)) ?? null);
   const verb = $derived(job ? { add: "Adding", delete: "Deleting", move: "Moving", undo: "Putting back" }[job.kind] : "");
-  const doneWord = $derived(job ? { add: "made it in", delete: "went to the Recycle Bin", move: "moved", undo: "came back" }[job.kind] : "");
+  const doneWord = $derived(job ? { add: "made it in", delete: `went to the ${BIN}`, move: "moved", undo: "came back" }[job.kind] : "");
   const left = $derived(job ? job.total - job.done : 0);
 
   function later() {

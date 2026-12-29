@@ -2,6 +2,7 @@
   // The file jobs: the one under way, what's next, anything left unfinished, and what's been done
   // today, with Pause, Cancel, Undo and the like. In the activity panel and on the Files page.
   import { api, type CvAfterAdding, type Job } from "$lib/api";
+  import { BIN } from "$lib/os";
   import { bytes, checkDrive, clock, doneOf, files, fraction, isOpen, placeName } from "$lib/files.svelte";
   import { nav, sheets } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
@@ -25,7 +26,7 @@
     const ended = !!j.finished;
     if (j.state === "cancelled") {
       const n = `${{ add: o.added, delete: o.binned, move: o.moved, undo: o.restored + o.moved }[j.kind]} of ${j.total}`;
-      return { add: `Stopped: added ${n}`, delete: `Stopped: ${n} went to the Recycle Bin`, move: `Stopped: moved ${n}`, undo: `Stopped: put back ${n}` }[j.kind];
+      return { add: `Stopped: added ${n}`, delete: `Stopped: ${n} went to the ${BIN}`, move: `Stopped: moved ${n}`, undo: `Stopped: put back ${n}` }[j.kind];
     }
     switch (j.kind) {
       case "add": {
@@ -36,7 +37,7 @@
         return one ? `Added ${n} to ${placeName(o.folders[0])}` : `Added ${n} ${o.added === 1 ? "book" : "books"}`;
       }
       case "delete":
-        return ended ? `Moved ${t} to the Recycle Bin` : `${t} to the Recycle Bin`;
+        return ended ? `Moved ${t} to the ${BIN}` : `${t} to the ${BIN}`;
       case "move":
         return ended ? `Moved ${t}` : `Moving ${t}`;
       case "undo":
@@ -62,12 +63,12 @@
     if (j.state === "queued") return "Waits for the one before to finish";
     if (j.state === "stopped") return `AionComics closed partway, at ${j.done} of ${j.total}. Anything half done was cleaned up.`;
     if (j.state === "failed") {
-      if (j.note === "too-big") return "It didn't fit in the Recycle Bin by the time it started, so nothing was deleted.";
+      if (j.note === "too-big") return `It didn't fit in the ${BIN} by the time it started, so nothing was deleted.`;
       return j.note ?? "It didn't work.";
     }
     const bits: string[] = [];
-    if (o.replaced) bits.push(`in place of ${o.replaced === 1 ? "an older version" : `${o.replaced} older versions`}, now in the Recycle Bin`);
-    if (o.originalsBinned) bits.push(`${o.originalsBinned === 1 ? "the original" : `${o.originalsBinned} originals`} to the Recycle Bin`);
+    if (o.replaced) bits.push(`in place of ${o.replaced === 1 ? "an older version" : `${o.replaced} older versions`}, now in the ${BIN}`);
+    if (o.originalsBinned) bits.push(`${o.originalsBinned === 1 ? "the original" : `${o.originalsBinned} originals`} to the ${BIN}`);
     if (o.skipped.length) bits.push(`${o.skipped.length} left out: ${o.skipped[0].why.toLowerCase()}`);
     if (o.failed.length) bits.push(`${o.failed[0].name}: ${o.failed[0].why}${o.failed.length > 1 ? `, and ${o.failed.length - 1} more` : ""}`);
     if (j.kind === "delete" && !bits.length) return "Its details are kept for 30 days, in case it comes back";

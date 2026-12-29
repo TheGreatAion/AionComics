@@ -2,6 +2,7 @@
   // Settings › Help & feedback: starting a report, the Ko-fi page, your reports and their replies, and what's kept.
   import { onMount } from "svelte";
   import { api } from "$lib/api";
+  import { PC, mac } from "$lib/os";
   import Icon from "$lib/components/Icon.svelte";
   import { crashOffer, deleteAll, deleteReport, loadList, newReplies, openDraft, openThread, rep, setCrashOffer, startReport, statusOf, kindOf, type Report } from "./report.svelte";
 
@@ -39,7 +40,7 @@
     <span><b>Report what bugs you</b>Annoyances, things you'd change, ideas</span>
   </button>
 </div>
-<p class="keys">Or press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> anywhere. In a book, it remembers the page you're on.</p>
+<p class="keys">Or press {#if mac}<kbd>⇧</kbd> <kbd>⌘</kbd>{:else}<kbd>Ctrl</kbd> <kbd>Shift</kbd>{/if} <kbd>F</kbd> anywhere. In a book, it remembers the page you're on.</p>
 
 <h2 class="section-title gap">Support the Aion apps</h2>
 <button class="start tip" onclick={() => api.openSupportPage()}>
@@ -81,7 +82,7 @@
   <button class="tog" class:on={crashOffer.on} role="switch" aria-checked={crashOffer.on} aria-label="Offer to report a crash" onclick={() => setCrashOffer(!crashOffer.on)}><i></i></button>
 </div>
 <div class="row">
-  <div class="lbl">Reports kept on this PC<small>Drafts, sent reports and replies</small></div>
+  <div class="lbl">Reports kept on this {PC}<small>Drafts, sent reports and replies</small></div>
   {#if sure}
     <span class="sure">Delete all of them? <button class="link" onclick={wipe}>Delete</button> <button class="link" onclick={() => (sure = false)}>Keep</button></span>
   {:else}

@@ -89,7 +89,7 @@
   let disposed = false;
   let frameTimer: ReturnType<typeof setTimeout> | undefined;
   async function startClip() {
-    // Only WebView2's surface is captured. Never ask for a desktop or another app.
+    // Only the page itself is captured. Never ask for a desktop or another app.
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d")!;
     const frame = async () => {
@@ -113,13 +113,13 @@
       trouble = (e as Error)?.name === "NotAllowedError" ? "No clip was started." : `A clip can't be recorded here (${(e as Error)?.message || e}). Use Record my steps, or add a clip you made yourself.`;
       return;
     }
-    const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"].find((t) => MediaRecorder.isTypeSupported(t));
+    const type = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
     recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 2_500_000 });
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
     recorder.onstop = () => {
       stream?.getTracks().forEach((t) => t.stop());
       const took = (Date.now() - started) / 1000;
-      addClip(new Blob(chunks, { type: "video/webm" }), took);
+      addClip(new Blob(chunks, { type: type?.split(";")[0] ?? "video/webm" }), took);
     };
 
     recorder.start(1000);

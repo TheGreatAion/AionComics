@@ -3,6 +3,7 @@
   // your say (a name that's taken by a different file, a name Windows won't take). Nothing is
   // written until you press Add; then it's a job, done one book at a time (see the activity panel).
   import { api, coverUrl, planCoverUrl, type AddChoices, type AddPlan, type Placement, type SeriesSummary } from "$lib/api";
+  import { BIN, SYSTEM, mac } from "$lib/os";
   import { addTitle, bytes, files } from "$lib/files.svelte";
   import { lib } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
@@ -241,7 +242,7 @@
               {plan.checks.answers ? `${drive?.letter ?? "The drive"} is answering` : "The drive with your comics isn't answering"}
               <div class="d">
                 {#if !plan.checks.answers}Plug it in or wake it, then try again.
-                {:else if plan.checks.sameDrive}{drive?.label || "Your drive"}, the same drive your library was on last time.
+                {:else if plan.checks.sameDrive}{drive?.label || (mac && drive?.letter) || "Your drive"}, the same drive your library was on last time.
                 {:else}This isn't the drive your library was on last time. Check your comics folder in Settings.{/if}
               </div>
             </div>
@@ -250,7 +251,7 @@
             <div class="ck no">
               <span class="i"><Icon name="alert" size={13} /></span>
               <div>
-                {named.length} {named.length === 1 ? "name" : "names"} Windows won't take
+                {named.length} {named.length === 1 ? "name" : "names"} {SYSTEM} won't take
                 <div class="d">Fix {named.length === 1 ? "it" : "them"} below, or {named.length === 1 ? "that book is" : "those books are"} left out.</div>
               </div>
             </div>
@@ -292,7 +293,7 @@
               </div>
               <div class="d">
                 {g.books.length === 1 ? "It has the same number as a book you have under another name." : "They have the same numbers as books you have under other names."}
-                Replace and the old {g.books.length === 1 ? "file goes" : "files go"} to the Recycle Bin, and where you are, read marks, ratings and details move to the new {g.books.length === 1 ? "one" : "ones"}.
+                Replace and the old {g.books.length === 1 ? "file goes" : "files go"} to the {BIN}, and where you are, read marks, ratings and details move to the new {g.books.length === 1 ? "one" : "ones"}.
               </div>
               <div class="pairs">
                 {#each allPairs.includes(g.series) ? g.books : g.books.slice(0, PAIRS_SHOWN) as b (b.index)}
@@ -328,7 +329,7 @@
                     class:on={(clashes[p.index] ?? "skip") === k}
                     role="radio"
                     aria-checked={(clashes[p.index] ?? "skip") === k}
-                    title={k === "replace" ? "Yours goes to the Recycle Bin, once the new one is in and checked" : k === "both" ? "The new one comes in under a new name; yours stays as it is" : ""}
+                    title={k === "replace" ? `Yours goes to the ${BIN}, once the new one is in and checked` : k === "both" ? "The new one comes in under a new name; yours stays as it is" : ""}
                     onclick={() => (clashes[p.index] = k as "skip")}>{label}</button
                   >
                 {/each}
@@ -420,7 +421,7 @@
     </div>
     {#snippet foot()}
       <button class="check" class:on={moveOriginals} role="checkbox" aria-checked={moveOriginals} onclick={() => (moveOriginals = !moveOriginals)}>
-        <i>{#if moveOriginals}<Icon name="check" size={12} />{/if}</i>Move the originals to the Recycle Bin after
+        <i>{#if moveOriginals}<Icon name="check" size={12} />{/if}</i>Move the originals to the {BIN} after
       </button>
       <span class="grow"></span>
       <button class="link" onclick={close}>Cancel</button>

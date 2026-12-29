@@ -1,6 +1,7 @@
 <script lang="ts">
   import { fly } from "svelte/transition";
   import { motionMs } from "$lib/look.svelte";
+  import { keys } from "$lib/os";
   import { holdUndo, reader, takeBack, undo } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
 </script>
@@ -16,7 +17,7 @@
   >
     <span class="tag">{undo.run ? "Done" : "Notice"}</span>
     <span class="text">{undo.text}</span>
-    {#if undo.run}<button class="take" title="Undo (Ctrl+Z)" onclick={takeBack}><Icon name="undo" size={15} stroke={2} />Undo</button>{/if}
+    {#if undo.run}<button class="take" title="Undo ({keys("Ctrl+Z")})" onclick={takeBack}><Icon name="undo" size={15} stroke={2} />Undo</button>{/if}
   </div>
 {/if}
 

@@ -55,6 +55,7 @@
     }
     if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
     const k = chord(e);
+    if (!k) return;
     const next = { ...overrides };
     // A key does one thing: take it away from whatever had it.
     const taken = ACTIONS.find((a) => a.id !== listening && keysFor(a, next).includes(k));

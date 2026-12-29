@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type DupGroup } from "$lib/api";
+  import { FILES } from "$lib/os";
   import { lib, nav } from "$lib/state.svelte";
   import PageStrip from "$lib/components/PageStrip.svelte";
   import Cover from "$lib/components/Cover.svelte";
@@ -49,7 +50,7 @@
               </div>
               <span class="fine dim">{b.comic.numPages ? `${b.comic.numPages} pp` : ""}</span>
               <span class="fine dim size">{size(b.size)}</span>
-              <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => api.reveal(b.comic.id)}>
+              <button class="ico" title="Show in {FILES}" aria-label="Show in {FILES}" onclick={() => api.reveal(b.comic.id)}>
                 <Icon name="folder" size={16} />
               </button>
             </div>

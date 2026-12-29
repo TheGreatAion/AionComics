@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type HealthKind, type HealthStatus } from "$lib/api";
+  import { FILES } from "$lib/os";
   import { nav } from "$lib/state.svelte";
   import PageStrip from "$lib/components/PageStrip.svelte";
   import Cover from "$lib/components/Cover.svelte";
@@ -98,7 +99,7 @@
               <button class="ico" title="Check it again" aria-label="Check it again" disabled={rechecking === b.comic.id} onclick={() => recheck(b.comic.id)}>
                 <Icon name="rescan" size={16} />
               </button>
-              <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" disabled={g.kind === "missing"} onclick={() => api.reveal(b.comic.id)}>
+              <button class="ico" title="Show in {FILES}" aria-label="Show in {FILES}" disabled={g.kind === "missing"} onclick={() => api.reveal(b.comic.id)}>
                 <Icon name="folder" size={16} />
               </button>
             </div>

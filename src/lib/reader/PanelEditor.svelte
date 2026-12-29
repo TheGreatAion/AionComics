@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, pageUrl, type Panel } from "$lib/api";
+  import { keys } from "$lib/os";
   import { onDestroy, untrack } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { modal } from "$lib/modal";
@@ -381,7 +382,7 @@
   const HELP =
     "Drag on the art to add a panel, drag a panel to move it, its edges to resize. Delete or right-click removes. " +
     "S, then a line drawn across a panel, cuts it in two. Shift-click picks several; M merges them. " +
-    "Pick a panel and press a number to give it that place in the reading order. Ctrl+Z undoes.";
+    `Pick a panel and press a number to give it that place in the reading order. ${keys("Ctrl+Z")} undoes.`;
 </script>
 
 <svelte:window onkeydowncapture={onkey} />

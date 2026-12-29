@@ -4,6 +4,7 @@
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
   import RestoreDialog from "$lib/components/RestoreDialog.svelte";
+  import { PC, SYSTEM } from "$lib/os";
   import { saveBackupPreferences } from "$lib/backupPreferences";
   import { exportBackup, chooseBackup } from "$lib/backups";
   import type { BackupDestination } from "$lib/api";
@@ -221,7 +222,7 @@
   const THEMES: { key: ThemeChoice; label: string }[] = [
     { key: "dark", label: "Dark" },
     { key: "light", label: "Light" },
-    { key: "system", label: "Match Windows" },
+    { key: "system", label: `Match ${SYSTEM}` },
   ];
   const MOTIONS: { key: Motion; label: string }[] = [
     { key: "full", label: "Full" },
@@ -281,6 +282,7 @@
     if (e.key === "Escape") return void (listening = null);
     if (["Control", "Shift", "Alt", "Meta"].includes(e.key)) return;
     const k = chord(e);
+    if (!k) return;
     const next = { ...overrides };
     // A key does one thing: take it away from whatever had it.
     const taken = ACTIONS.find((a) => a.id !== listening && keysFor(a, next).includes(k));
@@ -787,7 +789,7 @@
                   {updates.portable
                     ? "This copy runs without installing: it tells you when a new version is out, and you download it"
                     : updates.elsewhere
-                      ? "New versions download in the background. This copy isn't installed, so restarting from here or the top bar updates the AionComics installed on this PC and opens it"
+                      ? `New versions download in the background. This copy isn't installed, so restarting from here or the top bar updates the AionComics installed on this ${PC} and opens it`
                       : "New versions download in the background. They install when you restart from here or the top bar"}
                 </small>
               </div>
@@ -925,8 +927,8 @@
               {@render toggle(!!remoteSt?.on, () => remoteDo(() => api.setRemote(!remoteSt?.on, selectedAddress)), "Read on another device")}
             </div>
             <div class="row">
-              <div class="lbl">Keep this PC awake while sharing<small>The screen can still turn off, but the PC won’t go to sleep on its own.</small></div>
-              {@render toggle(s.options.remoteAwake, () => setOption("remoteAwake", !s!.options.remoteAwake), "Keep this PC awake while sharing")}
+              <div class="lbl">Keep this {PC} awake while sharing<small>The screen can still turn off, but the {PC} won’t go to sleep on its own.</small></div>
+              {@render toggle(s.options.remoteAwake, () => setOption("remoteAwake", !s!.options.remoteAwake), `Keep this ${PC} awake while sharing`)}
             </div>
             {#if remoteError || remoteSt?.problem}<p class="err"><Icon name="alert" size={14} />{remoteError || remoteSt?.problem}</p>{/if}
             {#if remoteSt?.on}
@@ -934,7 +936,7 @@
                 <div class="qr">{@html remoteSt.qr ?? ""}</div>
                 <div class="lbl">Open on your device<small>Scan with your camera or enter this address.</small><span class="addr-url">{remoteSt.url}</span></div>
               </div>
-              <p class="hint">This PC uses its own certificate. Before entering the code, compare the browser’s SHA-256 certificate fingerprint with the one below. If you can’t verify it, stop.</p>
+              <p class="hint">This {PC} uses its own certificate. Before entering the code, compare the browser’s SHA-256 certificate fingerprint with the one below. If you can’t verify it, stop.</p>
               <div class="addr-url fingerprint">{remoteSt.fingerprint}</div>
               <div class="row">
                 <div class="lbl">One-time code<small>{deviceCount(remoteSt.devices)} · code expires in 10 minutes. Devices stay signed in for up to 24 hours.</small></div>

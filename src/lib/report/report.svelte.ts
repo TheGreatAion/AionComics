@@ -6,6 +6,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { remote, type Panel } from "$lib/api";
+import { PC, SYSTEM } from "$lib/os";
 import { nav, reader, type Route } from "$lib/state.svelte";
 import type { IconName } from "$lib/components/Icon.svelte";
 import { live } from "$lib/reader/live.svelte";
@@ -431,7 +432,7 @@ export async function addFile() {
   try {
     const got = await call<{ name: string; size: number }>("report_copy_file", { id: r.id, path });
     const clip = /\.(mp4|webm|mkv|mov)$/i.test(got.name);
-    const a: Att = { name: got.name, kind: clip ? "clip" : "file", label: got.name.replace(/^file-\d+-/, ""), note: "Added from this PC", size: got.size, send: true };
+    const a: Att = { name: got.name, kind: clip ? "clip" : "file", label: got.name.replace(/^file-\d+-/, ""), note: `Added from this ${PC}`, size: got.size, send: true };
     r.atts = [...r.atts, a];
     loadThumb(a);
     saveSoon();
@@ -479,7 +480,7 @@ export async function addClip(blob: Blob, seconds: number) {
   rep.hidden = false;
   if (!rep.report || !blob.size) return;
   const data = await blobData(blob);
-  const name = nextName("clip", "webm");
+  const name = nextName("clip", blob.type.includes("mp4") ? "mp4" : "webm");
   await addAtt({ name, kind: "clip", label: "Short clip", note: `${Math.max(1, Math.round(seconds))} seconds of the window`, send: true }, data);
 }
 
@@ -554,7 +555,7 @@ export function items(r: Report, d: Diagnostics | null): Item[] {
   const out: Item[] = [];
   out.push({
     key: "system",
-    label: d ? `AionComics ${d.version} and ${d.windows.replace(/ \(.*$/, "")}` : "AionComics and Windows versions",
+    label: d ? `AionComics ${d.version} and ${d.windows.replace(/ \(.*$/, "")}` : `AionComics and ${SYSTEM} versions`,
     sub: `Screen ${r.context.screen}${d ? ` · ${d.books.toLocaleString()} books` : ""}`,
     on: inc("system", false),
     peek: () => JSON.stringify(system(r, d), null, 2),

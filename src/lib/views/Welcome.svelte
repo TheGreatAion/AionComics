@@ -6,6 +6,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { onMount, tick } from "svelte";
   import { api, type CollectionSummary, type Options } from "$lib/api";
+  import { SYSTEM, mac } from "$lib/os";
   import { chooseBackup } from "$lib/backups";
   import Cover from "$lib/components/Cover.svelte";
   import DirectionPick from "$lib/components/DirectionPick.svelte";
@@ -336,7 +337,7 @@
             </div>
           </div>
           <div class="pan slim">
-            <Icon name="undo" size={17} /><b>Moving from another PC?</b>
+            <Icon name="undo" size={17} /><b>Moving from another {mac ? "computer" : "PC"}?</b>
             <button class="link" disabled={restoring || lib.scanning} onclick={restore}>{restoring ? "Checking backup…" : "Restore from a backup"}</button>
           </div>
           <p class="note">Opens CBZ, CBR, CB7, PDF and EPUB. Your files keep their names, and nothing is moved or deleted unless you ask.</p>
@@ -409,8 +410,8 @@
               </div>
             </div>
             <div class="row">
-              <div>Match Windows<small>Dark or light, whichever Windows is set to</small></div>
-              {@render toggle(theme.choice === "system", () => setTheme(theme.choice === "system" ? theme.current : "system"), "Match Windows")}
+              <div>Match {SYSTEM}<small>Dark or light, whichever {SYSTEM} is set to</small></div>
+              {@render toggle(theme.choice === "system", () => setTheme(theme.choice === "system" ? theme.current : "system"), `Match ${SYSTEM}`)}
             </div>
           </div>
         {:else if step === "details"}

@@ -1,4 +1,5 @@
 import { saveBackupPreferences } from "$lib/backupPreferences";
+import { keys, mac } from "$lib/os";
 // Keyboard shortcuts: one string per chord, e.g. "ctrl+ArrowLeft", "shift+c", "+", "F1".
 
 /** Turn a key event into a chord string. Shift only counts for letters and named keys,
@@ -6,6 +7,8 @@ import { saveBackupPreferences } from "$lib/backupPreferences";
 export function chord(e: KeyboardEvent): string {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const letter = /^[a-z0-9]$/.test(k);
+  // Command and M minimizes the window on a Mac.
+  if (mac && e.metaKey && k === "m") return "";
   const mods = [
     e.ctrlKey || e.metaKey ? "ctrl" : "",
     e.altKey ? "alt" : "",
@@ -27,11 +30,11 @@ const NAMES: Record<string, string> = {
 
 /** How a chord reads in menus: "Ctrl+←", "Shift+C". */
 export function pretty(c: string): string {
-  return c
+  const words = c
     .split("+")
     .filter((p, i, all) => p || i === all.length - 1)
-    .map((p) => (p === "" ? "+" : NAMES[p] ?? (p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))))
-    .join("+");
+    .map((p) => (p === "" ? "+" : NAMES[p] ?? (p.length === 1 ? p.toUpperCase() : p[0].toUpperCase() + p.slice(1))));
+  return keys(words.join("+"));
 }
 
 /** User overrides: action id → chords. */

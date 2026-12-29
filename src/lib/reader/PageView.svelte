@@ -1,5 +1,6 @@
 <script lang="ts">
   import { pageUrl, remote } from "$lib/api";
+  import { held } from "$lib/os";
   import type { Ctl } from "./ctl.svelte";
   import PageStatus from "./PageStatus.svelte";
   import { DOUBLE_CLICK_MS, prefs } from "./prefs.svelte";
@@ -254,7 +255,7 @@
   let wheelAt = 0;
   let wheelSum = 0;
   function wheel(e: WheelEvent) {
-    if (e.ctrlKey) {
+    if (held(e)) {
       e.preventDefault();
       c.zoomBy(e.deltaY < 0 ? 1.1 : 0.9);
       return;

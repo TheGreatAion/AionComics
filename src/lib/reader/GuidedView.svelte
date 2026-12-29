@@ -1,5 +1,6 @@
 <script lang="ts">
   import { pageUrl, remote, type Panel } from "$lib/api";
+  import { held } from "$lib/os";
   import { untrack } from "svelte";
   import { cubicOut } from "svelte/easing";
   import { motionMs } from "$lib/look.svelte";
@@ -425,7 +426,7 @@
   let wheelSum = 0;
   function wheel(e: WheelEvent) {
     e.preventDefault();
-    if (!e.ctrlKey) {
+    if (!held(e)) {
       const now = performance.now();
       if (now - wheelAt > 400) wheelSum = 0;
       wheelAt = now;

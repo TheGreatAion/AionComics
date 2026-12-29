@@ -3,6 +3,7 @@
   // being added, deleted or moved (and what was today), books whose files have gone, and every change
   // made to the files, with Undo. Opened from the Files chip, the activity panel, or Settings.
   import { api, type DriveStatus, type FileLogEntry, type MissingBook, type RecycleBin } from "$lib/api";
+  import { BIN, mac } from "$lib/os";
   import { bytes, files } from "$lib/files.svelte";
   import PageStrip from "$lib/components/PageStrip.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -77,13 +78,13 @@
     const r = root.replace(/[\\/]+$/, "");
     const parts = p.split(/[\\/]/).filter(Boolean);
     parts.pop();
-    if (r && p.toLowerCase().startsWith(r.toLowerCase())) return shortPath(parts.join("\\")) || "your comics folder";
+    if (r && p.toLowerCase().startsWith(r.toLowerCase())) return shortPath(mac ? p.slice(0, p.lastIndexOf("/")) : parts.join("\\")) || "your comics folder";
     return parts.slice(-2).join(" › ");
   }
   function logLine(e: FileLogEntry): string {
     const name = fileOf(e.path);
     if (e.action === "added") return `Added ${name}`;
-    if (e.action === "binned") return `${name} to the Recycle Bin`;
+    if (e.action === "binned") return `${name} to the ${BIN}`;
     if (e.action === "moved") return `Moved ${name}`;
     return `Put back ${name}`;
   }
@@ -100,7 +101,7 @@
   <div class="cards">
     <div class="card" class:bad={drive && !drive.answers}>
       <div class="k">Drive</div>
-      <div class="v">{drive?.drive ? `${drive.drive.letter} ${drive.drive.label || "Local disk"}` : "Not found"}</div>
+      <div class="v">{drive?.drive ? `${drive.drive.letter} ${drive.drive.label || (mac ? "" : "Local disk")}` : "Not found"}</div>
       <div class="d">
         {#if !drive}Looking…
         {:else if drive.folderGone}The comics folder isn't on it any more
@@ -115,13 +116,16 @@
       <div class="d">About 2 GB is always left spare when adding</div>
     </div>
     <div class="card" class:bad={!!bin?.missing}>
-      <div class="k">Recycle Bin</div>
+      <div class="k">{BIN}</div>
       {#if bin?.missing === "none"}
         <div class="v">None on this drive</div>
         <div class="d">Deleting there would be for good, so AionComics won't</div>
       {:else if bin?.missing === "off"}
         <div class="v">Turned off</div>
         <div class="d">Deleting there would be for good, so AionComics won't</div>
+      {:else if bin?.endless}
+        <div class="v">Room for anything</div>
+        <div class="d">What's deleted stays there until you empty it</div>
       {:else if bin && binRoom != null}
         <div class="v">{bytes(binRoom)} of room</div>
         <div class="d">Holds {bytes(bin.capacity ?? 0)}, {bytes(bin.used)} in it now</div>
@@ -165,13 +169,13 @@
       {/if}
 
       <div class="row open gap">
-        <div class="lbl">File changes<small>Every file AionComics added to your comics folder, moved, or put in the Recycle Bin. It never renames or overwrites anything.</small></div>
+        <div class="lbl">File changes<small>Every file AionComics added to your comics folder, moved, or put in the {BIN}. It never renames or overwrites anything.</small></div>
       </div>
       {#if !logItems.length}
         <p class="fine quiet">Nothing yet. Books you add, move or delete here are listed as it happens.</p>
       {:else}
         <div class="filters" role="radiogroup" aria-label="Show">
-          {#each [["all", "All"], ["added", "Added"], ["moved", "Moved"], ["binned", "Recycle Bin"], ["restored", "Put back"]] as [k, label] (k)}
+          {#each [["all", "All"], ["added", "Added"], ["moved", "Moved"], ["binned", BIN], ["restored", "Put back"]] as [k, label] (k)}
             <button class:on={logFilter === k} role="radio" aria-checked={logFilter === k} onclick={() => (logFilter = k as typeof logFilter)}>{label}</button>
           {/each}
         </div>

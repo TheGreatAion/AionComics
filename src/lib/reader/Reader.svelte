@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { STAR_WORDS, api, coverUrl, duration, remote, storyTitle, type BookStats, type BookTrouble, type ComicCard, type GuidedSpot, type Panel, type SeriesEnd as SeriesEndInfo } from "$lib/api";
+  import { FILES } from "$lib/os";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import WindowControls from "$lib/components/WindowControls.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
@@ -617,7 +618,7 @@
         {/if}
         <button class="ico" title="Try again" aria-label="Try again" onclick={() => attempt++}><Icon name="rescan" size={18} /></button>
         {#if trouble?.canShow}
-          <button class="ico" title="Show in Explorer" aria-label="Show in Explorer" onclick={() => api.reveal(id)}><Icon name="folder" size={18} /></button>
+          <button class="ico" title="Show in {FILES}" aria-label="Show in {FILES}" onclick={() => api.reveal(id)}><Icon name="folder" size={18} /></button>
         {/if}
         <button class="ico" title="Back to library (Esc)" aria-label="Back to library" onclick={close}><Icon name="back" size={18} /></button>
       </div>

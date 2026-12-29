@@ -2,6 +2,7 @@
   // What's new: the change log of a version waiting to install (with the way to install it), or of
   // the one just installed, shown once on its first start.
   import Icon from "./Icon.svelte";
+  import { PC } from "$lib/os";
   import Sheet from "./Sheet.svelte";
   import { api } from "$lib/api";
   import { install, loadNotesFor, noteSections, notesFor, shortVersion, updates } from "$lib/updates.svelte";
@@ -76,7 +77,7 @@
     {:else}
       <span class="fine">
         {updates.elsewhere
-          ? "Takes a few seconds. This copy isn't installed, so the AionComics installed on this PC is updated and opens afterward."
+          ? `Takes a few seconds. This copy isn't installed, so the AionComics installed on this ${PC} is updated and opens afterward.`
           : "Takes a few seconds. AionComics opens again afterward."}
       </span>
       <span class="grow"></span>

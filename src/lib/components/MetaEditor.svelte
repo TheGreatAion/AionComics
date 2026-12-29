@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, plainText, type ComicMeta, type MetaField } from "$lib/api";
+  import { mac } from "$lib/os";
   import { beta, lib, sheets } from "$lib/state.svelte";
   import { untrack } from "svelte";
   import Cover from "./Cover.svelte";
@@ -163,7 +164,7 @@
       {/if}
       <span class="grow"></span>
       <button class="link" onclick={close}>Cancel</button>
-      <button class="pill" title="Ctrl+Enter" disabled={saving} onclick={save}><Icon name="check" size={15} />{dirty ? "Save" : "Done"}</button>
+      <button class="pill" title={mac ? "⌘↩" : "Ctrl+Enter"} disabled={saving} onclick={save}><Icon name="check" size={15} />{dirty ? "Save" : "Done"}</button>
     {/if}
   {/snippet}
 </Sheet>

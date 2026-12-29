@@ -2,6 +2,7 @@
   // The first time the window is closed while another device can read: AionComics stays by the clock
   // (see tray.rs). Asked once; after that, closing hides it straight away.
   import { api } from "$lib/api";
+  import { mac } from "$lib/os";
   import { sheets } from "$lib/state.svelte";
   import Sheet from "./Sheet.svelte";
 
@@ -21,7 +22,7 @@
 <svelte:window onkeydowncapture={onkey} />
 
 <Sheet label="Still sharing" caption="Other devices" title="Still sharing" size="small" top closeTitle="Keep AionComics open" onclose={close}>
-  <p>AionComics will keep running so your other devices can read. Find it by the clock to open it again or quit.</p>
+  <p>AionComics will keep running so your other devices can read. Find it {mac ? "in the menu bar" : "by the clock"} to open it again or quit.</p>
   {#snippet foot()}
     <span class="grow"></span>
     <button class="link" onclick={() => answer(api.quit)}>Quit instead</button>

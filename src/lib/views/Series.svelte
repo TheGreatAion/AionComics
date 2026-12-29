@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { addMenu } from "$lib/add.svelte";
+  import { FILES, held, mac } from "$lib/os";
   import CvKeyBox from "$lib/components/CvKeyBox.svelte";
   import BookDetails from "$lib/components/BookDetails.svelte";
   import Stars from "$lib/components/Stars.svelte";
@@ -653,7 +654,7 @@
       { label: data.cvVolumeId ? "Match again on Comic Vine…" : "Find on Comic Vine…", icon: "fetch", quick: true, short: "Details", action: findOnCv },
       // Annuals, specials and trades: Comic Vine series of their own, which matching the series can't reach.
       { label: "Find books in other Comic Vine series…", icon: "search", action: () => data && (sheets.matching = { seriesId: data.id, isManga: data.isManga, name: data.name, others: true }) },
-      { label: "Show in Explorer", icon: "folder", action: () => first && api.reveal(first.id) },
+      { label: `Show in ${FILES}`, icon: "folder", action: () => first && api.reveal(first.id) },
       "separator",
       { label: "Move to another library…", icon: "move", quick: true, short: "Move", action: () => (files.move = { series: sid, title: name, library: data!.collectionId }) },
       {
@@ -692,7 +693,7 @@
       { label: "Edit details…", icon: "edit", quick: true, short: "Edit", action: () => (sheets.editing = c.id) },
       ...(beta.storyArcs ? [{ label: "Story arc…", icon: "arc" as const, action: () => askArc([c], name) }] : []),
       { label: "Find on Comic Vine…", icon: "fetch", action: () => findOne(c) },
-      { label: "Show in Explorer", icon: "folder", action: () => api.reveal(c.id) },
+      { label: `Show in ${FILES}`, icon: "folder", action: () => api.reveal(c.id) },
       { label: "Move to…", icon: "move", quick: true, short: "Move", action: () => askMove([c], name) },
       { label: "Remove…", icon: "bin", quick: true, short: "Remove", action: () => askRemove([c], name) },
       "separator",
@@ -968,7 +969,7 @@
   const cols = $derived(Math.max(1, Math.floor((galleryW + GAP) / ((viewport.phone ? 100 : size) + GAP))));
   const trackW = $derived((galleryW - GAP * (cols - 1)) / cols);
   function onwheel(e: WheelEvent) {
-    if (!e.ctrlKey || reader.id !== null) return;
+    if (!held(e) || reader.id !== null) return;
     e.preventDefault();
     size = Math.max(130, Math.min(340, size - Math.sign(e.deltaY) * 20));
     try {
@@ -988,8 +989,9 @@
       listening = false;
       window.removeEventListener("wheel", onwheel);
     };
-    const down = (e: KeyboardEvent) => e.key === "Control" && attach();
-    const up = (e: KeyboardEvent) => e.key === "Control" && detach();
+    const holds = (e: KeyboardEvent) => e.key === "Control" || (mac && e.key === "Meta");
+    const down = (e: KeyboardEvent) => holds(e) && attach();
+    const up = (e: KeyboardEvent) => holds(e) && detach();
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", detach);
@@ -1005,7 +1007,7 @@
     const el = tabsEl;
     if (!el) return;
     const sideways = (e: WheelEvent) => {
-      if (e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      if (held(e) || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       e.preventDefault();
       el.scrollLeft += e.deltaY;
     };
@@ -1405,7 +1407,7 @@
                 <button class="tool" title="Get details from Comic Vine for the picked books" aria-label="Find on Comic Vine" onclick={() => findSome(pickedBooks())}><Icon name="fetch" size={16} /><span>Details</span></button>
                 {#if beta.storyArcs}<button class="tool" title="Name the story arc they're in" aria-label="Story arc" onclick={() => askArc(pickedBooks(), pickedWho())}><Icon name="arc" size={16} /><span>Arc</span></button>{/if}
                 <button class="tool" title="Move to another series" aria-label="Move to" onclick={() => askMove(pickedBooks(), pickedWho())}><Icon name="move" size={16} /><span>Move</span></button>
-                <button class="tool" title="To the Recycle Bin, if it has room" aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /><span>Delete</span></button>
+                <button class="tool" title={mac ? "To the Trash" : "To the Recycle Bin, if it has room"} aria-label="Delete" onclick={() => askRemove(pickedBooks(), pickedWho(), true)}><Icon name="bin" size={16} /><span>Delete</span></button>
               </span>
             {/if}
             <button class="tool" title="Stop picking (Esc)" aria-label="Stop picking" onclick={endPicks}><Icon name="close" size={16} /><span>Done</span></button>

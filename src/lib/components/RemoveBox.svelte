@@ -5,6 +5,7 @@
   // (a full Recycle Bin quietly deletes its oldest things for good). Anything big needs its name
   // typed. Then it's a job, with Undo.
   import { api, type DeleteCheck } from "$lib/api";
+  import { BIN, FILES, mac } from "$lib/os";
   import { bytes } from "$lib/files.svelte";
   import { removing } from "$lib/manage.svelte";
   import { lib, nav, undoableWith } from "$lib/state.svelte";
@@ -69,14 +70,14 @@
     try {
       const leaves = t.leaves;
       await undoableWith(
-        `${title}: ${n} ${n === 1 ? "book" : "books"} moved to the Recycle Bin`,
+        `${title}: ${n} ${n === 1 ? "book" : "books"} moved to the ${BIN}`,
         () => api.queueDelete(target, title),
         (job) => api.queueUndo({ job }, title).then(() => {}),
       );
       close();
       if (leaves) nav.root({ name: "home" });
     } catch (e) {
-      error = String(e) === "too-big" ? "It no longer fits in the Recycle Bin, so nothing was deleted." : String(e);
+      error = String(e) === "too-big" ? `It no longer fits in the ${BIN}, so nothing was deleted.` : String(e);
     } finally {
       busy = false;
     }
@@ -118,7 +119,7 @@
         </button>
         <button class="way" disabled={busy} onclick={toDelete}>
           <Icon name="bin" size={16} />
-          <span>Delete it<small>Its book files go to the Recycle Bin, if it has room. You'll see what goes first.</small></span>
+          <span>Delete it<small>Its book files go to the {BIN}{mac ? "" : ", if it has room"}. You'll see what goes first.</small></span>
         </button>
         {#if error}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
       </div>
@@ -130,9 +131,9 @@
           <h4><Icon name="alert" size={14} />The drive isn't answering</h4>
           <p class="say">The drive with your comics didn't answer, so nothing can be deleted right now. Plug it in or wake it, then try again.</p>
         {:else if !check.fits}
-          <h4><Icon name="alert" size={14} />Can't go in the Recycle Bin</h4>
+          <h4><Icon name="alert" size={14} />Can't go in the {BIN}</h4>
           {#if check.bin.missing === "none"}
-            <p class="say">{binOn} has no Recycle Bin, so deleting from it would be for good. AionComics won't do that.</p>
+            <p class="say">{binOn} has no {BIN}, so deleting from it would be for good. AionComics won't do that.</p>
           {:else if check.bin.missing === "off"}
             <p class="say">The Recycle Bin is turned off for {binOn}, so deleting from it would be for good. AionComics won't do that.</p>
           {:else}
@@ -149,16 +150,20 @@
           <div class="checks">
             <div class="ck"><span class="i"><Icon name="check" size={13} /></span><div>Hide it<div class="d">Takes it out of the app and leaves every file where it is. Put it back any time from Settings.</div></div></div>
             {#if check.library || (t.series && check.books > 1)}
-              <div class="ck"><span class="i"><Icon name="check" size={13} /></span><div>Delete it a {check.library ? "series" : "few books"} at a time<div class="d">Each part checked against the Recycle Bin as it goes, emptying the bin in between.</div></div></div>
+              <div class="ck"><span class="i"><Icon name="check" size={13} /></span><div>Delete it a {check.library ? "series" : "few books"} at a time<div class="d">Each part checked against the {BIN} as it goes, emptying the bin in between.</div></div></div>
             {/if}
-            <div class="ck"><span class="i"><Icon name="check" size={13} /></span><div>Delete it yourself in Explorer<div class="d">AionComics notices and keeps the books' details for 30 days in case it was a mistake.</div></div></div>
+            <div class="ck"><span class="i"><Icon name="check" size={13} /></span><div>Delete it yourself in {FILES}<div class="d">AionComics notices and keeps the books' details for 30 days in case it was a mistake.</div></div></div>
           </div>
         {:else}
           <h4>Before it goes</h4>
           <div class="checks">
             <div class="ck">
               <span class="i"><Icon name="check" size={13} /></span>
-              <div>Fits in the Recycle Bin on {binOn}<div class="d">It holds {binSize} and has room for {bytes(check.bytes)}, so nothing already in it is pushed out.</div></div>
+              {#if check.bin.endless}
+                <div>Goes to the {BIN}<div class="d">It stays there, on {binOn}, until you empty the {BIN}.</div></div>
+              {:else}
+                <div>Fits in the Recycle Bin on {binOn}<div class="d">It holds {binSize} and has room for {bytes(check.bytes)}, so nothing already in it is pushed out.</div></div>
+              {/if}
             </div>
             {#if check.read}
               <div class="ck">

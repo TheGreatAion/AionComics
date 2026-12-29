@@ -6,6 +6,7 @@
   import { cubicIn, quartOut } from "svelte/easing";
   import { untrack } from "svelte";
   import { STAR_WORDS, api, arcName, calmCaps, chapterList, otherSize, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
+  import { held } from "$lib/os";
   import { motionMs } from "$lib/look.svelte";
   import { Regroup } from "$lib/regroup";
   import { beta, lib, nav } from "$lib/state.svelte";
@@ -220,7 +221,7 @@
   let turnedAt = 0;
   function onwheel(e: WheelEvent) {
     // Ctrl + the wheel sizes the covers.
-    if (e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (held(e) || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     const now = performance.now();
     // The rest of the flick that folded or unfolded it moves nothing else.
     if (now - turnedAt < 350) return e.preventDefault();

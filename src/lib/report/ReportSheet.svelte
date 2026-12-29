@@ -3,6 +3,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import Sheet from "$lib/components/Sheet.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { keys } from "$lib/os";
   import {
     KINDS,
     addFile,
@@ -331,7 +332,7 @@
     {:else if rep.step === 3}
       <div class="tools">
         <button class="tool" onclick={addScreenshot}>
-          <Icon name="camera" size={22} /><span>Screenshot<small>Of the AionComics window, then mark it up</small></span><kbd>Ctrl+Shift+S</kbd>
+          <Icon name="camera" size={22} /><span>Screenshot<small>Of the AionComics window, then mark it up</small></span><kbd>{keys("Ctrl+Shift+S")}</kbd>
         </button>
         <button class="tool" onclick={() => ((rep.tool = "point"), (rep.hidden = true))}>
           <Icon name="pointer" size={22} /><span>Point at it<small>Click the button or part you mean</small></span>

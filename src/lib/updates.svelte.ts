@@ -6,6 +6,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { api, remote } from "./api";
+import { mac } from "./os";
 
 type Phase = "idle" | "checking" | "none" | "found" | "downloading" | "ready" | "installing" | "error";
 
@@ -117,6 +118,11 @@ export async function look(background = false) {
     updates.phase = "found";
     if (background && !updates.portable) await download();
   } catch (e) {
+    // The newest release has no Mac version in it: nothing to update to yet.
+    if (mac && /platform/i.test(String(e))) {
+      updates.phase = "none";
+      return;
+    }
     updates.phase = background ? "idle" : "error";
     updates.error = String(e);
     if (background) lastCheckedAt = Date.now() - FOCUS_COOLDOWN_MS + RETRY_COOLDOWN_MS;

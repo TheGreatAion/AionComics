@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import Sheet from "$lib/components/Sheet.svelte";
+  import { keys } from "$lib/os";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
   import { addScreenshot, finishMarkup, rep, type Att, type Mark } from "./report.svelte";
 
@@ -302,8 +303,8 @@
           <button class="sw" class:on={color === c} style:background={c} title="Color" aria-label="Color {c}" aria-pressed={color === c} onclick={() => (color = c)}></button>
         {/each}
         <hr />
-        <button class="ico" title="Undo (Ctrl+Z)" aria-label="Undo" disabled={!marks.length} onclick={undo}><Icon name="undo" size={18} /></button>
-        <button class="ico" title="Redo (Ctrl+Y)" aria-label="Redo" onclick={redo}><Icon name="redo" size={18} /></button>
+        <button class="ico" title="Undo ({keys("Ctrl+Z")})" aria-label="Undo" disabled={!marks.length} onclick={undo}><Icon name="undo" size={18} /></button>
+        <button class="ico" title="Redo ({keys("Ctrl+Y")})" aria-label="Redo" onclick={redo}><Icon name="redo" size={18} /></button>
       </div>
     </div>
   {/snippet}

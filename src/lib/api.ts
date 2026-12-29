@@ -701,9 +701,9 @@ export type Placement = {
   /** Copied as it is, unpacked from a .zip or .rar of several books, or packed from a folder of pages. */
   how: "copy" | "unpack" | "pack";
   size: number;
-  /** Why it was refused, or what's wrong with its name for Windows. */
+  /** Why it was refused, or what's wrong with its name for the system. */
   problem: string | null;
-  /** A name Windows will take, for the copy. */
+  /** A name the system will take, for the copy. */
   fixedName: string | null;
   /** The size of the different file already there, for a taken name. */
   thereSize: number | null;
@@ -731,7 +731,7 @@ export type AddPlan = {
 /** What you chose on the review before adding. */
 export type AddChoices = { clashes: Record<number, "skip" | "both" | "replace">; fixes: number[]; moveOriginals: boolean; replaceOld: number[] };
 
-export type RecycleBin = { letter: string; capacity: number | null; used: number; missing: "off" | "none" | null };
+export type RecycleBin = { letter: string; capacity: number | null; used: number; missing: "off" | "none" | null; endless: boolean };
 
 /** What deleting would take (see delete_check). */
 export type DeleteCheck = {
