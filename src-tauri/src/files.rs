@@ -271,7 +271,8 @@ pub fn drive(path: &Path) -> Option<Drive> {
 #[cfg(target_os = "macos")]
 fn mounted(path: &Path) -> Option<(libc::statfs, String)> {
     use std::os::unix::ffi::OsStrExt;
-    let path = real(path);
+    // The Mac's own drive is listed under /Volumes too, as a link to /.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| real(path));
     let there = path.ancestors().find(|p| p.exists())?;
     let name = std::ffi::CString::new(there.as_os_str().as_bytes()).ok()?;
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
