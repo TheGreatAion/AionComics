@@ -71,14 +71,17 @@ ok("covers show without waiting for the characters", !!(await until(() => q(`doc
 ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 4`))));
 ok("a team's too", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .face")].some((f) => f.innerText.includes("Robot Kingdom") && !!f.querySelector("img"))`), 2000)));
 ok("whoever first appears in it comes first, and is marked", await q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`));
-const jobs = await q(`[...document.querySelectorAll(".bookbar .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
+const jobs = await q(`[...document.querySelectorAll(".bookbar .body:not(.leaving) .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
 ok("credits are listed by job, with the one Metron had", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples; colors: Dave Stewart", jobs);
 ok("Metron is asked after Comic Vine, and what it adds isn't asked for again", /^cv_book_covers,.*cv_book_covers,metron_fill,cv_book_covers,metron_fill,cv_book_faces$/.test(names(/book_covers|metron|faces/).join()), names(/book_covers|metron|faces/).join());
 ok("a cover with a name says it", (await q(`document.querySelectorAll(".bookbar .covers button")[1].title`)) === "Cover B Jock Variant");
 ok("a cover without a small picture shows its large one", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .covers img")].every((i) => i.complete && i.naturalWidth > 0)`), 4000)));
 const order = names(/details_now|book_covers|book_faces/);
 ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_faces/.test(order.join()), order.join());
+// A busy PC draws its movements late.
+const settled = () => until(() => q(`!document.querySelector(".bookbar").getAnimations({ subtree: true }).length`), 5000);
 await wait(500);
+await settled();
 ok("the bar grew, within the window", (await height()) > folded && (await height()) < (await q(`innerHeight * 0.7`)), `${folded} to ${await height()}`);
 ok("notices sit above it", (await q(`getComputedStyle(document.documentElement).getPropertyValue("--below").trim()`)) === `${await height()}px`);
 // The page's scrollbar: only there while the page moves, and clear of the top bar and this one.
@@ -101,6 +104,26 @@ const second = await refreshed(again);
 ok("more of them wait a few seconds", second > 2500 && second < 5000, `${second} ms`);
 await wait(1000);
 ok("the covers never left the screen", (await q(`window.__gone`)) === 0 && (await q(`document.querySelectorAll(".bookbar .covers img").length`)) === 2);
+
+// Folding and unfolding: one even movement, with nothing of it left behind.
+const press = (n) => q(`(async () => {
+  const bar = document.querySelector(".bookbar"), inner = bar.querySelector(".in"), seen = { heights: [bar.offsetHeight], scrollbar: 0, copies: 0 };
+  for (let i = 0; i < ${n}; i++) { setTimeout(() => document.querySelector("${more}").click(), i * 90); }
+  for (const end = performance.now() + ${n} * 90 + 700; performance.now() < end || (bar.getAnimations({ subtree: true }).length && performance.now() < end + 5000); ) {
+    await new Promise((r) => requestAnimationFrame(r));
+    seen.heights.push(bar.offsetHeight);
+    seen.scrollbar = Math.max(seen.scrollbar, inner.offsetWidth - inner.clientWidth);
+    seen.copies = Math.max(seen.copies, bar.querySelectorAll(".leaving").length);
+  }
+  return { ...seen, open: bar.classList.contains("open"), left: bar.querySelectorAll(".leaving").length + bar.getAnimations({ subtree: true }).length };
+})()`);
+const tall = await height();
+const folding = await press(1);
+ok("folding goes through the heights between, and leaves nothing behind", !folding.open && folding.copies === 1 && !folding.left && folding.heights.some((h) => h > folded + 30 && h < tall - 30) && folding.heights.at(-1) === folded, `${tall} to ${folding.heights.at(-1)}`);
+const growing = await press(1);
+ok("unfolding shows no scrollbar on the way", growing.open && !growing.scrollbar && !growing.left && growing.heights.at(-1) === tall, `${growing.scrollbar} px, ${growing.heights.at(-1)}`);
+const turned = await press(2);
+ok("pressed again halfway, it turns round", turned.open && !turned.left && Math.min(...turned.heights) > folded && turned.heights.at(-1) === tall, `lowest ${Math.min(...turned.heights)}`);
 
 // Esc folds it, then closes it; another book opens folded.
 const key = (k) => q(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "${k}", bubbles: true, cancelable: true })); 1`);

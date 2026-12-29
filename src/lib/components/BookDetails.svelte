@@ -3,11 +3,11 @@
   // stay where they are: its number and title, the blurb, who made it, your rating and Read. "More"
   // grows the bar upward for the rest: the title on one line, then the whole blurb, its people and
   // its cast side by side, then its chapters and covers.
-  import { cubicOut } from "svelte/easing";
-  import { fly } from "svelte/transition";
+  import { cubicIn, quartOut } from "svelte/easing";
   import { untrack } from "svelte";
   import { STAR_WORDS, api, arcName, calmCaps, chapterList, otherSize, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
   import { motionMs } from "$lib/look.svelte";
+  import { Regroup } from "$lib/regroup";
   import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import Stars from "$lib/components/Stars.svelte";
@@ -132,6 +132,7 @@
 
   const progress = $derived(book.read ? 100 : reading && book.numPages ? ((book.currentPage + 1) / book.numPages) * 100 : 0);
   let bar = $state<HTMLElement>();
+  let body = $state<HTMLElement>();
   let width = $state(1200);
   // Too narrow for the names beside the blurb: they're under "More".
   const narrow = $derived(width < 900);
@@ -180,25 +181,38 @@
     allChips = false;
     allPeople = false;
   });
+  // Its height once it's done growing, line along the top included.
+  const full = () => (body?.offsetHeight ?? 0) + 1;
   // How much of the window's bottom the bar takes (see --below in app.css).
+  let below = 0;
   $effect(() => {
-    void [book.id, open, width, synopsis, covers, coversAre, faces, allChapters, allChips, allPeople];
-    if (bar) document.documentElement.style.setProperty("--below", `${bar.offsetHeight}px`);
+    void [shape, width];
+    if (body && below !== full()) document.documentElement.style.setProperty("--below", `${(below = full())}px`);
   });
   $effect(() => () => document.documentElement.style.removeProperty("--below"));
 
-  // Unfolding, the bar grows to its new height, its bottom edge staying put.
-  let from = 0;
+  // Unfolding, another book, and covers and portraits as they come are each one movement (see
+  // regroup.ts). Resizing the window isn't.
+  const regroup = new Regroup();
+  const shape = $derived([book.id, open, f, synopsis, more, covers, coversAre, faces, allChapters, allChips, allPeople]);
   $effect.pre(() => {
-    void open;
-    from = untrack(() => bar?.offsetHeight ?? 0);
+    void shape;
+    untrack(() => bar && body && regroup.note(bar, body));
   });
   $effect(() => {
-    void open;
-    const to = untrack(() => bar?.offsetHeight ?? 0);
-    const duration = motionMs(200, 320);
-    if (duration && from && from !== to) untrack(() => bar)?.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration, easing: "cubic-bezier(0.2, 0.7, 0, 1)" });
+    void shape;
+    untrack(() => bar && body && regroup.play(bar, body, full(), motionMs(360, 480)));
   });
+  // Coming up from under the window's edge and going back down, solid all the way.
+  function rise(node: HTMLElement) {
+    // The page's own fade is for a bar that's there from the start.
+    node.style.animation = "none";
+    return (o?: { direction: "in" | "out" }) => ({
+      duration: o?.direction === "in" ? motionMs(360, 480) : motionMs(280, 380),
+      easing: o?.direction === "in" ? quartOut : cubicIn,
+      css: (_: number, u: number) => `transform: translateY(calc(${u} * (100% + 50px)))`,
+    });
+  }
 
   // The wheel over the bar: down unfolds it and then scrolls through it, up from its top folds it again.
   let pushed = 0;
@@ -257,122 +271,122 @@
   <section
     class="bookbar"
     class:open
-    class:narrow
-    class:phone
     aria-label="Details of {book.label}"
     bind:this={bar}
     bind:clientWidth={width}
     {@attach outside}
     onkeydown={onkey}
     {onwheel}
-    transition:fly={{ y: 150, duration: motionMs(200, 320), easing: cubicOut }}
+    transition:rise
   >
     <div class="done" class:none={!progress} style:--read="{progress}%" aria-hidden="true"><b></b><i></i></div>
-    <div class="in" class:dim={!f}>
-      <div class="who">
-        <!-- A book with its own title (from Comic Vine or its ComicInfo.xml) is headed by it, its number above. -->
-        {#if title}<div class="label">{book.label}</div>{/if}
-        <h2 class="title" class:long={size < 30} style:font-size="{size}px" title={title ?? book.label}>{title ?? book.label}</h2>
-        <div class="facts">
-          <span>{facts}</span>{#if arc}<button class="arc" title="{arc}: the whole story arc, in reading order" onclick={() => f?.story_arc && nav.go({ name: "people", kind: "arc", value: f.story_arc })}>{arc}</button>{/if}
+    <div class="body" class:open class:narrow class:phone bind:this={body}>
+      <div class="in">
+        <div class="who" data-band>
+          <!-- A book with its own title (from Comic Vine or its ComicInfo.xml) is headed by it, its number above. -->
+          {#if title}<div class="label" data-part="label {book.id}">{book.label}</div>{/if}
+          <h2 class="title" data-part="title {book.id} {open}" class:long={size < 30} style:font-size="{size}px" title={title ?? book.label}>{title ?? book.label}</h2>
+          <div class="facts" data-part="facts {book.id} {open}">
+            <span>{facts}</span>{#if arc}<button class="arc" title="{arc}: the whole story arc, in reading order" onclick={() => f?.story_arc && nav.go({ name: "people", kind: "arc", value: f.story_arc })}>{arc}</button>{/if}
+          </div>
+          <div class="rate" data-part="rate {book.id} {open}">
+            <Stars value={book.rating} size={19} gap={6} {onrate} bind:preview label="Rate {book.label}" />
+            {#if preview}<span class="fine">{STAR_WORDS[preview - 1]}</span>{/if}
+          </div>
         </div>
-        <div class="rate">
-          <Stars value={book.rating} size={19} gap={6} {onrate} bind:preview label="Rate {book.label}" />
-          {#if preview}<span class="fine">{STAR_WORDS[preview - 1]}</span>{/if}
-        </div>
-      </div>
-      <div class="mid">
-        <div class="cols">
-          {#if synopsis || bare}
-            <div class="story">
-              {#if synopsis}<p class="syn" bind:this={synEl}>{synopsis}</p>{/if}
-              {#if bare}
-                <p class="none">No details for this book yet.</p>
-                <button class="find pc-only" onclick={onfind}>Find on Comic Vine</button>
-              {/if}
-            </div>
-          {/if}
-          {#if open && jobs.length}
-            <div class="made">
-              <h3>Made by</h3>
-              <dl>
-                {#each jobs as job (job.role)}
-                  <dt>{job.role}</dt>
-                  <dd>
-                    {#each allPeople ? job.names : job.names.slice(0, NAMES) as name (name)}<button class="name" title="Everything by {name}" onclick={() => nav.go({ name: "people", kind: "creator", value: name })}>{name}</button>{/each}
-                    {#if job.names.length > NAMES && !allPeople}<button class="link" title="Everyone who made it" onclick={() => (allPeople = true)}>+{job.names.length - NAMES}</button>{/if}
-                  </dd>
-                {/each}
-              </dl>
-            </div>
-          {/if}
-          {#if open && characters.length}
-            <div class="with">
-              <h3>With</h3>
-              <div class={portraits ? "faces" : "chips"}>
-                {#each allChips || characters.length <= CHIPS + 1 ? characters : characters.slice(0, CHIPS) as ch (ch.n)}
-                  {@const go = () => nav.go({ name: "people", kind: "character", value: ch.n })}
-                  {#if portraits}
-                    <button class="face" class:debut={ch.debut} title={ch.debut ? `${ch.n} first appears in this book` : `Everything with ${ch.n}`} onclick={go}>
-                      <span class="pic">{#if ch.image}<img src={ch.image} alt="" loading="lazy" />{:else}{ch.n.replace(/^the /i, "").slice(0, 1)}{/if}</span>
-                      {#if ch.debut}<span class="tag">Debut</span>{/if}
-                      <span class="nm">{ch.n}</span>
-                    </button>
-                  {:else}
-                    <button class="chip" title="Everything with {ch.n}" onclick={go}>{ch.n}</button>
-                  {/if}
-                {/each}
-                {#if characters.length > CHIPS + 1 && !allChips}
-                  {#if portraits}<button class="face" title="Everyone in it" onclick={() => (allChips = true)}><span class="pic rest">+{characters.length - CHIPS}</span></button>
-                  {:else}<button class="chip" onclick={() => (allChips = true)}>+{characters.length - CHIPS}</button>{/if}
+        <div class="mid">
+          <div class="cols">
+            {#if synopsis || bare}
+              <div class="story" data-part="story {book.id} {open}">
+                {#if synopsis}<p class="syn" bind:this={synEl}>{synopsis}</p>{/if}
+                {#if bare}
+                  <p class="none">No details for this book yet.</p>
+                  <button class="find pc-only" onclick={onfind}>Find on Comic Vine</button>
                 {/if}
               </div>
-            </div>
+            {/if}
+            {#if open && jobs.length}
+              <div class="made" data-part="made {book.id}">
+                <h3>Made by</h3>
+                <dl>
+                  {#each jobs as job (job.role)}
+                    <dt>{job.role}</dt>
+                    <dd>
+                      {#each allPeople ? job.names : job.names.slice(0, NAMES) as name (name)}<button class="name" title="Everything by {name}" onclick={() => nav.go({ name: "people", kind: "creator", value: name })}>{name}</button>{/each}
+                      {#if job.names.length > NAMES && !allPeople}<button class="link" title="Everyone who made it" onclick={() => (allPeople = true)}>+{job.names.length - NAMES}</button>{/if}
+                    </dd>
+                  {/each}
+                </dl>
+              </div>
+            {/if}
+            {#if open && characters.length}
+              <div class="with" data-part="with {book.id} {portraits}">
+                <h3>With</h3>
+                <div class={portraits ? "faces" : "chips"}>
+                  {#each allChips || characters.length <= CHIPS + 1 ? characters : characters.slice(0, CHIPS) as ch (ch.n)}
+                    {@const go = () => nav.go({ name: "people", kind: "character", value: ch.n })}
+                    {#if portraits}
+                      <button class="face" class:debut={ch.debut} title={ch.debut ? `${ch.n} first appears in this book` : `Everything with ${ch.n}`} onclick={go}>
+                        <span class="pic">{#if ch.image}<img src={ch.image} alt="" loading="lazy" />{:else}{ch.n.replace(/^the /i, "").slice(0, 1)}{/if}</span>
+                        {#if ch.debut}<span class="tag">Debut</span>{/if}
+                        <span class="nm">{ch.n}</span>
+                      </button>
+                    {:else}
+                      <button class="chip" title="Everything with {ch.n}" onclick={go}>{ch.n}</button>
+                    {/if}
+                  {/each}
+                  {#if characters.length > CHIPS + 1 && !allChips}
+                    {#if portraits}<button class="face" title="Everyone in it" onclick={() => (allChips = true)}><span class="pic rest">+{characters.length - CHIPS}</span></button>
+                    {:else}<button class="chip" onclick={() => (allChips = true)}>+{characters.length - CHIPS}</button>{/if}
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </div>
+          {#if open}
+            {#if chapters.length}
+              <h3 data-part="chapters {book.id}">Chapters</h3>
+              <ol class="chapters" data-part="list {book.id}">
+                {#each allChapters || chapters.length <= CHAPTERS + 2 ? chapters : chapters.slice(0, CHAPTERS) as ch, k (k)}
+                  <li>{#if numbered}<span class="n">{ch.n ?? ""}</span>{/if}<span class="t" title={ch.title}>{ch.title}</span></li>
+                {/each}
+              </ol>
+              {#if chapters.length > CHAPTERS + 2 && !allChapters}<button class="link more-chapters" data-part="rest {book.id}" onclick={() => (allChapters = true)}>+{chapters.length - CHAPTERS}</button>{/if}
+            {/if}
+            {#if covers.length}
+              <h3 data-part="covers {book.id}">Covers</h3>
+              <div class="covers" data-part="art {book.id}">
+                {#each covers.slice(0, COVERS) as c, i (c.small)}
+                  <button title={c.name ?? `Cover ${i + 1} of ${covers.length}`} aria-label="Cover {i + 1} of {covers.length}{c.name ? `: ${c.name}` : ''}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => otherSize(e, c.large)} /></button>
+                {/each}
+                {#if covers.length > COVERS}<button class="link" onclick={() => onviewcover(COVERS)}>+{covers.length - COVERS}</button>{/if}
+              </div>
+            {:else if coversAre !== "done"}
+              <h3 data-part="covers {book.id}">Covers</h3>
+              <p class="none" role="status" data-part="looking {book.id}">
+                {#if coversAre === "looking"}Looking for covers…{:else}The covers didn't load. <button class="find" onclick={onretry}>Try again</button>{/if}
+              </p>
+            {/if}
+          {/if}
+          {#if more || open}
+            <button class="more" data-part="more {book.id} {open}" aria-expanded={open} onclick={() => (open = !open)}>
+              {open ? "Less" : "More"}<svg class:down={open} width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.5 6.8L5 3.3l3.5 3.5" /></svg>
+            </button>
           {/if}
         </div>
-        {#if open}
-          {#if chapters.length}
-            <h3>Chapters</h3>
-            <ol class="chapters">
-              {#each allChapters || chapters.length <= CHAPTERS + 2 ? chapters : chapters.slice(0, CHAPTERS) as ch, k (k)}
-                <li>{#if numbered}<span class="n">{ch.n ?? ""}</span>{/if}<span class="t" title={ch.title}>{ch.title}</span></li>
-              {/each}
-            </ol>
-            {#if chapters.length > CHAPTERS + 2 && !allChapters}<button class="link more-chapters" onclick={() => (allChapters = true)}>+{chapters.length - CHAPTERS}</button>{/if}
-          {/if}
-          {#if covers.length}
-            <h3>Covers</h3>
-            <div class="covers">
-              {#each covers.slice(0, COVERS) as c, i (c.small)}
-                <button title={c.name ?? `Cover ${i + 1} of ${covers.length}`} aria-label="Cover {i + 1} of {covers.length}{c.name ? `: ${c.name}` : ''}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => otherSize(e, c.large)} /></button>
-              {/each}
-              {#if covers.length > COVERS}<button class="link" onclick={() => onviewcover(COVERS)}>+{covers.length - COVERS}</button>{/if}
-            </div>
-          {:else if coversAre !== "done"}
-            <h3>Covers</h3>
-            <p class="none" role="status">
-              {#if coversAre === "looking"}Looking for covers…{:else}The covers didn't load. <button class="find" onclick={onretry}>Try again</button>{/if}
-            </p>
-          {/if}
+        {#if !open && !narrow}
+          <div class="beside" data-part="beside {book.id} {!!f}">
+            {#each credits.slice(0, beside) as p (p.name)}{@render person(p)}{/each}
+            {#if credits.length > beside}<button class="link" title="Everyone who made it" onclick={() => (open = !open)}>+{credits.length - beside}</button>{/if}
+          </div>
         {/if}
-        {#if more || open}
-          <button class="more" aria-expanded={open} onclick={() => (open = !open)}>
-            {open ? "Less" : "More"}<svg class:down={open} width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M1.5 6.8L5 3.3l3.5 3.5" /></svg>
-          </button>
-        {/if}
-      </div>
-      {#if !open && !narrow}
-        <div class="beside">
-          {#each credits.slice(0, beside) as p (p.name)}{@render person(p)}{/each}
-          {#if credits.length > beside}<button class="link" title="Everyone who made it" onclick={() => (open = !open)}>+{credits.length - beside}</button>{/if}
+        <div class="acts" data-band>
+          <button class="btn play" data-part="play" onclick={onread}><Icon name="play" size={14} />{action}</button>
+          <button class="ico pc-only" data-part="menu" title="More" aria-label="More for this book" onclick={onmenu}><Icon name="more" size={18} /></button>
+          <button class="ico" data-part="close" title="Close (Esc)" aria-label="Close the details" onclick={onclose}><Icon name="close" size={16} /></button>
+          {#if reading && book.numPages}<span class="where" data-part="where {book.id}">Page {(book.currentPage + 1).toLocaleString()} of {book.numPages.toLocaleString()}</span>
+          {:else if book.read}<span class="where" data-part="where {book.id}"><Icon name="check" size={12} stroke={2.5} />Read</span>{/if}
         </div>
-      {/if}
-      <div class="acts">
-        <button class="btn play" onclick={onread}><Icon name="play" size={14} />{action}</button>
-        <button class="ico pc-only" title="More" aria-label="More for this book" onclick={onmenu}><Icon name="more" size={18} /></button>
-        <button class="ico" title="Close (Esc)" aria-label="Close the details" onclick={onclose}><Icon name="close" size={16} /></button>
-        {#if reading && book.numPages}<span class="where">Page {(book.currentPage + 1).toLocaleString()} of {book.numPages.toLocaleString()}</span>
-        {:else if book.read}<span class="where"><Icon name="check" size={12} stroke={2.5} />Read</span>{/if}
       </div>
     </div>
   </section>
@@ -461,20 +475,31 @@
   :global(:root[data-theme="light"]) .done b {
     display: none;
   }
+  /* It keeps its full height while the bar round it is still growing. */
+  .body {
+    position: relative;
+    z-index: 1;
+    flex: none;
+  }
+  /* What was there before, fading out under what's there now (see regroup.ts). */
+  .body:global(.leaving) {
+    position: absolute;
+    z-index: 0;
+    top: 1px;
+    left: 0;
+    right: 0;
+    pointer-events: none;
+  }
   .in {
     display: grid;
     grid-template-columns: 240px minmax(0, 1fr) 190px auto;
     column-gap: 36px;
     height: 148px;
     padding: 20px 24px 0 var(--pad);
-    transition: opacity var(--normal);
-  }
-  .in.dim {
-    opacity: 0.6;
   }
   /* Open: the title on one line with the buttons, over everything else, and staying there as the rest
      scrolls. */
-  .open .in {
+  .body.open .in {
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 0;
     height: auto;
@@ -483,30 +508,30 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .open .who,
-  .open .acts {
+  .body.open .who,
+  .body.open .acts {
     position: sticky;
     top: 0;
     z-index: 1;
     background: var(--top);
   }
-  .open .who {
+  .body.open .who {
     display: flex;
     align-items: center;
     gap: 10px 22px;
     padding: 12px 24px 14px var(--pad);
   }
-  .narrow .in {
+  .body.narrow .in {
     grid-template-columns: 180px minmax(0, 1fr) auto;
     column-gap: 24px;
     padding: 18px 16px 0 28px;
   }
-  .narrow.open .in {
+  .body.narrow.open .in {
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 0;
     padding: 0;
   }
-  .narrow.open .who {
+  .body.narrow.open .who {
     flex-wrap: wrap;
     padding: 14px 16px 14px 28px;
   }
@@ -536,7 +561,7 @@
   .long ~ :is(.facts, .rate) {
     margin-top: 5px;
   }
-  .open .label {
+  .body.open .label {
     flex: none;
     margin: 0;
     padding: 6px 12px 3px;
@@ -559,7 +584,7 @@
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  .open .title {
+  .body.open .title {
     flex: 0 1 auto;
     min-width: 0;
     padding-top: 4px;
@@ -596,12 +621,12 @@
     color: var(--text-2);
     white-space: nowrap;
   }
-  .narrow .facts,
-  .narrow .rate {
+  .body.narrow .facts,
+  .body.narrow .rate {
     margin-top: 5px;
   }
-  .open .facts,
-  .open .rate {
+  .body.open .facts,
+  .body.open .rate {
     flex: none;
     margin: 0;
   }
@@ -614,38 +639,38 @@
   .mid {
     min-width: 0;
   }
-  .open .mid {
+  .body.open .mid {
     grid-row: 2;
     grid-column: 1 / -1;
     padding: 20px var(--pad) 14px;
   }
-  .narrow.open .mid {
+  .body.narrow.open .mid {
     padding: 18px 28px 16px;
   }
   .mid > h3 {
     margin-top: 20px;
   }
   /* The story, who made it and who's in it, side by side; each only when there is any. */
-  .open .cols {
+  .body.open .cols {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
     gap: 24px 52px;
   }
-  .open:not(.narrow) .cols:has(.story) {
+  .body.open:not(.narrow) .cols:has(.story) {
     grid-template-columns: minmax(0, 1.8fr);
   }
-  .open:not(.narrow) .cols:has(.story):has(.with) {
+  .body.open:not(.narrow) .cols:has(.story):has(.with) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .open:not(.narrow) .cols:has(.story):has(.made):has(.with) {
+  .body.open:not(.narrow) .cols:has(.story):has(.made):has(.with) {
     grid-template-columns: 1.15fr 0.85fr 1.2fr;
   }
-  .narrow.open .cols {
+  .body.narrow.open .cols {
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .narrow.open .cols > :is(.story, :only-child) {
+  .body.narrow.open .cols > :is(.story, :only-child) {
     grid-column: 1 / -1;
   }
   .syn {
@@ -658,7 +683,7 @@
     overflow: hidden;
     user-select: text;
   }
-  .open .syn {
+  .body.open .syn {
     display: block;
     font-size: 15px;
     line-height: 24px;
@@ -690,7 +715,7 @@
   .more:hover {
     color: var(--strong);
   }
-  .open .more {
+  .body.open .more {
     display: flex;
     margin-top: 14px;
   }
@@ -906,14 +931,14 @@
     justify-items: center;
     align-self: start;
   }
-  .open .acts {
+  .body.open .acts {
     grid-row: 1;
     grid-column: 2;
     align-self: stretch;
     align-content: center;
     padding: 0 24px 0 0;
   }
-  .open .where {
+  .body.open .where {
     display: none;
   }
   .play {
@@ -944,36 +969,36 @@
   }
 
   /* A phone: title and buttons side by side, the blurb under them. */
-  .phone .in,
-  .phone.open .in {
+  .body.phone .in,
+  .body.phone.open .in {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px 12px;
     height: auto;
     padding: 14px var(--pad) 14px;
   }
-  .phone.open .in {
+  .body.phone.open .in {
     gap: 0;
     padding: 0;
   }
-  .phone .mid {
+  .body.phone .mid {
     grid-row: 2;
     grid-column: 1 / -1;
   }
-  .phone.open .mid {
+  .body.phone.open .mid {
     padding: 16px var(--pad) 14px;
   }
-  .phone.open .who {
+  .body.phone.open .who {
     padding: 14px 12px 14px var(--pad);
   }
-  .phone.open .cols {
+  .body.phone.open .cols {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
   }
-  .phone .syn {
+  .body.phone .syn {
     -webkit-line-clamp: 2;
     line-clamp: 2;
   }
-  .phone .play {
+  .body.phone .play {
     width: 112px;
   }
 </style>
