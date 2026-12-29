@@ -11,12 +11,24 @@ mkdir -p "$work/comics" "$work/pages"
 pid=
 trap 'kill $pid 2>/dev/null || true' EXIT
 
-# A small comic and a small PDF, drawn from a picture every Mac has.
-picture="/System/Library/CoreServices/DefaultDesktop.heic"
-[ -e "$picture" ] || picture=$(find /System/Library/CoreServices -name '*.icns' | head -1)
-for n in 1 2 3; do sips -s format jpeg -Z 1200 "$picture" --out "$work/pages/page$n.jpg" >/dev/null; done
-(cd "$work/pages" && zip -q "$work/comics/Test 001.cbz" ./*.jpg)
-sips -s format pdf "$work/pages/page1.jpg" --out "$work/comics/Test 002.pdf" >/dev/null
+# Books drawn from the icons every Mac has: a different one on each cover, so a picture of the window
+# says which book is open.
+icons=()
+while read -r f; do icons+=("$f"); done < <(find /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources -name '*.icns' -size +200k | sort)
+page() { sips -s format jpeg -z 1200 800 "${icons[$1]}" --out "$2" >/dev/null; }
+book() {
+  mkdir -p "$work/pages/$1" "$(dirname "$2")"
+  for n in 0 1 2; do page $(($1 + n)) "$work/pages/$1/page$n.jpg"; done
+  (cd "$work/pages/$1" && zip -q "$2" ./*.jpg)
+}
+book 0 "$work/comics/Test 001.cbz"
+page 5 "$work/pages/pdf.jpg"
+sips -s format pdf "$work/pages/pdf.jpg" --out "$work/comics/Test 002.pdf" >/dev/null
+for n in 1 2 3; do
+  book $((6 + n)) "$work/library/Indie/Harbor/Harbor 00$n.cbz"
+  book $((9 + n)) "$work/library/Manga/Lantern/Lantern v0$n.cbz"
+done
+cp "$work/comics/Test 002.pdf" "$work/library/Indie/Harbor/Harbor 004.pdf"
 
 # Its windows, as macOS lists them.
 cat >"$work/windows.swift" <<'SWIFT'
@@ -71,6 +83,13 @@ finish() {
 
 start first run
 finish
+# The same again, once it knows where the comics are.
+cp -R "$work/home-first" "$work/home-library"
+sqlite3 "$work/home-library/data/library.db" "INSERT OR REPLACE INTO settings (key, value) VALUES ('library_root', '$work/library')"
+start library run
+finish
+found=$(sqlite3 "$work/home-library/data/library.db" "SELECT count(*) FROM comics")
+[ "$found" = 7 ] || no "it found $found of 7 books"
 start finder finder "$work/comics/Test 001.cbz"
 open -a "$app" "$work/comics/Test 002.pdf" || no "a PDF couldn't be handed over"
 sleep 8
