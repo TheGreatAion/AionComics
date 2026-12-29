@@ -1315,7 +1315,7 @@ fn resize_rgb_simd(src_rgb: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Result
 }
 
 /// Encode an RGB8 buffer as JPEG using AVX2-accelerated `jpeg-encoder`.
-fn encode_jpeg_simd(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
+pub(crate) fn encode_jpeg_simd(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(((w as usize * h as usize) / 8).max(4096));
     if w <= u16::MAX as u32 && h <= u16::MAX as u32 {
         let enc = jpeg_encoder::Encoder::new(&mut out, quality);
@@ -1772,7 +1772,7 @@ mod new_kinds {
         let _ = fs::remove_dir_all(&d);
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn pdf_pages_are_drawn() {
         // A small real PDF: two pages, the second wider than it is tall.
