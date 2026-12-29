@@ -54,9 +54,15 @@ fn now_ms() -> i64 {
 /// such as YACReader's `.yacreaderlibrary` are ignored. Dropping the returned watcher stops it.
 pub fn watch(root: &Path, changes: Arc<Changes>) -> Result<notify::RecommendedWatcher> {
     use notify::{EventKind, RecursiveMode, Watcher};
-    let base = root.to_path_buf();
+    // macOS tells where things really are, past any link on the way to the comics folder.
+    let base = if cfg!(target_os = "macos") { std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()) } else { root.to_path_buf() };
     let mut w = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
+        // It also tells of the comics folder itself, even for a change from just before. What's in it
+        // comes by itself, unless there was too much to tell.
+        if cfg!(target_os = "macos") && !ev.need_rescan() && ev.paths.iter().all(|p| *p == base) {
+            return;
+        }
         if matches!(ev.kind, EventKind::Access(_)) {
             return;
         }
