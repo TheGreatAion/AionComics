@@ -17,6 +17,7 @@ icons=()
 while read -r f; do icons+=("$f"); done < <(find /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources -name '*.icns' -size +200k | sort)
 page() { sips -s format jpeg -z 1200 800 "${icons[$1]}" --out "$2" >/dev/null; }
 book() {
+  local n
   mkdir -p "$work/pages/$1" "$(dirname "$2")"
   for n in 0 1 2; do page $(($1 + n)) "$work/pages/$1/page$n.jpg"; done
   (cd "$work/pages/$1" && zip -q "$2" ./*.jpg)
