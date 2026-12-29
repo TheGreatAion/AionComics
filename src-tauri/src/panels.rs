@@ -388,6 +388,14 @@ fn ink_distances(px: &[u8], w: usize, h: usize, ink: impl Fn(u8) -> bool) -> [Ve
     [up, down, left, right]
 }
 
+/// `v.round() as i32`, worked out in place. The standard one is a call into the C library on PCs
+/// in general, and the searches for cuts and borders round millions of times a page.
+pub(crate) fn nearest(v: f32) -> i32 {
+    let whole = v as i32;
+    let over = v - whole as f32;
+    whole + (over >= 0.5) as i32 - (over <= -0.5) as i32
+}
+
 /// Analysis state for splitting blobs.
 struct Splitter {
     w: usize,
@@ -722,14 +730,21 @@ impl Splitter {
         let mut best: Option<(f32, Cut)> = None;
         let w = self.w;
         let mut levels = Vec::with_capacity(samples);
+        let promise = Promise::new(self, r, vertical, samples);
+        let mut totals = Vec::new();
         for lean in (-max_lean..=max_lean).step_by(STEP) {
             let slope = lean as f32 / len;
+            promise.along(slope, lean, lo, hi, &mut totals);
             let at = |a: i32, t: usize| {
-                let s = (a as f32 + slope * (t - t0) as f32).round() as usize;
+                let s = nearest(a as f32 + slope * (t - t0) as f32) as usize;
                 if vertical { t * w + s } else { s * w + t }
             };
             for a in (lo..=hi).step_by(STEP) {
                 if !(lo..=hi).contains(&(a + lean)) {
+                    continue;
+                }
+                // Most lines can't be a gutter, or not a better one than the best so far.
+                if !promise.kept(totals[(a - lo) as usize / STEP], max_bad, best.map(|b| b.0)) {
                     continue;
                 }
                 // Bleed layouts: the line is judged by its own level, not a page-wide gutter color.
@@ -912,6 +927,128 @@ impl Splitter {
             }
         }
         best
+    }
+}
+
+/// The most any line of a cut search could come to: added up for all the lines of one lean together,
+/// which costs next to nothing beside following each (see `Splitter::best_cut`), so only the ones
+/// that may yet win are followed.
+struct Promise {
+    /// For the samples before `k` along row (or column) `s` of the box, `sums[k * room + s]` counts, in
+    /// `BITS` bits each and for each tone a line may have: on the line's level; on it or outside the
+    /// blob; and those also close to art on both sides.
+    sums: Vec<u64>,
+    /// Rows (or columns) in the box, and the first one.
+    room: usize,
+    s0: i32,
+    samples: usize,
+    bleed: bool,
+}
+
+impl Promise {
+    const BITS: u32 = 10;
+
+    fn new(sp: &Splitter, r: Rect, vertical: bool, samples: usize) -> Self {
+        assert!(samples < 1 << Self::BITS);
+        let (t0, s0, s1) = if vertical { (r.y0, r.x0, r.x1) } else { (r.x0, r.y0, r.y1) };
+        let (na, nb) = if vertical { (LEFT, RIGHT) } else { (UP, DOWN) };
+        let room = s1 + 1 - s0;
+        let count = |on: bool, member: bool, open: bool, da: u8, db: u8| {
+            let good = on || !member;
+            on as u64 | (good as u64) << Self::BITS | ((good && open && da <= FLANK_DIST && db <= FLANK_DIST) as u64) << (2 * Self::BITS)
+        };
+        // Bleed layouts: art is told from a line by the line's own level, which isn't known here, so go
+        // by the band that sees most art beside a light line, and beside a dark one.
+        let edges = sp.bleed.then(|| (sp.edge_map(edge_band(255)), sp.edge_map(edge_band(0))));
+        let at = |i: usize| {
+            let (v, member) = (sp.px[i] as i16, sp.mark[i] == sp.stamp);
+            if let Some((light, dark)) = edges {
+                let light = count(v >= BLEED_LIGHT_LINE as i16 - BLEED_LINE_DELTA, member, true, light[na][i], light[nb][i]);
+                let dark = count(v <= BLEED_DARK_LINE as i16 + BLEED_LINE_DELTA, member, true, dark[na][i], dark[nb][i]);
+                light | dark << (3 * Self::BITS)
+            } else {
+                let near = &sp.near.as_ref().unwrap()[(v < 128) as usize];
+                let on = sp.clear[i] || !member;
+                let sky = member && sp.bg > DARK_MARGIN && (v - sp.bg).abs() > CLEAR_DELTA;
+                count(on, member, !sky, near[na][i], near[nb][i])
+            }
+        };
+        let mut sums = vec![0u64; (samples + 1) * room];
+        for k in 0..samples {
+            let t = t0 + k * STEP;
+            let (before, after) = sums[k * room..].split_at_mut(room);
+            for (s, (b, a)) in before.iter().zip(after).enumerate() {
+                *a = *b + at(if vertical { t * sp.w + s0 + s } else { (s0 + s) * sp.w + t });
+            }
+        }
+        Promise { sums, room, s0: s0 as i32, samples, bleed: sp.bleed }
+    }
+
+    /// The counts for the lines of one lean from every `STEP`th row in `lo..=hi`, for those that end
+    /// in it too.
+    fn along(&self, slope: f32, lean: i32, lo: i32, hi: i32, totals: &mut Vec<u64>) {
+        let lines = ((hi - lo) as usize) / STEP + 1;
+        totals.clear();
+        totals.resize(lines, 0);
+        let first = (-lean).max(0) as usize;
+        let first = first.div_ceil(STEP);
+        let last = (hi - lo - lean.max(0)) / STEP as i32;
+        if last < first as i32 {
+            return;
+        }
+        let totals = &mut totals[first..=last as usize];
+        let mut add = |from: usize, to: usize, row: i32, either: bool| {
+            let off = (lo + (first * STEP) as i32 + row - self.s0) as usize;
+            let (a, b) = (&self.sums[from * self.room..][..self.room][off..], &self.sums[to * self.room..][..self.room][off..]);
+            if either {
+                for ((total, a), b) in totals.iter_mut().zip(a.windows(2).step_by(STEP)).zip(b.windows(2).step_by(STEP)) {
+                    *total += (b[0] - a[0]) | (b[1] - a[1]);
+                }
+            } else {
+                for ((total, a), b) in totals.iter_mut().zip(a.iter().step_by(STEP)).zip(b.iter().step_by(STEP)) {
+                    *total += b - a;
+                }
+            }
+        };
+        // Samples on one row together. One that falls between two rows may round to either, depending
+        // on the line: it counts as the better of them. (Adding a line's own row rounds by less than
+        // `CLOSE`.)
+        const CLOSE: f64 = 2e-4;
+        let (mut from, mut on) = (0, 0);
+        for k in 0..self.samples {
+            let x = (slope * (k * STEP) as f32) as f64 + 0.5;
+            let (row, part) = (x.floor() as i32, x - x.floor());
+            let between = if part < CLOSE { Some(row - 1) } else if part > 1.0 - CLOSE { Some(row) } else { None };
+            if between.is_some() || row != on {
+                if k > from {
+                    add(from, k, on, false);
+                }
+                (from, on) = (k, row);
+            }
+            if let Some(low) = between {
+                add(k, k + 1, low, true);
+                from = k + 1;
+            }
+        }
+        if self.samples > from {
+            add(from, self.samples, on, false);
+        }
+    }
+
+    /// Whether a line with these counts may be a gutter, and one that scores better than `best`: the
+    /// tests at the end of `best_cut`, on the most it could have.
+    fn kept(&self, total: u64, max_bad: usize, best: Option<f32>) -> bool {
+        let field = |n: u32| (total >> (n * Self::BITS)) as usize & ((1 << Self::BITS) - 1);
+        let (n, least) = (self.samples, if self.bleed { BLEED_CLEAN_FLANK } else { CUT_FLANK });
+        let may = |tone: u32, spare: usize| {
+            let (on, good, flanked) = (field(tone), field(tone + 1), field(tone + 2));
+            on + max_bad >= n
+                && flanked >= FLANK_RUN
+                && flanked as f32 / (n / 2) as f32 >= least
+                && best.is_none_or(|b| ((good + spare).min(n) + flanked) as f32 / n as f32 > b)
+        };
+        // A dark line may leave the page's margin off at both ends.
+        may(0, 0) || self.bleed && may(3, 2 * (n as f32 * BLEED_MARGIN) as usize)
     }
 }
 
@@ -1295,6 +1432,51 @@ mod tests {
                 Luma([20])
             }
         })
+    }
+
+    #[test]
+    fn rounds_like_the_standard_one() {
+        let near = |v: f32| [v, v.next_up(), v.next_down()];
+        for v in (-4000..4000).map(|n| n as f32 / 2.0).chain((0..200_000).map(|n| n as f32 * 0.0107 - 1000.0)).flat_map(near) {
+            assert_eq!(nearest(v), v.round() as i32, "{v:?}");
+        }
+    }
+
+    /// The most a line could have (`Promise`) is never less than what it has, sample by sample.
+    #[test]
+    fn promises_cover_every_line() {
+        // Bands of light, dark and busy art, with gutters straight and slanted between them.
+        let img = GrayImage::from_fn(300, 420, |x, y| {
+            let (u, v) = (x as i32, y as i32);
+            Luma([if (v - 140 - u / 12).abs() < 6 || (u - 150).abs() < 5 && v > 150 { 250 } else if v > 300 { 20 + ((u * v) % 90) as u8 } else { ((u * 37 + v * 91) % 256) as u8 }])
+        });
+        for bleed in [true, false] {
+            let mut sp = Splitter::new(&img, 250, bleed);
+            sp.stamp = 1;
+            // The blob: all but a corner.
+            (0..300 * 420).filter(|i| i % 300 + i / 300 > 80).for_each(|i| sp.mark[i] = 1);
+            for vertical in [true, false] {
+                let r = Rect { x0: 0, y0: 0, x1: 299, y1: 419 };
+                let (t1, s1) = if vertical { (419usize, 299i32) } else { (299, 419) };
+                let samples = t1 / STEP + 1;
+                let (promise, mut totals) = (Promise::new(&sp, r, vertical, samples), Vec::new());
+                let (lo, hi) = (12, s1 - 12);
+                for lean in (-41..=41).step_by(STEP) {
+                    let slope = lean as f32 / t1 as f32;
+                    promise.along(slope, lean, lo, hi, &mut totals);
+                    for a in (lo..=hi).step_by(STEP).filter(|a| (lo..=hi).contains(&(a + lean))) {
+                        let pixels = (0..=t1).step_by(STEP).map(|t| {
+                            let s = (a as f32 + slope * t as f32).round() as usize;
+                            if vertical { t * 300 + s } else { s * 300 + t }
+                        });
+                        let on = pixels.filter(|&i| if bleed { sp.px[i] >= BLEED_LIGHT_LINE - BLEED_LINE_DELTA as u8 } else { sp.clear[i] || sp.mark[i] != 1 }).count();
+                        let most = totals[(a - lo) as usize / STEP] as usize & ((1 << Promise::BITS) - 1);
+                        // Never less, and no more than the samples that fall between two rows.
+                        assert!((on..=on + lean.unsigned_abs() as usize).contains(&most), "{on} of {most}: {a} leaning {lean}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

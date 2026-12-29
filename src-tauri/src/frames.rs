@@ -21,7 +21,7 @@
 
 use image::GrayImage;
 
-use crate::panels::Panel;
+use crate::panels::{Panel, nearest};
 
 /// Border evidence is read off the page smoothed along the line's direction only: texture and
 /// hatching average out, while the band of a border across it stays sharp.
@@ -303,11 +303,113 @@ fn marks(px: &[u8], w: usize, h: usize, band: i16, across: bool, scale: usize) -
     out
 }
 
+/// Each row (`len` places long) of `near` as stretches of like values: for every place, where the
+/// stretch it is in ends, with `ON` added in stretches of evidence.
+fn stretches(near: &[bool], len: usize) -> Vec<u16> {
+    assert!(len < ON as usize);
+    let mut out = vec![0; near.len()];
+    for (row, out) in near.chunks_exact(len).zip(out.chunks_exact_mut(len)) {
+        let mut end = len as u16;
+        for t in (0..len).rev() {
+            if t + 1 < len && row[t] != row[t + 1] {
+                end = t as u16 + 1;
+            }
+            out[t] = if row[t] { end | ON } else { end };
+        }
+    }
+    out
+}
+const ON: u16 = 1 << 15;
+
+/// The runs of evidence at least `min_len` long on every line through the page at each of `leans`,
+/// in order of lean (`rows`: see `stretches`). A line stays on one row for many steps, and where
+/// it moves to the next is the same for every line of a lean, so that is worked out once for all
+/// of them and each is followed a stretch of evidence, or of none, at a time.
+fn runs(rows: &[u16], len: usize, leans: &[i32], max_lean: i32, min_len: usize) -> Vec<Line> {
+    let depth = (rows.len() / len) as i32;
+    let mut found: Vec<Line> = Vec::new();
+    // Where each step across starts, and whether that place may round to either row: which one
+    // then depends on the line.
+    let mut steps: Vec<(usize, bool)> = Vec::new();
+    for &lean in leans {
+        let slope = lean as f32 / len as f32;
+        let step = lean.signum();
+        steps.clear();
+        steps.push((0, false));
+        for t in 1..len {
+            let x = (slope * t as f32).abs() as f64;
+            let edge = steps.len() as f64 - 0.5;
+            // Adding the line's own offset rounds by less than this.
+            let close = (x - edge).abs() < 2e-4;
+            if close || x > edge {
+                steps.push((t, close));
+            }
+        }
+        for a in -max_lean..depth + max_lean {
+            // The steps on the page: off it there is nothing to find.
+            let (k0, k1) = match step {
+                0 => (0, (0..depth).contains(&a) as i32),
+                1 => (-a, depth - a),
+                _ => (a - depth + 1, a + 1),
+            };
+            let (k0, k1) = (k0.max(0) as usize, k1.clamp(0, steps.len() as i32) as usize);
+            if k0 >= k1 {
+                continue;
+            }
+            let af = a as f32;
+            let starts = |k: usize| match steps.get(k) {
+                None => len,
+                Some(&(t, false)) => t,
+                Some(&(t, true)) => t + (nearest(af + slope * t as f32) != a + step * k as i32) as usize,
+            };
+            let mut add = |from: usize, to: usize, hits: u32| {
+                if to - from >= min_len {
+                    found.push(Line { a: af, s: slope, from: from as f32, to: to as f32, open: false, hits, span: (to - from) as f32 });
+                }
+            };
+            let (mut start, mut last, mut gap, mut hits) = (None::<usize>, 0usize, 0usize, 0u32);
+            // A run can't start closer to the end than this.
+            let too_late = starts(k1).saturating_sub(min_len);
+            let mut t = starts(k0);
+            for k in k0..k1 {
+                if start.is_none() && t >= too_late {
+                    break;
+                }
+                let next = starts(k + 1);
+                let row = &rows[(a + step * k as i32) as usize * len..][..len];
+                while t < next {
+                    let (on, end) = (row[t] & ON != 0, ((row[t] & !ON) as usize).min(next));
+                    if on {
+                        if start.is_none() {
+                            start = Some(t);
+                            hits = 0;
+                        }
+                        last = end - 1;
+                        gap = 0;
+                        hits += (end - t) as u32;
+                    } else if let Some(from) = start {
+                        gap += end - t;
+                        if gap > GAP {
+                            add(from, last, hits);
+                            start = None;
+                        }
+                    }
+                    t = end;
+                }
+            }
+            if let Some(from) = start {
+                add(from, last, hits);
+            }
+        }
+    }
+    found
+}
+
 impl Evidence {
 
     /// Evidence near (x, y) for a line running across (or down).
     fn near(&self, across: bool, x: f32, y: f32) -> bool {
-        let (xi, yi) = (x.round() as i32, y.round() as i32);
+        let (xi, yi) = (nearest(x), nearest(y));
         let map = if across { &self.across } else { &self.down };
         (-NEAR..=NEAR).any(|d| {
             let (xx, yy) = if across { (xi, yi + d) } else { (xi + d, yi) };
@@ -319,7 +421,7 @@ impl Evidence {
     /// couple of pixels across it (black art against black background), or near white all across
     /// (a balloon laid over the border).
     fn unseen(&self, across: bool, x: f32, y: f32) -> bool {
-        let (xi, yi) = (x.round() as i32, y.round() as i32);
+        let (xi, yi) = (nearest(x), nearest(y));
         let at = |d: i32| {
             let (xx, yy) = if across { (xi, yi + d) } else { (xi + d, yi) };
             (xx >= 0 && yy >= 0 && (xx as usize) < self.w && (yy as usize) < self.h).then(|| self.px[yy as usize * self.w + xx as usize] as i16)
@@ -342,65 +444,14 @@ impl Evidence {
                 near[s * len + t] = (s.saturating_sub(2)..=(s + 2).min(depth - 1)).any(at);
             }
         }
-        let hit = |t: usize, s: i32| -> bool { s >= 0 && (s as usize) < depth && near[s as usize * len + t] };
         // Every line through the page at every lean, the leans shared out between threads. Each
         // thread's runs come back in order of lean, so the result is the same as one thread's.
         let leans: Vec<i32> = (-max_lean..=max_lean).step_by(2).collect();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
         let chunk = leans.len().div_ceil(threads).max(1);
-        let runs = |leans: &[i32]| -> Vec<Line> {
-            let mut found: Vec<Line> = Vec::new();
-            let depth_f = depth as f32;
-            let depth_i = depth as i32;
-            for &lean in leans {
-                let slope = lean as f32 / len as f32;
-                for a in -max_lean..depth_i + max_lean {
-                    // Skip positions of t where the line is strictly outside [0, depth).
-                    let (t_lo, t_hi) = if slope == 0.0 {
-                        if a < 0 || a >= depth_i {
-                            continue;
-                        }
-                        (0usize, len)
-                    } else {
-                        let t0 = (-1.0 - a as f32) / slope;
-                        let t1 = (depth_f - a as f32) / slope;
-                        let lo = t0.min(t1).floor().max(0.0) as usize;
-                        let hi = (t0.max(t1).ceil() as usize + 1).min(len);
-                        if hi <= lo || hi - lo <= min_len {
-                            continue;
-                        }
-                        (lo, hi)
-                    };
-                    let (mut start, mut last, mut gap, mut hits) = (None::<usize>, 0usize, 0usize, 0u32);
-                    for t in t_lo..t_hi {
-                        let s = (a as f32 + slope * t as f32).round() as i32;
-                        if hit(t, s) {
-                            if start.is_none() {
-                                start = Some(t);
-                                hits = 0;
-                            }
-                            last = t;
-                            gap = 0;
-                            hits += 1;
-                        } else if start.is_some() {
-                            gap += 1;
-                            if gap > GAP {
-                                let s0 = start.take().unwrap();
-                                if last - s0 >= min_len {
-                                    found.push(Line { a: a as f32, s: slope, from: s0 as f32, to: last as f32, open: false, hits, span: (last - s0) as f32 });
-                                }
-                            }
-                        }
-                    }
-                    if let Some(s0) = start.filter(|&s0| last - s0 >= min_len) {
-                        found.push(Line { a: a as f32, s: slope, from: s0 as f32, to: last as f32, open: false, hits, span: (last - s0) as f32 });
-                    }
-                }
-            }
-            found
-        };
+        let rows = &stretches(&near, len);
         let mut found: Vec<Line> = std::thread::scope(|sc| {
-            let jobs: Vec<_> = leans.chunks(chunk).map(|part| sc.spawn(move || runs(part))).collect();
+            let jobs: Vec<_> = leans.chunks(chunk).map(|part| sc.spawn(move || runs(rows, len, part, max_lean, min_len))).collect();
             jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
         });
         // The same border shows up at neighboring offsets and leans: keep the one that follows it
@@ -1332,5 +1383,67 @@ mod tests {
         let near = |x: f32, y: f32| found.iter().any(|p| (p.x - x).abs() < 0.04 && (p.y - y).abs() < 0.04);
         assert!(near(0.05, 0.033) && near(0.133, 0.355), "{found:?}");
         assert!(near(0.05, 0.42) || near(0.05, 0.58), "bottom left, partly hidden: {found:?}");
+    }
+
+    /// Every line followed one step at a time: what `runs` has to match.
+    fn plain_runs(near: &[bool], len: usize, leans: &[i32], max_lean: i32, min_len: usize) -> Vec<Line> {
+        let depth = near.len() / len;
+        let mut found: Vec<Line> = Vec::new();
+        for &lean in leans {
+            let slope = lean as f32 / len as f32;
+            for a in -max_lean..depth as i32 + max_lean {
+                let mut add = |from: usize, to: usize, hits: u32| {
+                    if to - from >= min_len {
+                        found.push(Line { a: a as f32, s: slope, from: from as f32, to: to as f32, open: false, hits, span: (to - from) as f32 });
+                    }
+                };
+                let (mut start, mut last, mut hits) = (None::<usize>, 0usize, 0u32);
+                for t in 0..len {
+                    let s = (a as f32 + slope * t as f32).round() as i32;
+                    if s >= 0 && (s as usize) < depth && near[s as usize * len + t] {
+                        if start.is_none() {
+                            (start, hits) = (Some(t), 0);
+                        }
+                        (last, hits) = (t, hits + 1);
+                    } else if let Some(from) = start.filter(|_| t - last > GAP) {
+                        add(from, last, hits);
+                        start = None;
+                    }
+                }
+                if let Some(from) = start {
+                    add(from, last, hits);
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn follows_lines_exactly() {
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) % n
+        };
+        for (len, depth) in [(200usize, 300usize), (301, 187), (240, 240)] {
+            // Strokes of every length and a lean each, with gaps, over scattered specks.
+            let mut near: Vec<bool> = (0..len * depth).map(|_| next(40) == 0).collect();
+            for _ in 0..60 {
+                let (t0, s0, long, lean) = (next(len as u32) as usize, next(depth as u32) as f32, next(len as u32) as usize, next(61) as f32 / 200.0 - 0.15);
+                for t in t0..(t0 + long).min(len) {
+                    let s = (s0 + lean * (t - t0) as f32) as i32;
+                    if s >= 0 && (s as usize) < depth && next(9) > 0 {
+                        near[s as usize * len + t] = true;
+                    }
+                }
+            }
+            let max_lean = (len as f32 * MAX_LEAN) as i32;
+            let leans: Vec<i32> = (-max_lean..=max_lean).collect();
+            let min_len = (len as f32 * MIN_LINE) as usize;
+            let plain = plain_runs(&near, len, &leans, max_lean, min_len);
+            let quick = runs(&stretches(&near, len), len, &leans, max_lean, min_len);
+            assert!(plain.len() > 100);
+            assert_eq!(format!("{quick:?}"), format!("{plain:?}"));
+        }
     }
 }
