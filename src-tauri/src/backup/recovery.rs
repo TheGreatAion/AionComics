@@ -145,7 +145,7 @@ pub fn restore_backup(
             )?;
         }
         let conn = shared.as_ref().map(|s| s.conn.lock().unwrap());
-        publish(conn.as_deref(), &state.data, &p.temp, selection.as_ref(), scan::now(), crate::relaunch)?;
+        publish(conn.as_deref(), &state.data, &p.temp, selection.as_ref(), scan::now(), crate::system::relaunch)?;
         *slot = None;
         Ok(())
     })();

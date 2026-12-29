@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::files;
 use crate::intake::Source;
+use crate::system::BIN;
 use crate::Shared;
 
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -600,7 +601,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 let p = PathBuf::from(origin);
                 let size = size_of(&p);
                 if !files::bin(&p).fits(size) {
-                    out.skipped.push(Note { name: name_of(origin), why: "Its Recycle Bin has no room, so the original stays".into(), path: Some(origin.clone()), item: None });
+                    out.skipped.push(Note { name: name_of(origin), why: format!("Its {BIN} has no room, so the original stays"), path: Some(origin.clone()), item: None });
                     continue;
                 }
                 match files::recycle(&p) {
@@ -645,7 +646,7 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                         let pages: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM comics WHERE rel_path=?1 AND mtime<0)", [rel], |r| r.get(0))?;
                         anyhow::ensure!(pages, "This file has been replaced by a folder. Rescan before deleting.");
                         let size = files::check_page_folder(&p)?;
-                        anyhow::ensure!(files::bin(&root).fits(size), "The Recycle Bin has no room for these pages.");
+                        anyhow::ensure!(files::bin(&root).fits(size), "The {BIN} has no room for these pages.");
                         size
                     } else { p.metadata()?.len() };
                     files::recycle(&p).map(|_| Some(size))
@@ -771,8 +772,8 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                             out.log.push(log(conn, id, "restored", &p, None, None, &[])?);
                             Ok(())
                         }
-                        Ok(_) if p.exists() => Err(anyhow::anyhow!("Something else is at its old place now, so it stays in the Recycle Bin")),
-                        Ok(_) => Err(anyhow::anyhow!("It's not in the Recycle Bin any more (it may have been emptied)")),
+                        Ok(_) if p.exists() => Err(anyhow::anyhow!("Something else is at its old place now, so it stays in the {BIN}")),
+                        Ok(_) => Err(anyhow::anyhow!("It's not in the {BIN} any more (it may have been emptied)")),
                         Err(e) => Err(e),
                     },
                     "moved" => (|| {
@@ -841,7 +842,7 @@ fn take_over(state: &Shared, conn: &Connection, job: i64, root: &Path, old: i64,
         anyhow::ensure!(!path.is_dir(), "The old book is a folder of pages.");
         let size = path.metadata().map(|m| m.len()).unwrap_or(0);
         if !files::bin(root).fits(size) {
-            bail!("the Recycle Bin has no room for it");
+            bail!("the {BIN} has no room for it");
         }
         files::recycle(&path)?;
         entry = Some(log(conn, job, "binned", &path, None, Some(size), &[old])?);
@@ -918,7 +919,7 @@ fn replace(
     if dest.exists() {
         if !files::bin(root).fits(old_size) {
             let _ = std::fs::remove_file(&staged);
-            bail!("The Recycle Bin has no room for the one it would replace, so nothing was changed");
+            bail!("The {BIN} has no room for the one it would replace, so nothing was changed");
         }
         let book: Option<i64> = crate::rel_of(root, dest)
             .and_then(|rel| conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten());
@@ -1173,9 +1174,17 @@ mod tests {
     fn errors_read_as_sentences() {
         let say = |s: &str| plain(&anyhow::anyhow!(s.to_string()));
         assert_eq!(say("Unrecognized archive format"), "The file is damaged or isn't a comic, so nothing was copied for it");
-        assert_eq!(say("Access failed (os error 32)"), "Another program has it open");
-        assert_eq!(say("Write failed (os error 112)"), "The drive is full");
-        assert_eq!(say("Couldn't open it: Access is denied. (os error 5)"), "Windows didn't allow it. The file may be read-only, or open in another program");
+        #[cfg(windows)]
+        {
+            assert_eq!(say("Access failed (os error 32)"), "Another program has it open");
+            assert_eq!(say("Write failed (os error 112)"), "The drive is full");
+            assert_eq!(say("Couldn't open it: Access is denied. (os error 5)"), "Windows didn't allow it. The file may be read-only, or open in another program");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(say("Write failed (os error 28)"), "The drive is full");
+            assert!(say("Operation not permitted (os error 1)").contains("System Settings"));
+        }
         assert_eq!(say("os error 2"), "os error 2");
         assert_eq!(say("Something else"), "Something else");
     }

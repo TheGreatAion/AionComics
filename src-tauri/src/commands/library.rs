@@ -92,23 +92,6 @@ pub(crate) fn series_arcs(state: State<Shared>, series_id: i64) -> CmdResult<Vec
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
 }
 
-/// Start AionComics again a moment after this copy has gone (with only one copy allowed at a
-/// time, a new one started straight away would hand over to this one and quit).
-pub(crate) fn relaunch() -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
-    let mut cmd = std::process::Command::new("cmd");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // cmd reads its own quoting, so the line goes through as written. No console window,
-        // and not tied to this process.
-        cmd.raw_arg(format!("/C ping -n 3 127.0.0.1 >nul & start \"\" \"{}\"", exe.display()));
-        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
-    }
-    cmd.spawn()?;
-    Ok(())
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Home {
@@ -197,12 +180,12 @@ pub(crate) fn boot(state: State<Shared>) -> CmdResult<Boot> {
     };
     if let Some(mut pre) = pre {
         pre.scanning = state.scanning.load(Ordering::SeqCst);
-        pre.open_request = state.open_request.lock().unwrap().take();
+        pre.open_request = take_request(&state);
         return Ok(pre);
     }
     let has_root = state.root().is_some();
     let scanning = state.scanning.load(Ordering::SeqCst);
-    let open_request = state.open_request.lock().unwrap().take();
+    let open_request = take_request(&state);
     let conn = state.read();
     compute_boot(&conn, has_root, scanning, open_request).map_err(err)
 }
@@ -227,20 +210,11 @@ pub(crate) fn dismiss_backfill(state: State<Shared>, series_id: i64) -> CmdResul
     db::set_setting(&state.conn.lock().unwrap(), &format!("backfill_dismissed:{series_id}"), "1").map_err(err)
 }
 
-/// Show a comic's file selected in Explorer.
+/// Show a comic's file selected in Explorer or Finder.
 #[tauri::command]
 pub(crate) fn reveal(state: State<Shared>, id: i64) -> CmdResult<()> {
     let (path, _) = state.comic_path(id).map_err(err)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{}\"", path.display()))
-            .spawn()
-            .map_err(err)?;
-    }
-    #[cfg(not(windows))]
-    let _ = path;
+    system::reveal(&path).map_err(err)?;
     Ok(())
 }
 

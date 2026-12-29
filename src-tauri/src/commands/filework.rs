@@ -616,26 +616,17 @@ pub(crate) fn job_retry(app: AppHandle, state: State<Shared>, id: i64) -> CmdRes
     Ok(n)
 }
 
-/// Show a file in Explorer (or its folder, if it's gone).
+/// Show a file in Explorer or Finder (or its folder, if it's gone).
 #[tauri::command]
 pub(crate) fn reveal_path(path: String) -> CmdResult<()> {
     let p = files::plain_path(Path::new(&path));
-    // Quoted as Explorer wants it: passed the usual way, a path with spaces makes it open your
-    // Documents (or the C: drive) instead.
-    let arg = if p.exists() {
-        format!("/select,\"{}\"", p.display())
+    if p.exists() {
+        system::reveal(&p).map_err(err)?;
     } else if let Some(dir) = p.parent().filter(|d| d.is_dir()) {
-        format!("\"{}\"", dir.display())
+        system::open_folder(dir).map_err(err)?;
     } else {
         return Err("It's not there any more".into());
-    };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("explorer").raw_arg(arg).spawn().map_err(err)?;
     }
-    #[cfg(not(windows))]
-    let _ = arg;
     Ok(())
 }
 
@@ -736,7 +727,7 @@ pub(crate) fn missing_restore(app: AppHandle, state: State<Shared>, ids: Vec<i64
         log.extend(entry);
     }
     if log.is_empty() {
-        return Err("They weren't deleted here, so there's nothing to put back. Look in the Recycle Bin.".into());
+        return Err("They weren't deleted here, so there's nothing to put back. Look in the Recycle Bin.".replace("Recycle Bin", system::BIN));
     }
     let id = jobs::queue(&conn, "Putting books back", &jobs::Spec::Undo { log, job: None }).map_err(err)?;
     jobs::emit(&app, &conn);

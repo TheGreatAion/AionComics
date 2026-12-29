@@ -27,9 +27,37 @@ fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>> {
     }
 }
 
-#[cfg(not(windows))]
+/// Locked with a key of its own, which the login Keychain keeps.
+#[cfg(target_os = "macos")]
+fn transform(bytes: &[u8], protect: bool) -> Result<Vec<u8>> {
+    use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
+    let broken = |_| anyhow::anyhow!("The saved key couldn't be opened.");
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &keychain_key()?).map_err(broken)?);
+    if protect {
+        let mut nonce = [0u8; NONCE_LEN];
+        getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let mut sealed = bytes.to_vec();
+        key.seal_in_place_append_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut sealed).map_err(broken)?;
+        return Ok([&nonce[..], &sealed].concat());
+    }
+    let (nonce, sealed) = bytes.split_at_checked(NONCE_LEN).ok_or_else(|| anyhow::anyhow!("The saved key is damaged."))?;
+    let mut opened = sealed.to_vec();
+    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(broken)?;
+    Ok(key.open_in_place(nonce, Aad::empty(), &mut opened).map_err(broken)?.to_vec())
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+use crate::mac::keychain_key;
+
+/// Tests leave your Keychain alone.
+#[cfg(all(target_os = "macos", test))]
+fn keychain_key() -> Result<[u8; 32]> {
+    Ok([7; 32])
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn transform(_: &[u8], _: bool) -> Result<Vec<u8>> {
-    anyhow::bail!("Protected storage requires Windows.")
+    anyhow::bail!("Protected storage isn't available on this system.")
 }
 
 pub fn seal(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -50,7 +78,7 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<()> {
 pub const COMIC_VINE: &str = "comicvine.dpapi";
 pub const METRON: &str = "metron.dpapi";
 
-/// A kept key, if there is one this Windows account can open.
+/// A kept key, if there is one this account can open.
 pub fn key(dir: &Path, file: &str) -> Option<String> {
     String::from_utf8(open(&std::fs::read(dir.join(file)).ok()?).ok()?).ok()
 }
@@ -89,13 +117,24 @@ pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Resul
         )?;
         crate::db::set_setting(conn, "secrets_migrated", "1")?;
     }
-    // A different Windows account can restore the library without inheriting this account's key.
+    // A different account can restore the library without inheriting this account's key.
     Ok(key(dir, COMIC_VINE))
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sealed_bytes_open_again() {
+        let sealed = seal(b"private-marker").unwrap();
+        assert!(!sealed.windows(7).any(|w| w == b"private"));
+        assert_eq!(open(&sealed).unwrap(), b"private-marker");
+        let mut damaged = sealed.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(open(&damaged).is_err() && open(b"x").is_err());
+    }
+
     #[test]
     fn backups_cannot_restore_access() {
         let dir = std::env::temp_dir().join(format!("aion-private-{}", std::process::id()));

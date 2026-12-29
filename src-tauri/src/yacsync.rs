@@ -66,7 +66,11 @@ pub fn yacreader_open() -> bool {
 
 #[cfg(not(windows))]
 pub fn yacreader_open() -> bool {
-    false
+    let Ok(out) = std::process::Command::new("ps").args(["-axco", "comm"]).output() else {
+        // Can't tell: assume it's open, and try again later.
+        return true;
+    };
+    !out.status.success() || String::from_utf8_lossy(&out.stdout).lines().any(|l| matches!(l.trim().to_ascii_lowercase().as_str(), "yacreader" | "yacreaderlibrary"))
 }
 
 #[derive(Serialize, Clone, Copy, Default)]

@@ -516,7 +516,12 @@ fn on_battery() -> bool {
     unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.ACLineStatus == 0
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn on_battery() -> bool {
+    crate::mac::on_battery()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn on_battery() -> bool {
     false
 }

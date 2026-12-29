@@ -13,6 +13,8 @@ mod frames;
 mod health;
 mod intake;
 mod jobs;
+#[cfg(target_os = "macos")]
+mod mac;
 mod metron;
 mod missing;
 mod pagecache;
@@ -22,6 +24,7 @@ mod rarindex;
 mod scan;
 mod secrets;
 mod stats;
+mod system;
 mod tray;
 mod warm;
 mod window;
@@ -185,9 +188,24 @@ fn err(e: impl std::fmt::Display) -> String {
     plain_os(&s).map(str::to_string).unwrap_or(s)
 }
 
-/// The usual Windows and database errors in words a person can act on, for anything shown on
+/// The usual system and database errors in words a person can act on, for anything shown on
 /// screen. Anything else stays as it came.
 pub(crate) fn plain_os(s: &str) -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    const SAYS: [(&str, &str); 11] = [
+        ("os error 1)", "macOS didn't allow it. Look for AionComics in System Settings, under Privacy & Security, Files and Folders"),
+        ("os error 2)", "The file isn't there anymore"),
+        ("os error 5)", "The drive couldn't be read"),
+        ("os error 6)", "The drive isn't answering. Plug it in or wake it, then try again"),
+        ("os error 13)", "macOS didn't allow it. The file may be locked, or belong to someone else"),
+        ("os error 16)", "Another program has it open"),
+        ("os error 28)", "The drive is full"),
+        ("os error 30)", "The drive can only be read, not written to"),
+        ("os error 60)", "The drive isn't answering. Plug it in or wake it, then try again"),
+        ("os error 63)", "The name is too long"),
+        ("database is locked", "AionComics was busy. Try again in a moment"),
+    ];
+    #[cfg(not(target_os = "macos"))]
     const SAYS: [(&str, &str); 9] = [
         ("os error 2)", "The file isn't there anymore"),
         ("os error 3)", "The folder isn't there anymore"),
@@ -1013,7 +1031,12 @@ fn predicted_dirs() -> Option<(PathBuf, PathBuf)> {
         let cache = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("com.aion.comics");
         Some((data, cache))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let library = PathBuf::from(std::env::var_os("HOME")?).join("Library");
+        Some((library.join("Application Support/com.aion.comics"), library.join("Caches/com.aion.comics")))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     None
 }
 
@@ -1038,6 +1061,8 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
     std::fs::create_dir_all(&data_dir)?;
     std::fs::create_dir_all(&thumbs_dir)?;
     crash_log(&data_dir);
+    #[cfg(target_os = "macos")]
+    let _ = files::TRASHED.set(data_dir.join("trashed.json"));
     let db_path = data_dir.join("library.db");
     // A backup you chose to restore goes in before anything opens the database.
     let (restored, mut backup_error) = match backup::install(&data_dir, &db_path, &thumbs_dir) {
@@ -1110,6 +1135,11 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
             }
             warm.boot_cache.1.notify_all();
         }
+        // A Mac may ask about the Keychain first, which mustn't hold up the library.
+        #[cfg(target_os = "macos")]
+        if [secrets::COMIC_VINE, secrets::METRON].iter().any(|f| warm.data_dir.join(f).exists()) {
+            let _ = mac::keychain_key();
+        }
         let key = {
             let conn = warm.conn.lock().unwrap();
             secrets::migrate(&conn, &warm.data_dir, restored).ok().flatten()
@@ -1122,6 +1152,31 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         }
     });
     Ok(state)
+}
+
+/// Finder hands a comic over once the app is running, which can be before the page is there to hear
+/// of it: until the page has asked, it waits where the page looks.
+#[cfg(target_os = "macos")]
+fn opened(app: &AppHandle, path: String) {
+    if PAGE_ASKED.load(Ordering::SeqCst) {
+        tray::open(app);
+        let _ = app.emit("open-file", path);
+    } else if let Some(state) = app.try_state::<Shared>() {
+        *state.open_request.lock().unwrap() = Some(path);
+    } else {
+        *EARLY.lock().unwrap() = Some(path);
+    }
+}
+
+/// Whether the page has asked for the comic to open at the start (`take_request`).
+static PAGE_ASKED: AtomicBool = AtomicBool::new(false);
+/// A comic from Finder that came before the library was open.
+static EARLY: Mutex<Option<String>> = Mutex::new(None);
+
+pub(crate) fn take_request(state: &AppState) -> Option<String> {
+    PAGE_ASKED.store(true, Ordering::SeqCst);
+    let early = EARLY.lock().unwrap().take();
+    state.open_request.lock().unwrap().take().or(early)
 }
 
 fn backup_warning(app: &AppHandle, message: String) {
@@ -1534,9 +1589,28 @@ pub fn run() {
             // The last of your reading goes to YACReader on the way out.
             if let tauri::RunEvent::Exit = event {
                 let Some(state) = app.try_state::<Shared>() else { return };
+                // Quit from the menu on a Mac, no window was closed first.
+                #[cfg(target_os = "macos")]
+                {
+                    window::save(&state.data_dir);
+                    state.panel_model.stop();
+                }
                 state.archives.cleanup_temp();
                 send_to_yacreader(state.inner());
                 let _ = state.conn.lock().unwrap().execute_batch("PRAGMA optimize;");
+            }
+            #[cfg(target_os = "macos")]
+            match event {
+                // A comic opened from Finder, or dropped on the icon in the Dock.
+                tauri::RunEvent::Opened { urls } => {
+                    let paths = urls.iter().filter_map(|u| u.to_file_path().ok()).map(|p| p.to_string_lossy().into_owned());
+                    if let Some(path) = comic_arg(std::iter::once(String::new()).chain(paths)) {
+                        opened(app, path);
+                    }
+                }
+                // The icon in the Dock, with the window closed while sharing.
+                tauri::RunEvent::Reopen { has_visible_windows: false, .. } => tray::open(app),
+                _ => {}
             }
         });
 }

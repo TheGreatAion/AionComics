@@ -134,13 +134,10 @@ pub(crate) fn set_options(app: AppHandle, state: State<Shared>, options: Options
     Ok(())
 }
 
-/// Show the folder with the library database and backups in Explorer.
+/// Show the folder with the library database and backups in Explorer or Finder.
 #[tauri::command]
 pub(crate) fn open_data_folder(state: State<Shared>) -> CmdResult<()> {
-    #[cfg(windows)]
-    std::process::Command::new("explorer").arg(&state.data_dir).spawn().map_err(err)?;
-    #[cfg(not(windows))]
-    let _ = &state;
+    system::open_folder(&state.data_dir).map_err(err)?;
     Ok(())
 }
 
@@ -220,10 +217,10 @@ pub(crate) fn apply_folders(app: AppHandle, state: State<Shared>, layout: scan::
     Ok(())
 }
 
-/// The comic Windows asked AionComics to open when it started, if any (asked once by the window).
+/// The comic the system asked AionComics to open when it started, if any (asked once by the window).
 #[tauri::command(async)]
 pub(crate) fn take_open_request(state: State<Shared>) -> Option<String> {
-    state.open_request.lock().unwrap().take()
+    take_request(&state)
 }
 
 /// A comic file among command-line arguments (how Windows passes "Open with").
@@ -305,9 +302,21 @@ pub(crate) fn save_backup_preferences(state: State<Shared>, preferences: std::co
 /// How this copy gets new versions. "here": put in by the installer, it updates itself. "elsewhere":
 /// an exe run from wherever it was saved, with AionComics also installed on this PC; the installer
 /// updates that copy (it goes where the last install went) and opens it. "none": nothing installed,
-/// so it can only point you to the download.
+/// so it can only point you to the download. On a Mac, "here" is an AionComics.app that can be
+/// replaced where it is: not one opened from its disk image, or that macOS runs from a hidden copy.
 #[tauri::command(async)]
 pub(crate) fn install_kind() -> &'static str {
+    #[cfg(target_os = "macos")]
+    return match system::bundle() {
+        Some(app) if !app.starts_with("/Volumes") && !app.to_string_lossy().contains("/AppTranslocation/") => "here",
+        _ => "none",
+    };
+    #[cfg(not(target_os = "macos"))]
+    install_kind_here()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_kind_here() -> &'static str {
     let here = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("uninstall.exe").exists()));
     if here == Some(true) {
         "here"
@@ -330,7 +339,7 @@ pub(crate) fn installed_elsewhere() -> bool {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn installed_elsewhere() -> bool {
     false
 }
@@ -340,7 +349,7 @@ pub(crate) fn installed_elsewhere() -> bool {
 pub(crate) fn open_release(version: String) -> CmdResult<()> {
     let tag: String = version.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
     let url = format!("https://github.com/TheGreatAion/AionComics/releases/tag/v{tag}");
-    std::process::Command::new("explorer").arg(url).spawn().map_err(err)?;
+    system::open_url(&url).map_err(err)?;
     Ok(())
 }
 
@@ -350,14 +359,14 @@ pub(crate) fn open_project_page(url: String) -> CmdResult<()> {
     if !is_project_page(&url) {
         return Err("Not an AionComics page".into());
     }
-    std::process::Command::new("explorer").arg(url).spawn().map_err(err)?;
+    system::open_url(&url).map_err(err)?;
     Ok(())
 }
 
 /// The Ko-fi page for tips, in your browser.
 #[tauri::command]
 pub(crate) fn open_support_page() -> CmdResult<()> {
-    std::process::Command::new("explorer").arg("https://ko-fi.com/thegreataion").spawn().map_err(err)?;
+    system::open_url("https://ko-fi.com/thegreataion").map_err(err)?;
     Ok(())
 }
 

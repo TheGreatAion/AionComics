@@ -34,7 +34,7 @@ pub(crate) fn cv_status(state: State<Shared>) -> CmdResult<cv::Status> {
 /// address: the page can't ask for anything else to be opened.
 #[tauri::command]
 pub(crate) fn cv_open_site() -> CmdResult<()> {
-    std::process::Command::new("explorer").arg("https://comicvine.gamespot.com/api/").spawn().map_err(err)?;
+    system::open_url("https://comicvine.gamespot.com/api/").map_err(err)?;
     Ok(())
 }
 
@@ -157,14 +157,14 @@ pub(crate) fn metron_status(state: State<Shared>) -> metron::Status {
 /// Open Metron's site, where a free key is had, in the default browser.
 #[tauri::command]
 pub(crate) fn metron_open_site() -> CmdResult<()> {
-    std::process::Command::new("explorer").arg("https://metron.cloud/").spawn().map_err(err)?;
+    system::open_url("https://metron.cloud/").map_err(err)?;
     Ok(())
 }
 
 /// Open the license Metron shares its data under.
 #[tauri::command]
 pub(crate) fn metron_open_license() -> CmdResult<()> {
-    std::process::Command::new("explorer").arg("https://creativecommons.org/licenses/by-sa/4.0/").spawn().map_err(err)?;
+    system::open_url("https://creativecommons.org/licenses/by-sa/4.0/").map_err(err)?;
     Ok(())
 }
 

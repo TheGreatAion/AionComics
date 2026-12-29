@@ -112,18 +112,20 @@ fn write_report(dir: &Path, report: &serde_json::Value) -> CmdResult<()> {
     std::fs::rename(&tmp, dir.join("report.json")).map_err(err)
 }
 
+const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 /// Paths that would say who you are or where your files live, each with what goes in its place.
 fn private_paths(state: &AppState) -> Vec<(String, &'static str)> {
     let mut out = vec![(state.data_dir.to_string_lossy().to_string(), "<AionComics data>")];
     if let Some(root) = state.root() {
         out.push((root.to_string_lossy().to_string(), "<comics folder>"));
     }
-    for (var, as_) in [("LOCALAPPDATA", "<local app data>"), ("APPDATA", "<app data>"), ("USERPROFILE", "<home>")] {
+    for (var, as_) in [("LOCALAPPDATA", "<local app data>"), ("APPDATA", "<app data>"), (HOME, "<home>")] {
         if let Some(v) = std::env::var_os(var) {
             out.push((v.to_string_lossy().to_string(), as_));
         }
     }
-    if let Some(user) = std::env::var_os("USERNAME").filter(|u| u.len() > 2) {
+    if let Some(user) = std::env::var_os(if cfg!(windows) { "USERNAME" } else { "USER" }).filter(|u| u.len() > 2) {
         out.push((user.to_string_lossy().to_string(), "<user>"));
     }
     out.retain(|(p, _)| p.len() > 2);
@@ -138,7 +140,7 @@ pub(crate) fn redact_credentials(text: &str) -> String {
     SECRET.replace_all(text, "[redacted]").into_owned()
 }
 
-/// Takes your folders and Windows user name out of a piece of text, whichever way its slashes go.
+/// Takes your folders and user name out of a piece of text, whichever way its slashes go.
 fn scrub_text(text: &str, paths: &[(String, &'static str)]) -> String {
     let mut text = redact_credentials(text);
     for (p, as_) in paths {
@@ -420,7 +422,11 @@ fn windows_name() -> String {
     let release = get("DisplayVersion");
     format!("{name} {release} (build {build})").replace("  ", " ").trim().to_string()
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn windows_name() -> String {
+    crate::mac::system_name()
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn windows_name() -> String {
     std::env::consts::OS.into()
 }
@@ -432,7 +438,11 @@ fn memory_gb() -> Option<f64> {
     unsafe { GlobalMemoryStatusEx(&mut m) }.ok()?;
     Some((m.ullTotalPhys as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0)
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn memory_gb() -> Option<f64> {
+    Some((crate::mac::memory_bytes() as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0)
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn memory_gb() -> Option<f64> {
     None
 }
@@ -529,8 +539,25 @@ pub(crate) fn report_screenshot(window: tauri::WebviewWindow) -> CmdResult<Strin
         let png = rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|_| "Couldn't capture the app window.")??;
         Ok(format!("data:image/png;base64,{}", B64.encode(png)))
     }
-    #[cfg(not(windows))]
-    Err("Screenshots work on Windows only.".into())
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        window.with_webview(move |view| unsafe {
+            crate::mac::snapshot(view.inner(), move |png| {
+                let _ = tx.send(png);
+            });
+        }).map_err(err)?;
+        let png = rx.recv_timeout(std::time::Duration::from_secs(8)).map_err(|_| "Couldn't capture the app window.")??;
+        if png.is_empty() || png.len() as u64 > MOST_FILE as u64 {
+            return Err("Couldn't capture the app window.".into());
+        }
+        Ok(format!("data:image/png;base64,{}", B64.encode(png)))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = window;
+        Err("Screenshots don't work on this system.".into())
+    }
 }
 
 // ---------- the report service ----------
@@ -671,7 +698,7 @@ mod tests {
         assert!(bound_service(&serde_json::json!({"service":"https://other.invalid"})).is_err());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn private_reply_key_stays_in_rust() {
         let token = "b".repeat(48);

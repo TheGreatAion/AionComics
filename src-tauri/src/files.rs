@@ -7,11 +7,14 @@
 //!   drive, checked that it opens, and only then given its name, and only if that name is free;
 //! - nothing is deleted for good: files go to the Recycle Bin, and only when it has room for them
 //!   without pushing out what's already in it (a full Recycle Bin quietly deletes its oldest things).
+//!   On a Mac that's the Trash, which has no such limit.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
+
+use crate::system::BIN;
 
 /// A path written the one way Windows writes it ("H:\\DC\\Saga"), so the same place always reads the
 /// same: a folder joined with a place kept with forward slashes otherwise comes out mixed.
@@ -45,7 +48,7 @@ pub fn inside(root: &Path, path: &Path) -> Result<PathBuf> {
 
 /// A relative place inside the comics folder ("DC/Batman/Batman 001.cbz"), refusing `..` and the like.
 pub fn rel_ok(rel: &str) -> Result<()> {
-    if rel.is_empty() || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || rel.contains('\\') || rel.contains(':') {
+    if rel.is_empty() || rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") || rel.contains('\\') || (cfg!(windows) && rel.contains(':')) {
         bail!("Refusing an odd place: {rel}");
     }
     Ok(())
@@ -63,11 +66,16 @@ pub fn reserved(name: &str) -> bool {
 }
 
 /// Longest whole path Explorer and most programs cope with.
+#[cfg(not(target_os = "macos"))]
 pub const LONGEST_PATH: usize = 259;
+/// Longest whole path macOS takes, less the few letters a name has while it's being written.
+#[cfg(target_os = "macos")]
+pub const LONGEST_PATH: usize = 1000;
 
 /// What's wrong with a file name for Windows, and a name the copy could be given instead (the
 /// original keeps its own). `room` is how many characters the name can take before the whole path
 /// is too long.
+#[cfg(not(target_os = "macos"))]
 pub fn bad_name(name: &str, room: usize) -> Option<(&'static str, String)> {
     let path = Path::new(name);
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -95,6 +103,28 @@ pub fn bad_name(name: &str, room: usize) -> Option<(&'static str, String)> {
         fixed = fixed.chars().take(keep).collect::<String>().trim_end_matches(['.', ' ']).to_string();
     }
     why.map(|w| (w, format!("{fixed}{ext}")))
+}
+
+/// What's wrong with a file name for macOS, and a name the copy could be given instead. Almost
+/// anything goes there; lengths are counted in bytes, so an accented letter takes two or more.
+#[cfg(target_os = "macos")]
+pub fn bad_name(name: &str, room: usize) -> Option<(&'static str, String)> {
+    // A name has 255, and needs ten while the book is being written (`part_path`).
+    let room = room.min(245);
+    let path = Path::new(name);
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut fixed: String = stem.chars().map(|c| if c < ' ' || "\\:".contains(c) { ' ' } else { c }).collect();
+    let mut why = (fixed != stem).then_some("has characters that can't be used");
+    if fixed.len() + ext.len() > room {
+        why = why.or(Some("is too long"));
+        let keep = room.saturating_sub(ext.len()).max(8);
+        while fixed.len() > keep {
+            fixed.pop();
+        }
+    }
+    let fixed = fixed.trim();
+    why.map(|w| (w, format!("{}{ext}", if fixed.is_empty() { "Book" } else { fixed })))
 }
 
 /// Write a new file at `dest` with `write` (which fills the path it's given), then make sure of it
@@ -151,6 +181,20 @@ pub fn rename_new(from: &Path, to: &Path) -> Result<()> {
             .with_context(|| format!("Couldn't move {}", from.display()))?;
         Ok(())
     }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes());
+        // RENAME_EXCL: macOS itself refuses if the name is taken.
+        if unsafe { libc::renamex_np(c(from)?.as_ptr(), c(to)?.as_ptr(), libc::RENAME_EXCL) } == 0 {
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // Some drives (exFAT, network ones) don't know how; the look above has to do there.
+        if !matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+            return Err(e).with_context(|| format!("Couldn't move {}", from.display()));
+        }
+    }
     #[cfg(not(windows))]
     {
         std::fs::rename(from, to)?;
@@ -165,15 +209,15 @@ pub fn remove_if_empty(dir: &Path) -> bool {
 
 // ---------- the drive ----------
 
-/// The drive a path is on, as Windows knows it.
+/// The drive a path is on, as the system knows it.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Drive {
-    /// "H:"
+    /// "H:", or its name on a Mac: "Samsung_T5".
     pub letter: String,
-    /// "Samsung_T5"
+    /// "Samsung_T5" (nothing on a Mac)
     pub label: String,
-    /// Windows' number for the drive, the same whatever letter it gets.
+    /// A number for the drive, the same whatever letter or place it gets.
     pub serial: u32,
     pub free: u64,
 }
@@ -199,6 +243,7 @@ pub fn real(p: &Path) -> PathBuf {
 }
 
 /// The drive a path is really on ("H:\"), past any link on the way there.
+#[cfg(windows)]
 fn drive_root(path: &Path) -> Option<String> {
     let path = real(path);
     let s = path.to_string_lossy();
@@ -221,12 +266,55 @@ pub fn drive(path: &Path) -> Option<Drive> {
     Some(Drive { letter: root[..2].to_string(), label: String::from_utf16_lossy(&label[..end]), serial, free })
 }
 
-#[cfg(not(windows))]
+/// What macOS says about the drive a path is on. None for a drive that isn't there: its place under
+/// /Volumes goes with it, and what's left of the path is on the Mac's own drive.
+#[cfg(target_os = "macos")]
+fn mounted(path: &Path) -> Option<(libc::statfs, String)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = real(path);
+    let there = path.ancestors().find(|p| p.exists())?;
+    let name = std::ffi::CString::new(there.as_os_str().as_bytes()).ok()?;
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(name.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let at = unsafe { std::ffi::CStr::from_ptr(s.f_mntonname.as_ptr()) }.to_string_lossy().into_owned();
+    (at.starts_with("/Volumes/") || !path.starts_with("/Volumes")).then_some((s, at))
+}
+
+/// What a drive is called: its folder under /Volumes, which no two share ("Untitled 1"), or the
+/// name of the Mac's own ("Macintosh HD").
+#[cfg(target_os = "macos")]
+fn drive_name(at: &str) -> String {
+    let at = Path::new(at);
+    match at.file_name() {
+        Some(name) if at.starts_with("/Volumes") => name.to_string_lossy().into_owned(),
+        _ => crate::mac::volume(Path::new("/")).map_or_else(|| "This Mac".into(), |v| v.name),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn drive(path: &Path) -> Option<Drive> {
+    let (s, at) = mounted(path)?;
+    let v = crate::mac::volume(Path::new(&at));
+    // A network drive has no id of its own: its address does as well.
+    let id = v.as_ref().and_then(|v| v.uuid.clone()).unwrap_or_else(|| unsafe { std::ffi::CStr::from_ptr(s.f_mntfromname.as_ptr()) }.to_string_lossy().into_owned());
+    Some(Drive { letter: drive_name(&at), label: String::new(), serial: crc32fast::hash(id.as_bytes()), free: s.f_bavail * u64::from(s.f_bsize) })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn drive(_: &Path) -> Option<Drive> {
     None
 }
 
+/// The drive with this number, if it's plugged in under any name.
+#[cfg(target_os = "macos")]
+pub fn find_drive(serial: u32) -> Option<Drive> {
+    std::fs::read_dir("/Volumes").ok()?.flatten().filter_map(|e| drive(&e.path())).find(|d| d.serial == serial)
+}
+
 /// The drive with this number, if it's plugged in under any letter.
+#[cfg(not(target_os = "macos"))]
 pub fn find_drive(serial: u32) -> Option<Drive> {
     ('C'..='Z').filter_map(|l| drive(Path::new(&format!("{l}:\\")))).find(|d| d.serial == serial)
 }
@@ -258,13 +346,15 @@ pub struct Bin {
     pub used: u64,
     /// Why it can't take anything at all ("off", "none" for a drive without one).
     pub missing: Option<&'static str>,
+    /// It takes whatever the drive holds, as a Mac's Trash does.
+    pub endless: bool,
 }
 
 impl Bin {
     /// Whether `bytes` more fit without pushing anything out. An unknown size is taken as the
     /// smallest Windows would give it.
     pub fn fits(&self, bytes: u64) -> bool {
-        self.missing.is_none() && self.used + bytes <= self.capacity.unwrap_or(0)
+        self.missing.is_none() && (self.endless || self.used + bytes <= self.capacity.unwrap_or(0))
     }
 }
 
@@ -274,7 +364,7 @@ pub fn bin(path: &Path) -> Bin {
     use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeNameForVolumeMountPointW};
     use windows::Win32::UI::Shell::{SHQueryRecycleBinW, SHQUERYRBINFO};
     let root = drive_root(path).unwrap_or_default();
-    let mut out = Bin { letter: root.get(..2).unwrap_or("").to_string(), capacity: None, used: 0, missing: None };
+    let mut out = Bin { letter: root.get(..2).unwrap_or("").to_string(), capacity: None, used: 0, missing: None, endless: false };
     let h = HSTRING::from(&root);
     // Fixed drives have one; removable sticks, network drives and the like don't.
     const DRIVE_FIXED: u32 = 3;
@@ -312,9 +402,18 @@ pub fn bin(path: &Path) -> Bin {
     out
 }
 
-#[cfg(not(windows))]
+/// Files on a Mac stay on their own drive in the Trash, so there's always room. Network drives are
+/// taken to have none.
+#[cfg(target_os = "macos")]
+pub fn bin(path: &Path) -> Bin {
+    let on = mounted(path);
+    let local = on.as_ref().is_some_and(|(s, _)| s.f_flags & libc::MNT_LOCAL as u32 != 0);
+    Bin { letter: on.map(|(_, at)| drive_name(&at)).unwrap_or_default(), capacity: None, used: 0, missing: (!local).then_some("none"), endless: true }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn bin(_: &Path) -> Bin {
-    Bin { letter: String::new(), capacity: None, used: 0, missing: Some("none") }
+    Bin { letter: String::new(), capacity: None, used: 0, missing: Some("none"), endless: false }
 }
 
 /// Put one file or folder in the Recycle Bin, trying again a few times while another program
@@ -323,7 +422,11 @@ pub fn recycle(path: &Path) -> Result<()> {
     let mut last = None;
     for wait in [0u64, 400, 1200, 2500] {
         std::thread::sleep(std::time::Duration::from_millis(wait));
-        match trash::delete(path) {
+        #[cfg(target_os = "macos")]
+        let done = put_in_trash(path);
+        #[cfg(not(target_os = "macos"))]
+        let done = trash::delete(path);
+        match done {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
         }
@@ -331,7 +434,7 @@ pub fn recycle(path: &Path) -> Result<()> {
             return Ok(());
         }
     }
-    bail!("Couldn't put {} in the Recycle Bin ({}). Another program may have it open.", path.display(), last.map(|e| e.to_string()).unwrap_or_default())
+    bail!("Couldn't put {} in the {BIN} ({}). Another program may have it open.", path.display(), last.map(|e| e.to_string()).unwrap_or_default())
 }
 
 /// Bring files back from the Recycle Bin to where they were. Returns how many came back.
@@ -360,7 +463,84 @@ pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
     Ok(n)
 }
 
-#[cfg(not(windows))]
+/// Where what AionComics put in the Trash went, a line each: macOS keeps no list a program can read.
+#[cfg(target_os = "macos")]
+pub static TRASHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+#[derive(Serialize, serde::Deserialize)]
+struct Trashed {
+    from: PathBuf,
+    to: PathBuf,
+    /// How to know it's still the same thing there.
+    size: u64,
+    changed: i64,
+}
+
+#[cfg(target_os = "macos")]
+fn trashed_list() -> PathBuf {
+    TRASHED.get().cloned().unwrap_or_else(|| std::env::temp_dir().join(format!("aion-trashed-{}.json", std::process::id())))
+}
+
+#[cfg(target_os = "macos")]
+fn size_and_time(p: &Path) -> std::io::Result<(u64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(p).map(|m| (m.len(), m.mtime()))
+}
+
+#[cfg(target_os = "macos")]
+fn put_in_trash(path: &Path) -> Result<()> {
+    use std::io::Write;
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let (size, changed) = size_and_time(path)?;
+    let from = real(path);
+    let to = crate::mac::trash(path)?;
+    // It's in the Trash whether or not this can be written down; only putting it back needs it.
+    let _one = WRITING.lock().unwrap();
+    let list = trashed_list();
+    if std::fs::metadata(&list).is_ok_and(|m| m.len() > 4 << 20) {
+        let old = std::fs::read_to_string(&list).unwrap_or_default();
+        let lines: Vec<&str> = old.lines().collect();
+        let _ = std::fs::write(&list, lines[lines.len() / 2..].join("\n") + "\n");
+    }
+    if let Ok(line) = serde_json::to_string(&Trashed { from, to, size, changed })
+        && let Ok(mut f) = std::fs::File::options().create(true).append(true).open(&list)
+    {
+        let _ = writeln!(f, "{line}");
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn unrecycle(paths: &[PathBuf]) -> Result<usize> {
+    let list = std::fs::read_to_string(trashed_list()).unwrap_or_default();
+    let list: Vec<Trashed> = list.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let mut n = 0;
+    for path in paths {
+        // Something new at the old place stays: nothing is overwritten.
+        if path.exists() {
+            continue;
+        }
+        let from = real(path);
+        // The newest, if the same place was thrown away more than once.
+        for t in list.iter().rev().filter(|t| t.from == from) {
+            match size_and_time(&t.to) {
+                Ok(now) if now == (t.size, t.changed) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => bail!("macOS didn't let AionComics into the Trash. Drag it back out yourself and the book returns"),
+                _ => continue,
+            }
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            rename_new(&t.to, path)?;
+            n += 1;
+            break;
+        }
+    }
+    Ok(n)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn unrecycle(_: &[PathBuf]) -> Result<usize> {
     bail!("Not on this system")
 }
@@ -368,7 +548,10 @@ pub fn unrecycle(_: &[PathBuf]) -> Result<usize> {
 // ---------- staying awake ----------
 
 /// Keeps the PC from sleeping while it's held (a sleeping PC drops a USB drive mid-copy).
-pub struct Awake;
+pub struct Awake {
+    #[cfg(target_os = "macos")]
+    _activity: crate::mac::Activity,
+}
 
 impl Awake {
     pub fn hold() -> Awake {
@@ -377,7 +560,10 @@ impl Awake {
             use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
             SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
         }
-        Awake
+        Awake {
+            #[cfg(target_os = "macos")]
+            _activity: crate::mac::Activity::begin("Working on comics"),
+        }
     }
 }
 
@@ -433,6 +619,54 @@ pub fn fingerprint(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn names_macos_wont_take() {
+        assert!(bad_name("What? CON.cbz", 900).is_none());
+        assert_eq!(bad_name("Batman: Year One.cbz", 900).unwrap().1, "Batman  Year One.cbz");
+        let (why, fixed) = bad_name(&format!("{}.cbz", "é".repeat(200)), 900).unwrap();
+        assert_eq!(why, "is too long");
+        assert!(fixed.len() <= 245 && fixed.ends_with("é.cbz"), "{fixed}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn trash_and_back() {
+        // Beside the project: the Trash is per drive, and temporary folders are cleaned up around it.
+        let base = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let book = base.path().join("Saga/Saga 001.cbz");
+        std::fs::create_dir_all(book.parent().unwrap()).unwrap();
+        std::fs::write(&book, "pages").unwrap();
+        assert!(bin(&book).fits(u64::MAX / 2));
+        recycle(&book).unwrap();
+        assert!(!book.exists());
+        std::fs::remove_dir(book.parent().unwrap()).unwrap();
+        assert_eq!(unrecycle(std::slice::from_ref(&book)).unwrap(), 1);
+        assert_eq!(std::fs::read(&book).unwrap(), b"pages");
+        assert_eq!(unrecycle(std::slice::from_ref(&book)).unwrap(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_drive_that_is_gone_is_not_the_macs_own() {
+        assert!(drive(Path::new("/Volumes/Not plugged in/Comics")).is_none());
+        let own = drive(Path::new("/")).unwrap();
+        assert!(own.free > 0 && find_drive(own.serial).is_some_and(|d| d.letter == own.letter));
+    }
+
+    #[test]
+    fn nothing_is_renamed_over() {
+        let base = tempfile::tempdir().unwrap();
+        let (a, b, c) = (base.path().join("a"), base.path().join("b"), base.path().join("c"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        assert!(rename_new(&a, &b).is_err());
+        assert_eq!(std::fs::read(&b).unwrap(), b"b");
+        rename_new(&a, &c).unwrap();
+        assert!(!a.exists() && c.exists());
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn names_windows_wont_take() {
         assert!(bad_name("Saga 001.cbz", 200).is_none());
