@@ -29,7 +29,9 @@
 </script>
 
 {#if frame.shape === "round"}
-  <div class="window-line" class:reading={reader.id !== null} aria-hidden="true"></div>
+  <div class="window-line" class:reading={reader.id !== null} aria-hidden="true">
+    <i class="top"></i><i class="bottom"></i><i class="left"></i><i class="right"></i>
+  </div>
 {:else if frame.shape === "full"}
   <!-- Fades for a book opening or closing, and is simply there for the window changing. -->
   {#if reader.id === null}
@@ -45,13 +47,62 @@
     inset: 0;
     z-index: calc(var(--z-top) + 5);
     pointer-events: none;
-    /* As round and as wide as the app's own line, which covers it. A shadow, as a border can't be a
-       fraction of a pixel wide. */
-    box-shadow: inset 0 0 0 1.6px rgb(255 255 255 / 0.42);
-    border-radius: 34px;
+    --line: inset 0 0 0 1.6px rgb(255 255 255 / 0.42);
   }
   :global(:root[data-theme="light"]) .window-line:not(.reading) {
-    box-shadow: inset 0 0 0 2.6px #fff;
+    --line: inset 0 0 0 2.6px #fff;
+  }
+  /* In strips, like the light below, each showing its part of the whole line. */
+  .window-line i {
+    overflow: hidden;
+  }
+  .window-line i::before {
+    content: "";
+    position: absolute;
+    width: 100vw;
+    height: 100vh;
+    /* As round and as wide as the app's own line, which covers it. A shadow, as a border can't be a
+       fraction of a pixel wide. */
+    box-shadow: var(--line);
+    border-radius: 34px;
+  }
+  .window-line :is(.top, .bottom) {
+    left: 0;
+    right: 0;
+    height: 34px;
+  }
+  .window-line :is(.left, .right) {
+    top: 34px;
+    bottom: 34px;
+    width: 3px;
+  }
+  .window-line .top {
+    top: 0;
+  }
+  .window-line .bottom {
+    bottom: 0;
+  }
+  .window-line .left {
+    left: 0;
+  }
+  .window-line .right {
+    right: 0;
+  }
+  .window-line .top::before {
+    top: 0;
+    left: 0;
+  }
+  .window-line .bottom::before {
+    bottom: 0;
+    left: 0;
+  }
+  .window-line .left::before {
+    top: -34px;
+    left: 0;
+  }
+  .window-line .right::before {
+    top: -34px;
+    right: 0;
   }
   .window-edge {
     --w: 1.6px;
@@ -89,13 +140,13 @@
   i {
     position: absolute;
   }
-  .top,
-  .bottom {
+  .window-edge .top,
+  .window-edge .bottom {
     left: 0;
     right: 0;
     height: 60px;
   }
-  .top {
+  .window-edge .top {
     top: 0;
     background:
       linear-gradient(90deg, var(--top)) top / 100% var(--w) no-repeat,
@@ -103,7 +154,7 @@
       linear-gradient(var(--shade));
     clip-path: polygon(0 0, 100% 0, calc(100% - 60px) 100%, 60px 100%);
   }
-  .bottom {
+  .window-edge .bottom {
     bottom: 0;
     background:
       linear-gradient(90deg, var(--bottom)) bottom / 100% var(--w) no-repeat,
@@ -111,15 +162,15 @@
       linear-gradient(0deg, var(--shade));
     clip-path: polygon(60px 0, calc(100% - 60px) 0, 100% 100%, 0 100%);
   }
-  .left,
-  .right {
+  .window-edge .left,
+  .window-edge .right {
     top: 0;
     bottom: 0;
     width: 60px;
     /* Most of the light is along the top and bottom. */
     mask: linear-gradient(#000 10px, var(--dim) 58px, var(--dim) calc(100% - 58px), #000 calc(100% - 10px));
   }
-  .left {
+  .window-edge .left {
     left: 0;
     background:
       linear-gradient(var(--top)) left / var(--w) 100% no-repeat,
@@ -127,7 +178,7 @@
       linear-gradient(90deg, var(--shade));
     clip-path: polygon(0 0, 100% 60px, 100% calc(100% - 60px), 0 100%);
   }
-  .right {
+  .window-edge .right {
     right: 0;
     background:
       linear-gradient(var(--top)) right / var(--w) 100% no-repeat,

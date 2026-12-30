@@ -10,6 +10,7 @@
   import { Regroup } from "$lib/regroup";
   import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { beneath } from "$lib/components/SidePanel.svelte";
   import Stars from "$lib/components/Stars.svelte";
 
   let {
@@ -190,6 +191,12 @@
     if (body && below !== full()) document.documentElement.style.setProperty("--below", `${(below = full())}px`);
   });
   $effect(() => () => document.documentElement.style.removeProperty("--below"));
+
+  // Its shadow falls under the side panel.
+  $effect(() => {
+    untrack(() => beneath.count++);
+    return () => void beneath.count--;
+  });
 
   // Unfolding, another book, and covers and portraits as they come are each one movement (see
   // regroup.ts). Resizing the window isn't.

@@ -25,6 +25,9 @@
     }
   }
 
+  /** How many things on the page reach in under the panel, whose glass then lets them show through. */
+  export const beneath = $state({ count: 0 });
+
   /** The row comics are being dragged over ("series:12", "collection:3"), set by the drop zone. */
   export const dropOn = $state({ key: null as string | null });
 
@@ -147,7 +150,7 @@
 </script>
 
 <!-- Always there, slid away when hidden, so it can glide in and out. -->
-<aside class:open={side.open} inert={!side.open} aria-label="Library">
+<aside class:open={side.open} class:glass={viewport.narrow || beneath.count > 0} inert={!side.open} aria-label="Library">
   <!-- The panel's top is the window's top: where the app's name sits, and where it's dragged from. -->
   <div class="top" data-tauri-drag-region>
     <button class="ico" title="Hide the side panel (Ctrl+B)" aria-label="Hide the side panel" onclick={toggleSide}>
@@ -300,7 +303,6 @@
 </aside>
 
 <style>
-  /* Glass over the page, like the top bar once you scroll: the cover's color runs on underneath. */
   aside {
     position: fixed;
     top: 0;
@@ -321,10 +323,15 @@
   aside.open {
     transform: none;
     visibility: visible;
-    backdrop-filter: blur(28px);
     transition:
       transform var(--slow) var(--ease),
       visibility 0s;
+  }
+  /* Glass over the page on a phone, or over the shadow of a book's details. Else there's nothing
+     underneath to blur, and blurring that anyway is most of the work of a scroll on a PC without
+     graphics help. */
+  aside.open.glass {
+    backdrop-filter: blur(28px);
   }
   .top {
     flex: none;
