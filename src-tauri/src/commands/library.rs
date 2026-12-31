@@ -332,7 +332,7 @@ pub(crate) fn rate_series(state: State<Shared>, id: i64, stars: Option<i64>) -> 
     ratings::series_stars(&conn, id).map_err(err)
 }
 
-/// Series you haven't started, by the people behind books you rated highly (see ratings.rs).
+/// Series you haven't started, picked from what you read and rated (see ratings.rs).
 #[tauri::command(async)]
 pub(crate) fn suggestions(state: State<Shared>, tz_minutes: i64) -> CmdResult<Vec<ratings::Suggestion>> {
     let day = (scan::now() + tz_minutes * 60).div_euclid(86_400);

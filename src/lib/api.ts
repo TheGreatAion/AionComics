@@ -323,15 +323,18 @@ export interface Favorite {
   rated: number;
 }
 
-/** A series on your shelves you haven't started, by someone behind a book you rated highly. */
+/** A series on your shelves you haven't started, picked from what you read and rated. */
 export interface Suggestion {
   seriesId: number;
   name: string;
   books: number;
   isManga: boolean;
   covers: number[];
+  /** The writer, artist or character it shares with `because`, a series you read or loved. */
   who: string;
   because: string;
+  character: boolean;
+  loved: boolean;
 }
 
 /** What each number of stars means. */

@@ -24,8 +24,11 @@
   import { laidOut } from "$lib/flight";
 
   let data = $state.raw<Home | null>(null);
-  // From your shelves: series you haven't started, by the people behind books you rated highly.
+  // From your shelves: series you haven't started, picked from what you read and rated.
   let shelves = $state.raw<Suggestion[]>([]);
+  // Beside why: a star for a series you rated, an open book for one you read.
+  const STAR = "M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z";
+  const OPEN_BOOK = "M11.2 6.2C9 4.7 6 4.2 2.8 4.4v13.4c3.2-.2 6.2.3 8.4 1.8zM12.8 6.2c2.2-1.5 5.2-2 8.4-1.8v13.4c-3.2-.2-6.2.3-8.4 1.8z";
 
   $effect(() => {
     const version = lib.version;
@@ -537,11 +540,11 @@
     {/if}
 
     {#if shelves.length}
-      <!-- Series waiting on your shelves, by the people behind books you rated highly. Each says why. -->
+      <!-- Series waiting on your shelves, picked from what you read and rated. Each says why. -->
       <section class="library shelves" aria-label="From your shelves">
         <div class="shelf-h">
           <h2>From your shelves</h2>
-          <span class="fine">Not started yet, by the people behind books you rated highly</span>
+          <span class="fine">Not started yet, picked from what you have read and rated</span>
         </div>
         <div class="cols">
           {#each shelves as s (s.seriesId)}
@@ -554,8 +557,8 @@
                   {#each s.covers as id (id)}<Cover {id} width={Math.round(fanH * 0.65)} pages={null} />{/each}
                 </div>
                 <div class="why">
-                  <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z" /></svg>
-                  <span>{s.who} · you loved {s.because}</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d={s.loved ? STAR : OPEN_BOOK} /></svg>
+                  <span>{s.character ? "More " : ""}{s.who} · you {s.loved ? "loved" : "read"} {printed(s.because)}</span>
                 </div>
               </button>
               <div class="shelf-tools">

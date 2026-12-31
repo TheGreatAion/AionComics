@@ -134,7 +134,7 @@ The rising-line button in the top bar shows what your reading adds up to: pages 
 
 Give a book one to five stars on the card at the end of it, or press 1 to 5 while reading. The same number again takes the rating away. A series page shows the average of its books, and you can rate the series itself too.
 
-Home's *From your shelves* suggests series you own and haven't started, by the people behind books you rated highly, and says why. Put one on Want to read with +, or press × to stop suggesting it.
+Home's *From your shelves* suggests series you own and haven't started, by the people or about the characters in what you've read and rated, and says why. Put one on Want to read with +, or press × to stop suggesting it.
 
 </details>
 
