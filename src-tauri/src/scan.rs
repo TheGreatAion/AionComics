@@ -61,7 +61,7 @@ const HIGHEST_BOOK: &str = "comics_high";
 const HIGHEST_SERIES: &str = "series_high";
 
 /// Folders that are never comics, wherever they turn up: hidden ones, and Windows' own on a drive.
-fn not_comics(name: &str) -> bool {
+pub(crate) fn not_comics(name: &str) -> bool {
     name.starts_with('.') || ["$RECYCLE.BIN", "RECYCLER", "System Volume Information"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
@@ -548,15 +548,41 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
         let active: HashSet<_> = existing_comics.values().filter(|book| !ignored.contains(&book.id)).map(|book| book.series_id).collect();
         existing_series.retain(|_, (id, ..)| active.contains(id));
     }
-    // A change of layout may give the same series a different folder. Keep
+    // A book that's disappeared, and one that's appeared with its name and size, or for a big
+    // file its size and date, is the same book moved or renamed: it keeps its place, details and
+    // number. Only when exactly one could be it.
+    const BIG_ENOUGH: i64 = 1 << 20;
+    let here: HashSet<&str> = found.iter().map(|f| f.rel.as_str()).collect();
+    let mut by_name: HashMap<(String, i64), Option<i64>> = HashMap::new();
+    let mut by_date: HashMap<(i64, i64), Option<i64>> = HashMap::new();
+    for (rel, ec) in &existing_comics {
+        if here.contains(rel.as_str()) || ignored.contains(&ec.id) {
+            continue;
+        }
+        let (size, mtime) = (ec.size.unwrap_or(0), ec.mtime.unwrap_or(0));
+        by_name.entry((ec.file_name.clone(), size)).and_modify(|v| *v = None).or_insert(Some(ec.id));
+        if size >= BIG_ENOUGH {
+            by_date.entry((size, mtime)).and_modify(|v| *v = None).or_insert(Some(ec.id));
+        }
+    }
+    let moved = |f: &Found| {
+        by_name
+            .get(&(f.file_name.clone(), f.size))
+            .copied()
+            .flatten()
+            .or_else(|| by_date.get(&(f.size, f.mtime)).copied().flatten())
+    };
+    // A renamed folder, or a change of layout, may give the same series a different folder. Keep
     // its ID only for a one-to-one mapping, never guess across splits/merges.
-    if rules.is_some() && !new_root {
+    if !new_root {
+        let series_of: HashMap<i64, i64> = existing_comics.values().map(|c| (c.id, c.series_id)).collect();
         let mut destinations = HashMap::<i64, HashSet<&str>>::new();
         let mut origins = HashMap::<&str, HashSet<i64>>::new();
         for f in &found {
-            if let Some(old) = existing_comics.get(&f.rel) {
-                destinations.entry(old.series_id).or_default().insert(&f.series_rel);
-                origins.entry(&f.series_rel).or_default().insert(old.series_id);
+            let old = existing_comics.get(&f.rel).map(|c| c.series_id).or_else(|| moved(f).map(|id| series_of[&id]));
+            if let Some(old) = old {
+                destinations.entry(old).or_default().insert(&f.series_rel);
+                origins.entry(&f.series_rel).or_default().insert(old);
             }
         }
         let keys: HashMap<_,_> = existing_series.iter().map(|(path,(id,..))| (*id,path.clone())).collect();
@@ -598,24 +624,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
         let mut update_progress = tx.prepare(
             "UPDATE comics SET current_page=?2, read=?3, last_read_at=?4 WHERE id=?1",
         )?;
-        // A book that's disappeared, and one that's appeared with its name and size, or for a big
-        // file its size and date, is the same book moved or renamed: it keeps its place, details and
-        // number. Only when exactly one could be it.
         let mut move_book = tx.prepare("UPDATE comics SET rel_path=?2 WHERE id=?1")?;
-        const BIG_ENOUGH: i64 = 1 << 20;
-        let here: HashSet<&str> = found.iter().map(|f| f.rel.as_str()).collect();
-        let mut by_name: HashMap<(String, i64), Option<i64>> = HashMap::new();
-        let mut by_date: HashMap<(i64, i64), Option<i64>> = HashMap::new();
-        for (rel, ec) in &existing_comics {
-            if here.contains(rel.as_str()) || ignored.contains(&ec.id) {
-                continue;
-            }
-            let (size, mtime) = (ec.size.unwrap_or(0), ec.mtime.unwrap_or(0));
-            by_name.entry((ec.file_name.clone(), size)).and_modify(|v| *v = None).or_insert(Some(ec.id));
-            if size >= BIG_ENOUGH {
-                by_date.entry((size, mtime)).and_modify(|v| *v = None).or_insert(Some(ec.id));
-            }
-        }
         let mut claimed: HashSet<i64> = HashSet::new();
         // Missing books, by size, for a file that turns up to be known again (see missing.rs).
         let missing = crate::missing::candidates(&tx)?;
@@ -704,12 +713,7 @@ pub fn scan_with(conn: &mut Connection, root: &Path, layout: Layout, rules: Opti
                     sort_dirty = true;
                     structure_dirty = true;
                 }
-                None if let Some(id) = by_name
-                    .get(&(f.file_name.clone(), f.size))
-                    .copied()
-                    .flatten()
-                    .or_else(|| by_date.get(&(f.size, f.mtime)).copied().flatten())
-                    .filter(|id| claimed.insert(*id)) =>
+                None if let Some(id) = moved(f).filter(|id| claimed.insert(*id)) =>
                 {
                     seen_ids.insert(id);
                     sort_dirty = true;
@@ -1383,6 +1387,37 @@ mod found_by_hunting {
         assert_eq!(count(&conn, "SELECT current_page FROM comics WHERE file_name='Better Name.cbz'"), 9);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM series WHERE rel_path='DC/Saga'"), 0);
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM comics"), 4);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_renamed_folder_is_the_same_series_under_its_new_name() {
+        let (base, root, mut conn) = fresh("renamed-series");
+        for i in 1..4 {
+            put(&root, &format!("Marvel/Masterworks - Thor/Thor v0{i}.cbz"), 100 + i);
+            put(&root, &format!("Marvel/Hulk/Hulk v0{i}.cbz"), 200 + i);
+        }
+        scan(&mut conn, &root).unwrap();
+        let id = |c: &Connection, name: &str| -> i64 { c.query_row("SELECT id FROM series WHERE name=?1", [name], |r| r.get(0)).unwrap() };
+        let (thor, hulk) = (id(&conn, "Masterworks - Thor"), id(&conn, "Hulk"));
+        conn.execute("INSERT INTO want_series(series_id, at) VALUES(?1, 5)", [thor]).unwrap();
+        conn.execute("UPDATE series SET reading='manga' WHERE id=?1", [thor]).unwrap();
+
+        std::fs::rename(root.join("Marvel/Masterworks - Thor"), root.join("Marvel/Thor - Masterworks")).unwrap();
+        scan(&mut conn, &root).unwrap();
+        assert_eq!(id(&conn, "Thor - Masterworks"), thor);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM series"), 2);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM series WHERE reading='manga'"), 1);
+        assert_eq!(count(&conn, "SELECT series_id FROM want_series"), thor);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM missing_series"), 0);
+
+        // Split over two folders: neither is taken for the old one.
+        std::fs::create_dir_all(root.join("Marvel/Hulk B")).unwrap();
+        std::fs::rename(root.join("Marvel/Hulk"), root.join("Marvel/Hulk A")).unwrap();
+        std::fs::rename(root.join("Marvel/Hulk A/Hulk v03.cbz"), root.join("Marvel/Hulk B/Hulk v03.cbz")).unwrap();
+        scan(&mut conn, &root).unwrap();
+        assert!(id(&conn, "Hulk A") != hulk && id(&conn, "Hulk B") != hulk);
+        assert_eq!(count(&conn, "SELECT COUNT(*) FROM comics"), 6);
         let _ = std::fs::remove_dir_all(&base);
     }
 

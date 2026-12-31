@@ -142,6 +142,8 @@ pub struct AppState {
     /// Changes seen in the comics folder, rescanned once they settle.
     changes: Arc<intake::Changes>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// The folder names the last scan went by (see `intake::names_stamp`).
+    names: Mutex<Option<u64>>,
     /// A ComicInfo.xml pass is running.
     reading_info: AtomicBool,
     /// When a page was last served (ms since the epoch): background passes over the drive wait
@@ -515,6 +517,31 @@ fn watch_library(state: &Shared) {
     *state.watcher.lock().unwrap() = watcher;
 }
 
+/// Windows can drop a folder's notices, or stop sending them, without a word. So coming back to the
+/// window looks at the folder names too: when they aren't what the last scan went by, the library is
+/// scanned and the folder watched afresh.
+fn check_names(state: &Shared) {
+    let quiet = |s: &Shared| !s.changes.pending() && !s.scanning.load(Ordering::SeqCst) && !s.jobs.busy.load(Ordering::SeqCst);
+    if !quiet(state) {
+        return;
+    }
+    let state = state.clone();
+    std::thread::spawn(move || {
+        // One look at a time, on a drive that may be waking up.
+        let Ok(names) = state.names.try_lock() else { return };
+        let Some(before) = *names else { return };
+        if !Options::load(&state.read()).watch_folder {
+            return;
+        }
+        let Some(now) = state.root().and_then(|root| intake::names_stamp(&root)) else { return };
+        drop(names);
+        if now != before && quiet(&state) {
+            watch_library(&state);
+            state.changes.touch();
+        }
+    });
+}
+
 /// Make the prints (see `print`) that pages will ask for and don't have one yet, a cover at a time,
 /// giving way to reading and to a rescan.
 /// Make the covers of these books that haven't been made yet, one at a time: paused while you're
@@ -601,7 +628,10 @@ fn start_scan(app: &AppHandle, state: &Shared) {
     std::thread::spawn(move || {
         // Separate connection so browsing stays responsive during a scan.
         let result = db::open(&state.db_path).and_then(|mut c| {
+            // Read before the scan, so a rename during it still counts as one.
+            let names = intake::names_stamp(&root);
             let stats = scan::scan(&mut c, &root)?;
+            *state.names.lock().unwrap() = names;
             db::set_setting(&c, "last_scan", &serde_json::to_string(&stats)?)?;
             Ok((stats, c))
         });
@@ -1078,6 +1108,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         metron: metron::Client::new(&cache_dir),
         changes: intake::Changes::new(),
         watcher: Mutex::new(None),
+        names: Mutex::new(None),
         reading_info: AtomicBool::new(false),
         last_page: std::sync::atomic::AtomicI64::new(0),
         open_request: Mutex::new(comic_arg(std::env::args())),
@@ -1175,6 +1206,11 @@ pub fn run() {
             tauri::WindowEvent::Focused(false) => {
                 if let Some(state) = w.try_state::<Shared>() {
                     window::save(&state.data_dir);
+                }
+            }
+            tauri::WindowEvent::Focused(true) => {
+                if let Some(state) = w.try_state::<Shared>() {
+                    check_names(&state);
                 }
             }
             _ => {}
@@ -1593,6 +1629,29 @@ mod adding {
 mod real_library {
     //! Run against a real library: `AION_TEST_ROOT=H:\Comics cargo test --lib real -- --ignored --nocapture`
     use super::*;
+
+    /// Scans a copy of a real library's database (`AION_TEST_DB`) again: no book may be lost, and a
+    /// renamed folder's series keeps its number.
+    #[test]
+    #[ignore]
+    fn real_rescan_follows_renames() {
+        let root = PathBuf::from(std::env::var("AION_TEST_ROOT").expect("AION_TEST_ROOT"));
+        let mut conn = db::open(Path::new(&std::env::var("AION_TEST_DB").expect("AION_TEST_DB: a copy"))).unwrap();
+        let names = |c: &Connection| -> HashMap<i64, String> {
+            c.prepare("SELECT id, name FROM series").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+        };
+        let before = names(&conn);
+        let stats = scan::scan(&mut conn, &root).unwrap();
+        println!("{} books, {} added, {} removed, {:.1}s", stats.comics, stats.added, stats.removed, stats.seconds);
+        for (id, name) in names(&conn) {
+            match before.get(&id) {
+                Some(old) if *old != name => println!("  {id}: {old} -> {name}"),
+                None => println!("  {id}: new, {name}"),
+                _ => {}
+            }
+        }
+        assert_eq!(stats.removed, 0);
+    }
 
     #[test]
     #[ignore]

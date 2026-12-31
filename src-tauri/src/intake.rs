@@ -40,6 +40,10 @@ impl Changes {
         let t = self.0.load(Ordering::SeqCst);
         t > 0 && now_ms() - t >= quiet_ms && self.0.compare_exchange(t, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
+    /// Changes seen and not yet looked into.
+    pub fn pending(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
     /// Forget the changes so far, for a scan that's about to find them. True when there were any.
     pub fn take(&self) -> bool {
         self.0.swap(0, Ordering::SeqCst) > 0
@@ -71,6 +75,31 @@ pub fn watch(root: &Path, changes: Arc<Changes>) -> Result<notify::RecommendedWa
     })?;
     w.watch(root, RecursiveMode::Recursive)?;
     Ok(w)
+}
+
+/// The names in the comics folder and in the folders at its top, as one number: a series folder
+/// added, renamed or deleted changes it. Only names are read, so it's quick on a big library. `None`
+/// when they can't all be read (the drive's away).
+pub fn names_stamp(root: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    fn add(dir: &Path, deeper: bool, stamp: &mut u64) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            if crate::scan::not_comics(&e.file_name().to_string_lossy()) {
+                continue;
+            }
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            e.path().hash(&mut h);
+            // The order names are listed in doesn't matter.
+            *stamp = stamp.wrapping_add(h.finish());
+            if deeper && e.file_type()?.is_dir() {
+                add(&e.path(), false, stamp)?;
+            }
+        }
+        Ok(())
+    }
+    let mut stamp = 0;
+    add(root, true, &mut stamp).ok().map(|_| stamp)
 }
 
 // ---------- dropping files in ----------
@@ -1327,6 +1356,23 @@ mod tests {
         assert!(changes.settled(100), "one that comes later does");
         drop(_w);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_renamed_series_folder_changes_the_names() {
+        let root = std::env::temp_dir().join(format!("aion-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Marvel/Old name")).unwrap();
+        std::fs::create_dir_all(root.join("$RECYCLE.BIN")).unwrap();
+        let before = names_stamp(&root).unwrap();
+        std::fs::write(root.join("$RECYCLE.BIN/x.cbz"), b"x").unwrap();
+        assert_eq!(names_stamp(&root), Some(before));
+        std::fs::rename(root.join("Marvel/Old name"), root.join("Marvel/New name")).unwrap();
+        assert_ne!(names_stamp(&root), Some(before));
+        std::fs::rename(root.join("Marvel/New name"), root.join("Marvel/Old name")).unwrap();
+        assert_eq!(names_stamp(&root), Some(before));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(names_stamp(&root), None, "a drive that's away isn't a change");
     }
 
     #[test]
