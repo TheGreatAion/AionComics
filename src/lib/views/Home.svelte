@@ -1007,39 +1007,46 @@
     color: var(--text-3);
   }
   .shelves .col {
-    padding-bottom: 62px;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0;
   }
-  /* Why it's here, along the panel's foot. */
+  /* Why it's here, along the panel's foot, as tall as its words need. Panels in a row match the
+     tallest. */
   .why {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    position: relative;
     z-index: 2;
+    flex: 1 0 auto;
     display: flex;
     align-items: center;
     gap: 7px;
+    min-height: 50px;
+    margin-top: 12px;
     padding: 9px 76px 9px 14px;
     background: var(--bg);
     box-shadow: 0 -1px 0 var(--line);
     color: var(--text-2);
     font-size: 12px;
+    line-height: 1.35;
     text-align: left;
   }
-  .why {
-    min-height: 50px;
-    line-height: 1.35;
-  }
   .why span {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .why svg {
     flex: none;
     fill: currentColor;
+  }
+  /* In a narrow panel the words take the whole width, with the buttons on a line below them. */
+  @container (max-width: 235px) {
+    .why {
+      align-items: flex-start;
+      padding: 9px 12px 40px;
+    }
+    .why svg {
+      margin-top: 2px;
+    }
   }
   /* Want to read and Not interested, at the end of the panel's foot. */
   .shelf-tools {
