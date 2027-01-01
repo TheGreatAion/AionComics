@@ -142,6 +142,41 @@ for (const [w, h] of [[2560, 1440], [1920, 1080], [1400, 900], [1100, 700], [960
   ok(`fits at ${w} × ${h}`, !bad, bad);
   await c.shot(`S ${w}x${h}`);
 }
+// More artists than the line holds: as many as fit, how many more, and everyone on pointing at them.
+const SIXTEEN = ["Alec Stevens", "Bryan Talbot", "Dick Giordano", "Duncan Eagleson", "Gary Amaro", "Jill Thompson", "John Watkiss", "Kent Williams", "Mark Buckingham", "Michael Zulli", "Mike Deodato, Jr.", "P. Craig Russell", "Shea Anton Pensa", "Steve Leialoha", "Tony Harris", "Vincent Locke"];
+await inv("edit_comic_meta", { id: saga.id, changes: { penciller: SIXTEEN.join("\n") } });
+await c.size(1400, 900);
+await c.reload();
+await until(() => q(`!!document.querySelector(".hero .credits .more")`), 15000);
+const line = () => q(`(() => { const b = document.querySelector(".hero .credits button"), s = b.querySelector(".some"); return { names: s.textContent.split(", "), more: +b.querySelector(".more").textContent.slice(1), cut: s.scrollWidth > s.clientWidth, over: b.getBoundingClientRect().right - document.querySelector(".hero .marks").getBoundingClientRect().right }; })()`);
+const list = () => q(`[...document.querySelectorAll(".hero .credits li")].map((e) => e.textContent)`);
+for (const [w, h] of [[2560, 1440], [1400, 900], [1100, 800], [1100, 700], [700, 1000], [390, 844]]) {
+  await c.size(w, h);
+  await wait(900);
+  // A short panel lets the credits go.
+  if (await q(`getComputedStyle(document.querySelector(".hero .credits")).display === "none"`)) { console.log(`  --   no credits at ${w} × ${h}`); continue; }
+  const l = await line();
+  ok(`names whole, and the rest counted, at ${w} × ${h}`, l.names.length >= 1 && l.names.length + l.more === 16 && !l.cut && l.over <= 1, JSON.stringify(l));
+  const bad = await fits();
+  ok(`  and the panel still fits`, !bad, bad);
+  const at = await q(`(() => { const r = document.querySelector(".hero .credits button").getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`);
+  await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at[0], y: at[1] });
+  await until(async () => (await list()).length, 3000);
+  await wait(300);
+  ok("  pointing at them lists everyone", (await list()).join("|") === SIXTEEN.join("|"));
+  const off = await q(`(() => { const r = document.querySelector(".hero .credits section").getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || r.bottom > innerHeight && document.documentElement.scrollHeight <= innerHeight; })()`);
+  ok("  all of it on screen", !off);
+  await c.shot(`N ${w}x${h}`);
+  await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 3, y: 3 });
+  ok("  and it goes away again", await until(async () => !(await list()).length, 3000));
+}
+await c.size(1400, 900);
+await q(`document.querySelector(".hero .credits button").focus(); 1`);
+const press = async (k, code) => { for (const type of ["keyDown", "keyUp"]) await c.send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code, ...(k === "Enter" && type === "keyDown" ? { text: "\r" } : {}) }); };
+await press("Enter", 13);
+ok("the keyboard opens it", await until(async () => (await list()).length === 16, 3000));
+await press("Escape", 27);
+ok("and Esc closes it", await until(async () => !(await list()).length, 3000));
 ok("no errors", c.errors.length === 0, c.errors.join(" / "));
 console.log(fails ? `${fails} failed` : "all passed");
 process.exit(0);

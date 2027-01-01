@@ -11,7 +11,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
-  import { ago, api, listText, printUrl, progressOf, remote, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
+  import { ago, api, printUrl, progressOf, remote, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
   import { readyLater } from "$lib/ready";
   import { dropSuggestion, lib, loadHome, loadSuggestions, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
@@ -25,6 +25,7 @@
   import ShopSign from "$lib/components/ShopSign.svelte";
   import { away } from "$lib/away.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
+  import Names from "$lib/components/Names.svelte";
   import { look, motionMs } from "$lib/look.svelte";
   import { printed } from "$lib/titles";
   import { drawFrame } from "$lib/ink";
@@ -92,16 +93,16 @@
   });
   // Who made each book, and how long the rest of it should take at the pace you've read it. The
   // books either side are asked about too, so flipping to one shows all of it at once.
-  type About = { credits: { role: string; names: string }[]; secsPerPage: number | null };
+  type About = { credits: { role: string; names: string[] }[]; secsPerPage: number | null };
   const about = new SvelteMap<number, About>();
   async function learn(c: ComicCard) {
     const [m, s] = await Promise.all([api.comicMeta(c.id), api.bookStats(c.id).catch(() => null)]);
-    const names = (v: string | null | undefined) => listText(v).split(", ").filter(Boolean).slice(0, 2).join(", ");
+    const names = (v: string | null | undefined) => (v ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
     const [story, art] = [names(m.fields.writer), names(m.fields.penciller)];
-    const credits = story && story === art ? [{ role: "Story and art", names: story }] : [{ role: "Story", names: story }, { role: "Art", names: art }];
-    about.set(c.id, { credits: credits.filter((x) => x.names), secsPerPage: s && s.pages >= 5 ? s.seconds / s.pages : null });
+    const credits = story.length && story.join() === art.join() ? [{ role: "Story and art", names: story }] : [{ role: "Story", names: story }, { role: "Art", names: art }];
+    about.set(c.id, { credits: credits.filter((x) => x.names.length), secsPerPage: s && s.pages >= 5 ? s.seconds / s.pages : null });
     // No artist: Comic Vine may know, and is asked once while AionComics is open.
-    if (art || remote || sought.has(c.id)) return;
+    if (art.length || remote || sought.has(c.id)) return;
     sought.add(c.id);
     if (await api.cvDetailsNow(c.id).catch(() => false)) await learn(c);
   }
@@ -137,6 +138,7 @@
   const scale = $derived(viewport.narrow ? Math.min(1, winW / 640) : Math.min(1.4, Math.max(0.5, heroH / 654)));
   let textW = $state(0);
   const wordsW = $derived(Math.min(600 * scale, textW));
+  const nameSize = $derived(Math.min(34, Math.max(18, 26 * scale))); // who made it
   /* How much smaller the page number is set when its line would run past the marks, and whether the
      time left still has room: a letter takes about 0.38 of its size in the title's type and half of
      it in the other. */
@@ -473,10 +475,10 @@
           <div class="text" style:--s={scale} bind:clientWidth={textW} in:fly={{ y: 10, duration: motionMs(200, 420) }}>
             <BlockTitle text={printed(hero.seriesName)} width={wordsW} height={246 * scale} />
             <div class="vol" title={sub ? `${hero.label} — ${sub}` : hero.label}>{hero.label}{#if sub}&ensp;&mdash;&ensp;{sub}{/if}</div>
-            <dl class="credits" class:waiting={!shown}>
+            <dl class="credits" class:waiting={!shown} style:width="{wordsW}px" style:--name="{nameSize}px">
               {#each shown?.credits ?? [] as c}
                 <dt>{c.role}</dt>
-                <dd title={c.names}>{c.names}</dd>
+                <Names role={c.role} names={c.names} size={nameSize} line={wordsW} />
               {/each}
             </dl>
             <div class="where" style:width="{wordsW}px" style:--fit={pageLine.fit}>
@@ -749,7 +751,6 @@
     gap: calc(5px * var(--s)) 16px;
     align-items: baseline;
     margin: calc(14px * var(--s)) 0 0;
-    --name: clamp(18px, calc(26px * var(--s)), 34px);
   }
   /* Their room is kept while they're looked up. */
   .credits.waiting {
@@ -759,14 +760,6 @@
     font-size: clamp(12px, calc(13px * var(--s)), 16px);
     line-height: 1;
     color: var(--text-2);
-  }
-  .credits dd {
-    margin: 0;
-    font: 400 var(--name) / 1 var(--display);
-    letter-spacing: 0.03em;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   /* How far along: the page in large numbers, the time the rest should take, and a mark a page. */
   .where {
