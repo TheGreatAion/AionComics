@@ -14,6 +14,7 @@
   import { bareEnter, nearest } from "$lib/keynav";
   import { motionMs } from "$lib/look.svelte";
   import Cover from "$lib/components/Cover.svelte";
+  import { askAgain } from "$lib/pictures";
   import { printed, splitTitle } from "$lib/titles";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
@@ -888,11 +889,12 @@
   /** "More" in the details. */
   let unfolded = $state(false);
 
-  // From Comic Vine, for a book matched to an issue: its other covers, and its characters'
-  // pictures. Asked for once the details have been open a moment. A book just matched may
+  // From Comic Vine, for a book matched to an issue: its other covers, and its characters' and
+  // teams' pictures. Asked for once the details have been open a moment. A book just matched may
   // still be waiting for its credits and characters: those come first, ahead of the other books'.
-  // Covers that don't come are asked for again by themselves, a few times. Credits still missing
-  // after that are filled in from Metron, with a key for it.
+  // Then the covers and the people go their own ways, so neither waits for the other, and what doesn't come is asked for
+  // again by itself, a few times. Credits still missing after the covers are filled in from Metron,
+  // with a key for it.
   const AGAIN = [3000, 12_000, 45_000];
   let covers = $state.raw<CvCover[]>([]);
   let coversAre = $state<"looking" | "failed" | "done">("done");
@@ -904,6 +906,15 @@
   let retried = $state(0);
   let viewing = $state<number | null>(null);
   const openId = $derived(drawer ? (book?.id ?? null) : null);
+  // How often each has failed for this book, and when it may be asked for next: kept while other
+  // books' details come in, which looks at all this again.
+  const unasked = () => ({ covers: { n: 0, at: 0 }, people: { n: 0, at: 0 }, teams: { n: 0, at: 0 } });
+  let missed = unasked();
+  function retryCovers() {
+    coversAre = "looking";
+    missed = unasked();
+    retried++;
+  }
   $effect(() => {
     // Looked at again when something changes (it may have been matched since), but what's here for
     // this book stays up meanwhile.
@@ -916,42 +927,59 @@
       teams = [];
       viewing = null;
       coversAre = id ? "looking" : "done";
+      missed = unasked();
     }
     extrasFor = id ?? -1;
     if (!id) return;
     let left = false;
-    let t = 0;
-    const ask = async (tries: number) => {
-      if (!tries && !remote && (await api.cvDetailsNow(id).catch(() => false))) {
-        // This runs again with the new details.
-        lib.version++;
-        return;
-      }
-      const found = await api.cvBookCovers(id).catch(() => null);
-      if (left) return;
-      if (found) {
-        covers = found;
-        coversAre = "done";
-      } else if (tries < AGAIN.length) {
-        t = window.setTimeout(ask, AGAIN[tries], tries + 1);
-        return;
-      } else coversAre = untrack(() => covers.length) ? "done" : "failed";
-      if (!remote && (await api.metronFill(id).catch(() => false))) {
-        // As above: this runs again, with the credits in.
-        lib.version++;
-        return;
-      }
-      if (left) return;
-      const who = await api.cvBookFaces(id).catch(() => null);
-      if (left) return;
-      if (who) people = who;
-      const groups = await api.cvBookTeams(id).catch(() => null);
-      if (groups && !left) teams = groups;
+    const timers = new Set<number>();
+    const later = (f: () => void, ms: number) => {
+      const t = window.setTimeout(() => (timers.delete(t), f()), ms);
+      timers.add(t);
     };
-    t = window.setTimeout(ask, 300, 0);
+    function get<T>(how: { n: number; at: number }, ask: () => Promise<T>, got: (v: T) => void, gaveUp = () => {}) {
+      const go = async () => {
+        const answer = await ask().then((v) => ({ v }), () => null);
+        if (left) return;
+        if (answer) {
+          how.n = how.at = 0;
+          return got(answer.v);
+        }
+        const ms = AGAIN[Math.min(how.n, AGAIN.length - 1)];
+        how.at = performance.now() + ms;
+        if (how.n++ < AGAIN.length) later(go, ms);
+        else gaveUp();
+      };
+      later(go, Math.max(0, how.at - performance.now()));
+    }
+    const fill = async () => {
+      // This runs again, with the credits in.
+      if (!remote && (await api.metronFill(id).catch(() => false))) lib.version++;
+    };
+    later(async () => {
+      if (!remote && (await api.cvDetailsNow(id).catch(() => false))) {
+        // As above: this runs again with the new details.
+        lib.version++;
+        return;
+      }
+      if (left) return;
+      get(missed.covers, () => api.cvBookCovers(id), (v) => ((covers = v), (coversAre = "done"), fill()), () => {
+        coversAre = covers.length ? "done" : "failed";
+        fill();
+      });
+      // The teams once the characters have answered, or failed to: with the teams' pictures alone,
+      // everyone else would be a letter for a moment.
+      let asked = false;
+      const then = () => {
+        if (asked || left) return;
+        asked = true;
+        get(missed.teams, () => api.cvBookTeams(id), (v) => (teams = v));
+      };
+      get(missed.people, () => api.cvBookFaces(id).finally(then), (v) => (people = v));
+    }, 300);
     return () => {
       left = true;
-      clearTimeout(t);
+      timers.forEach(clearTimeout);
     };
   });
   async function pick(c: ComicCard) {
@@ -1464,7 +1492,7 @@
               {@const g = it.g}
               {@const mark = cvHere?.kind === "volume" ? `Vol. ${g.number ?? "?"}` : `#${g.number ?? "?"}`}
               <div class="card ghost" title="{mark}{g.name ? ` · ${g.name}` : ''}: not in your library (from Comic Vine)">
-                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" decoding="async" />{/if}</span></span>
+                <span class="art"><span class="blank">{#if g.image}<img src={g.image} alt="" loading="lazy" decoding="async" onerror={(e) => askAgain(e, g.image!)} />{/if}</span></span>
                 <span class="cap"><span class="no">{mark}</span>{#if g.date}<span class="holds">{g.date.slice(0, 4)}</span>{/if}<span class="state">Missing</span></span>
                 {#if titled}<span class="name">{g.name ?? ""}</span>{/if}
               </div>
@@ -1553,7 +1581,7 @@
     onrate={(n) => rateBook(book!, n)}
     onfind={() => findOne(book!)}
     onviewcover={(at) => (viewing = at)}
-    onretry={() => ((coversAre = "looking"), retried++)}
+    onretry={retryCovers}
     onback={() => cardOf(book!)?.focus()}
     onclose={() => (shut = true)}
   />

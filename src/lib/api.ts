@@ -489,12 +489,6 @@ export interface CvCover {
   name?: string | null;
 }
 
-/** For a picture that didn't load: tries its other size, once. */
-export function otherSize(e: Event, url: string) {
-  const img = e.currentTarget as HTMLImageElement;
-  if (img.src !== url) img.src = url;
-}
-
 /** A character in a book; `debut` when it's the book they first appear in. */
 export interface CvFace {
   name: string;
@@ -955,6 +949,8 @@ export const api = {
   metronSetKey: (key: string) => call<void>("metron_set_key", { key }),
   cvPlan: (seriesId: number, volumeId: string) =>
     call<{ issues: CvIssue[]; proposals: CvProposal[] }>("cv_plan", { seriesId, volumeId }),
+  /** The issues being checked: their details are fetched meanwhile, until it's called again. */
+  cvAhead: (issueIds: string[]) => call<void>("cv_ahead", { issueIds }),
   cvApply: (seriesId: number, volumeId: string, pairs: { comicId: number; issueId: string | null }[]) =>
     call<number>("cv_apply", { seriesId, volumeId, pairs }),
   cvApplyBook: (comicId: number, volumeId: string, issueId: string | null) =>

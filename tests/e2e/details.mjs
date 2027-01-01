@@ -24,8 +24,8 @@ const cover = (n) => ({ small: `http://aion.localhost/cover/${books[n].id}?v=1`,
 const asked = [];
 const about = { name: "Alana", image: cover(0).small, deck: "A soldier from Landfall who deserts for love.", description: null, realName: null, aliases: [], origin: "Alien", publisher: "Image", issues: 60, first: null, more: true, creators: [], country: null, hometown: null, born: null, died: null, site: null };
 let queued = true;
-// The covers fail to come twice, and one of them has no small picture.
-let failing = 2;
+// The covers fail to come once, and one of them has no small picture.
+let failing = 1;
 const broken = { small: `http://aion.localhost/cover/999999?v=1`, large: cover(1).large, name: "Cover B Jock Variant" };
 // The first book's credits and characters.
 const meta = await inv("comic_meta", { id: books[0].id });
@@ -46,7 +46,7 @@ await c.intercept(async (cmd, args) => {
   asked.push({ cmd, at: Date.now(), whole: args.whole });
   if (cmd === "cv_details_now") { const came = queued; queued = false; return { ok: true, body: came }; }
   if (cmd === "cv_book_covers") return failing-- > 0 ? { ok: false, body: "Couldn't reach Comic Vine." } : { ok: true, body: [cover(0), broken] };
-  if (cmd === "cv_book_faces") { await wait(800); return { ok: true, body: [{ name: "Marko", image: null, debut: false }, { name: "Alana", image: cover(0).small, debut: true }] }; }
+  if (cmd === "cv_book_faces") { await wait(800); return { ok: true, body: [{ name: "Marko", image: null, debut: false }, { name: "The Will", image: broken.small, debut: false }, { name: "Alana", image: cover(0).small, debut: true }] }; }
   if (cmd === "cv_book_teams") return { ok: true, body: [{ name: "Robot Kingdom", image: cover(1).small, debut: false }] };
   if (cmd === "cv_about") {
     if (args.whole) await wait(1500);
@@ -64,20 +64,23 @@ const height = () => q(`document.querySelector(".bookbar").offsetHeight`);
 await until(() => q(`!!document.querySelector(".bookbar")`));
 ok("folded, the bar shows no covers", !(await q(`!!document.querySelector(".bookbar .covers")`)));
 const folded = await height();
-ok("covers that didn't come are asked for again", !!(await until(() => names(/book_covers/).length >= 3)));
 await until(() => q(`!!document.querySelector("${more}")`));
 await q(`document.querySelector("${more}").click()`);
-ok("covers show without waiting for the characters", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`), 700)) && !(await q(`!!document.querySelector(".bookbar .face")`)));
-ok("then its characters' pictures", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 4`))));
+ok("its characters' pictures show without waiting for the covers", !!(await until(() => q(`document.querySelectorAll(".bookbar .face").length === 4`))) && !(await q(`!!document.querySelector(".bookbar .covers img")`)));
+const will = `[...document.querySelectorAll(".bookbar .face")].find((f) => f.innerText.includes("The Will"))`;
+await q(`window.__again = 0; window.__img = ${will}.querySelector("img"); new MutationObserver((l) => (window.__again += l.length)).observe(window.__img, { attributes: true, attributeFilter: ["src"] }); 1`);
+ok("covers that didn't come are asked for again", !!(await until(() => q(`document.querySelectorAll(".bookbar .covers img").length === 2`))) && names(/book_covers/).length >= 2);
+ok("so is a picture that didn't load", !!(await until(() => q(`window.__again > 0`), 4000)));
 ok("a team's too", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .face")].some((f) => f.innerText.includes("Robot Kingdom") && !!f.querySelector("img"))`), 2000)));
-ok("whoever first appears in it comes first, and is marked", await q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`));
+ok("whoever first appears in it comes first, and is marked", !!(await until(() => q(`(() => { const f = document.querySelector(".bookbar .face"); return f.innerText.includes("Alana") && !!f.querySelector("img") && !!f.querySelector(".tag") && document.querySelectorAll(".bookbar .tag").length === 1; })()`), 3000)));
 const jobs = await q(`[...document.querySelectorAll(".bookbar .body:not(.leaving) .made dt")].map((e) => e.textContent + ": " + e.nextElementSibling.innerText.trim()).join("; ")`);
 ok("credits are listed by job, with the one Metron had", jobs === "writer: Brian K. Vaughan; pencils, cover: Fiona Staples; colors: Dave Stewart", jobs);
-ok("Metron is asked after Comic Vine, and what it adds isn't asked for again", /^cv_book_covers,.*cv_book_covers,metron_fill,cv_book_covers,metron_fill,cv_book_faces$/.test(names(/book_covers|metron|faces/).join()), names(/book_covers|metron|faces/).join());
+await until(() => names(/metron/).length >= 2, 4000);
+ok("Metron is asked after Comic Vine, and what it adds isn't asked for again", /^cv_book_covers,.*cv_book_covers,metron_fill,cv_book_covers,metron_fill$/.test(names(/book_covers|metron/).join()), names(/book_covers|metron/).join());
 ok("a cover with a name says it", (await q(`document.querySelectorAll(".bookbar .covers button")[1].title`)) === "Cover B Jock Variant");
 ok("a cover without a small picture shows its large one", !!(await until(() => q(`[...document.querySelectorAll(".bookbar .covers img")].every((i) => i.complete && i.naturalWidth > 0)`), 4000)));
 const order = names(/details_now|book_covers|book_faces/);
-ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,.*cv_book_covers,cv_book_faces/.test(order.join()), order.join());
+ok("its credits are asked for before the rest", /^cv_details_now,cv_details_now,cv_book_covers,cv_book_faces/.test(order.join()), order.join());
 // A busy PC draws its movements late.
 const settled = () => until(() => q(`!document.querySelector(".bookbar").getAnimations({ subtree: true }).length`), 5000);
 await wait(500);
@@ -90,7 +93,7 @@ ok("scrolling shows the page's scrollbar, between the bars", !!(await until(() =
 ok("and it goes away again", !!(await until(() => q(`!document.querySelector(".track.shown")`), 3000)));
 await c.check("V1 book details");
 
-// Other books' details come in: the first refresh is quick, the next waits, and nothing here blinks.
+// Other books' details come in: each shows about as fast as it comes, and nothing here blinks.
 await wait(4000);
 await q(`(() => { const e = document.querySelector(".bookbar .covers"); window.__gone = 0; new MutationObserver(() => { if (!e.isConnected) window.__gone++; }).observe(document.body, { childList: true, subtree: true }); return 1; })()`);
 const tell = async () => { const t = Date.now(); await inv("plugin:event|emit", { event: "metadata-changed", payload: { comicId: books[1].id, left: 5 } }); return t; };
@@ -101,9 +104,11 @@ const again = Date.now() + 200;
 await wait(200);
 await tell();
 const second = await refreshed(again);
-ok("more of them wait a few seconds", second > 2500 && second < 5000, `${second} ms`);
+ok("so do more of them", second < 1800, `${second} ms`);
 await wait(1000);
 ok("the covers never left the screen", (await q(`window.__gone`)) === 0 && (await q(`document.querySelectorAll(".bookbar .covers img").length`)) === 2);
+
+ok("a picture that never loads gives way to a letter", !!(await until(() => q(`${will}.querySelector(".pic").innerText.trim() === "W"`), 35000)));
 
 // Folding and unfolding: one even movement, with nothing of it left behind.
 const press = (n) => q(`(async () => {

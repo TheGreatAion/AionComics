@@ -4,6 +4,7 @@
   import { beta, lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import ArcOrder from "$lib/components/ArcOrder.svelte";
+  import { askAgain } from "$lib/pictures";
   import ShopSign from "$lib/components/ShopSign.svelte";
   import { printed } from "$lib/titles";
 
@@ -109,7 +110,7 @@
     <div class="porch"><ShopSign small /></div>
     <header class:rich={!!cv?.image}>
       {#if cv?.image}
-        <img class="portrait" class:photo={kind === "creator"} src={cv.image} alt="" onerror={(e) => (e.currentTarget as HTMLElement).remove()} />
+        <img class="portrait" class:photo={kind === "creator"} src={cv.image} alt="" onerror={(e) => askAgain(e, cv!.image!, null, (img) => img.remove())} />
       {/if}
       <div class="who">
         <div class="kind">{{ creator: "Creator", character: "Character", arc: "Story arc" }[kind]}</div>

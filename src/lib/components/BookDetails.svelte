@@ -5,8 +5,9 @@
   // its cast side by side, then its chapters and covers.
   import { cubicIn, quartOut } from "svelte/easing";
   import { untrack } from "svelte";
-  import { STAR_WORDS, api, arcName, calmCaps, chapterList, otherSize, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
+  import { STAR_WORDS, api, arcName, calmCaps, chapterList, plainText, storyTitle, type ComicCard, type ComicMeta, type CvCover, type CvFace, type MetaField } from "$lib/api";
   import { motionMs } from "$lib/look.svelte";
+  import { askAgain } from "$lib/pictures";
   import { Regroup } from "$lib/regroup";
   import { beta, lib, nav } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -101,6 +102,8 @@
   const synopsis = $derived(
     calmCaps(plainText(f?.synopsis ?? null), [seriesName, ...cast.keys(), ...lines(f?.teams), ...lines(f?.characters), ...credits.map((c) => c.name)]),
   );
+  // Portraits that wouldn't load: a letter stands in for them.
+  let lost = $state.raw(new Set<string>());
   // Comic Vine lists who's in a book alphabetically, so a big collection's first names are usually
   // walk-ons. The regulars come first instead: whoever turns up in the most books of the series
   // (and before them whoever first appears here, then a team the series is named after).
@@ -112,7 +115,7 @@
       .map((n, i) => {
         const face = known.get(n.toLowerCase());
         const score = (face?.debut ? 2e6 : 0) + (name.includes(n.toLowerCase()) ? 1e6 : 0) + (cast.get(n) ?? 0);
-        return { n, i, score, image: face?.image ?? null, debut: !!face?.debut };
+        return { n, i, score, image: face?.image && !lost.has(face.image) ? face.image : null, debut: !!face?.debut };
       })
       .sort((a, b) => b.score - a.score || a.i - b.i);
   });
@@ -181,6 +184,7 @@
     allChapters = false;
     allChips = false;
     allPeople = false;
+    lost = new Set();
   });
   // Its height once it's done growing, line along the top included.
   const full = () => (body?.offsetHeight ?? 0) + 1;
@@ -334,7 +338,7 @@
                     {@const go = () => nav.go({ name: "people", kind: "character", value: ch.n })}
                     {#if portraits}
                       <button class="face" class:debut={ch.debut} title={ch.debut ? `${ch.n} first appears in this book` : `Everything with ${ch.n}`} onclick={go}>
-                        <span class="pic">{#if ch.image}<img src={ch.image} alt="" loading="lazy" />{:else}{ch.n.replace(/^the /i, "").slice(0, 1)}{/if}</span>
+                        <span class="pic">{#if ch.image}<img src={ch.image} alt="" loading="lazy" onerror={(e) => askAgain(e, ch.image!, ch.image!.replace("/scale_small/", "/scale_medium/"), () => (lost = new Set([...lost, ch.image!])))} />{:else}{ch.n.replace(/^the /i, "").slice(0, 1)}{/if}</span>
                         {#if ch.debut}<span class="tag">Debut</span>{/if}
                         <span class="nm">{ch.n}</span>
                       </button>
@@ -364,7 +368,7 @@
               <h3 data-part="covers {book.id}">Covers</h3>
               <div class="covers" data-part="art {book.id}">
                 {#each covers.slice(0, COVERS) as c, i (c.small)}
-                  <button title={c.name ?? `Cover ${i + 1} of ${covers.length}`} aria-label="Cover {i + 1} of {covers.length}{c.name ? `: ${c.name}` : ''}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => otherSize(e, c.large)} /></button>
+                  <button title={c.name ?? `Cover ${i + 1} of ${covers.length}`} aria-label="Cover {i + 1} of {covers.length}{c.name ? `: ${c.name}` : ''}" onclick={() => onviewcover(i)}><img src={c.small} alt="" onerror={(e) => askAgain(e, c.small, c.large)} /></button>
                 {/each}
                 {#if covers.length > COVERS}<button class="link" onclick={() => onviewcover(COVERS)}>+{covers.length - COVERS}</button>{/if}
               </div>

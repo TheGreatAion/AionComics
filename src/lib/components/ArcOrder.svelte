@@ -1,5 +1,6 @@
 <script lang="ts">
   import { arcName, coverUrl, type CvArc, type CvArcPart } from "$lib/api";
+  import { askAgain } from "$lib/pictures";
   import { nav, openReader } from "$lib/state.svelte";
   import Icon from "$lib/components/Icon.svelte";
 
@@ -40,7 +41,7 @@
         {parts.length} {parts.length === 1 ? "part" : "parts"}{#if series.length > 1}{` across ${series.length} series`}{/if}{#if span}, {span}{/if}&ensp;·&ensp;reading order from Comic Vine
       </div>
     </div>
-    {#if arc.image}<img src={arc.image} alt="" onerror={(e) => (e.currentTarget as HTMLElement).remove()} />{/if}
+    {#if arc.image}<img src={arc.image} alt="" onerror={(e) => askAgain(e, arc.image!, null, (img) => img.remove())} />{/if}
   </div>
 
   <div class="meter" class:thin={parts.length > 80}>

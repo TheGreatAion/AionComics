@@ -387,6 +387,11 @@ pub struct Face {
     pub debut: bool,
 }
 
+/// A character's or team's picture as the details show it: a small circle, so not the big size.
+fn portrait(v: &Value) -> Option<String> {
+    picture(v).map(|url| sized(&url, "scale_small"))
+}
+
 /// One of Comic Vine's picture addresses at another of its sizes ("scale_medium", "original").
 fn sized(url: &str, size: &str) -> String {
     static UPLOADS: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"/uploads/[a-z_]+/").unwrap());
@@ -497,7 +502,7 @@ pub fn book_faces(client: &Client, conn: &Connection, comic_id: i64) -> Result<V
         .map(|ch| {
             let at = s(ch, "id").and_then(|id| ids.iter().position(|x| *x == id)).unwrap_or(usize::MAX);
             let debut = ch.get("first_appeared_in_issue").and_then(|f| s(f, "id")).as_deref() == Some(issue_id.as_str());
-            (at, Face { name: s(ch, "name").unwrap_or_default(), image: picture(ch), debut })
+            (at, Face { name: s(ch, "name").unwrap_or_default(), image: portrait(ch), debut })
         })
         .collect();
     // In the order the issue credits them.
@@ -509,7 +514,7 @@ pub fn book_faces(client: &Client, conn: &Connection, comic_id: i64) -> Result<V
 pub fn book_teams(client: &Client, conn: &Connection, comic_id: i64) -> Result<Vec<Face>> {
     let Some((_, ids)) = credited(client, conn, comic_id, "team_credits")? else { return Ok(Vec::new()) };
     let teams = listing(client, "teams", &ids[..ids.len().min(PER_LISTING)], "id,name,image")?;
-    Ok(teams.iter().map(|t| Face { name: s(t, "name").unwrap_or_default(), image: picture(t), debut: false }).collect())
+    Ok(teams.iter().map(|t| Face { name: s(t, "name").unwrap_or_default(), image: portrait(t), debut: false }).collect())
 }
 
 #[cfg(test)]

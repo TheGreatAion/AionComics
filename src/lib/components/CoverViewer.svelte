@@ -1,7 +1,8 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { modal } from "$lib/modal";
-  import { otherSize, type CvCover } from "$lib/api";
+  import type { CvCover } from "$lib/api";
+  import { askAgain } from "$lib/pictures";
 
   // An issue's covers, one at a time and big, with all of them in a row under it: ← and → or a
   // click on one move between them, Esc or a click beside it closes.
@@ -29,13 +30,13 @@
   <button class="ico close" title="Close (Esc)" aria-label="Close" onclick={onclose}><Icon name="close" size={18} /></button>
   <div class="stage">
     <button class="ico turn" title="Previous" aria-label="Previous cover" onclick={() => go(-1)}><Icon name="arrowLeft" size={22} /></button>
-    <img class="big" src={covers[k].large} alt="Cover {k + 1}" onerror={(e) => otherSize(e, covers[k].small)} />
+    <img class="big" src={covers[k].large} alt="Cover {k + 1}" onerror={(e) => askAgain(e, covers[k].large, covers[k].small)} />
     <button class="ico turn" title="Next" aria-label="Next cover" onclick={() => go(1)}><Icon name="arrowRight" size={22} /></button>
   </div>
   <div class="cap fine">{title} · cover {k + 1} of {covers.length}{covers[k].name ? ` · ${covers[k].name}` : ""}</div>
   <div class="strip">
     {#each covers as c, i (c.small)}
-      <button class:on={i === k} onclick={() => (k = i)} aria-label="Cover {i + 1}"><img src={c.small} alt="" loading="lazy" onerror={(e) => otherSize(e, c.large)} /></button>
+      <button class:on={i === k} onclick={() => (k = i)} aria-label="Cover {i + 1}"><img src={c.small} alt="" loading="lazy" onerror={(e) => askAgain(e, c.small, c.large)} /></button>
     {/each}
   </div>
 </div>
