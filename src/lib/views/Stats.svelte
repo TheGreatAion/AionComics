@@ -145,7 +145,7 @@
           <h2>Finished</h2>
           <div class="row">
             {#each data.finished as c (c.id)}
-              <button class="pick" title="{printed(c.seriesName)} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })} ondblclick={() => openReader(c.id)}>
+              <button class="pick" data-ready={c.id} title="{printed(c.seriesName)} {c.label}" onclick={() => nav.go({ name: "series", id: c.seriesId, book: c.id })} ondblclick={() => openReader(c.id)}>
                 <Cover id={c.id} ratio={c.coverRatio} width={84} pages={c.numPages} />
                 <span class="cap">{printed(c.seriesName)}</span>
                 <span class="fine dim">{c.label}</span>

@@ -65,7 +65,7 @@
           {:else}Where the story starts in your library.{/if}
         </div>
       </div>
-      <button class="btn play" onclick={() => openReader(b.id)}><Icon name="play" size={14} />{b.currentPage > 0 ? "Resume" : "Read"}</button>
+      <button class="btn play" data-ready={b.id} onclick={() => openReader(b.id)}><Icon name="play" size={14} />{b.currentPage > 0 ? "Resume" : "Read"}</button>
     </div>
   {/if}
 
@@ -86,6 +86,7 @@
           class="part"
           class:next={next?.part === p.part}
           data-nav
+          data-ready={b.id}
           title="{name(p)}: {b.label}"
           onclick={() => nav.go({ name: "series", id: b.seriesId, book: b.id })}
           ondblclick={() => openReader(b.id)}

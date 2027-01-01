@@ -8,6 +8,7 @@
   import { readAsItems, removing, want, wantItem } from "$lib/manage.svelte";
   import { STAR_WORDS, api, arcName, listText, remote, storyTitle, unitWord, type ComicCard, type CvCover, type CvFace, type CvMissingIssue, type CvSeriesMissing, type CvVolume, type Edition, type EditionKind, type SeriesView } from "$lib/api";
   import CoverViewer from "$lib/components/CoverViewer.svelte";
+  import { readyLater } from "$lib/ready";
   import { beta, lib, nav, openReader, reader, search, sheets, showMenu, undoable, undoableWith, type MenuItem } from "$lib/state.svelte";
   import { rep, startReport } from "$lib/report/report.svelte";
   import { boxOpen } from "$lib/modal";
@@ -883,6 +884,11 @@
     shut = false;
   });
   const drawer = $derived(!!book && !shut);
+  // The book on show, or else the next one to read, is ready to open before you ask for it.
+  const likely = $derived(reader.id !== null ? 0 : ((drawer ? book?.id : next?.id) ?? 0));
+  $effect(() => {
+    if (likely) return readyLater([likely]);
+  });
   /** How tall the details' bar is, folded. */
   const BAR = 152;
 
@@ -1507,6 +1513,7 @@
               class:done={c.read}
               class:sel={picked}
               data-book={c.id}
+              data-ready={c.id}
               title="{c.label}{sub ? ` · ${sub}` : ''}"
               aria-pressed={choosing ? picked : undefined}
               aria-expanded={c.id === book?.id ? drawer : undefined}

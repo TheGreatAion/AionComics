@@ -14,6 +14,8 @@ pub const NORMAL_BUDGET: usize = 256 << 20;
 pub const SOLID_RAM_BUDGET: usize = 384 << 20;
 /// Cap for the tiny original-dimensions side table (8 bytes per entry ≈ 64 KB).
 const MAX_DIMS: usize = 8192;
+/// How many books are kept ready to open at once.
+const MAX_READY: usize = 4;
 
 /// Requests arriving within this window belong to the same page-turn burst and don't drop each other.
 const BURST_WINDOW: Duration = Duration::from_millis(20);
@@ -81,6 +83,8 @@ struct CacheInner {
     total_bytes: usize,
     clock: u64,
     sessions: HashMap<i64, usize>,
+    /// Books got ready to open (pointed at, or on top of Home's pile), the newest last.
+    ready: Vec<i64>,
     solid_active: HashSet<i64>,
     dims: HashMap<(i64, FileStamp, usize), (u32, u32)>,
 }
@@ -93,6 +97,7 @@ impl CacheInner {
             total_bytes: 0,
             clock: 0,
             sessions: HashMap::new(),
+            ready: Vec::new(),
             solid_active: HashSet::new(),
             dims: HashMap::new(),
         }
@@ -227,10 +232,25 @@ impl PageCache {
             inner.sessions.remove(&id);
         }
         inner.solid_active.remove(&id);
+        inner.ready.retain(|&r| r != id);
         true
     }
 
-    #[cfg(test)]
+    /// Whether `id` has been got ready but isn't open.
+    pub fn only_ready(&self, id: i64) -> bool {
+        let inner = self.inner.lock().unwrap();
+        inner.ready.contains(&id) && !inner.sessions.contains_key(&id)
+    }
+
+    /// Keep `id`'s first pages until other books have taken its place. Returns the book that loses
+    /// its own, to be let go with `evict_if_closed`.
+    pub fn keep_ready(&self, id: i64) -> Option<i64> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.ready.retain(|&r| r != id);
+        inner.ready.push(id);
+        (inner.ready.len() > MAX_READY).then(|| inner.ready.remove(0))
+    }
+
     pub fn has_session(&self, id: i64) -> bool {
         self.inner.lock().unwrap().sessions.contains_key(&id)
     }
@@ -238,7 +258,7 @@ impl PageCache {
     /// Drop every cached page, screen copy, thumbnail and size of `id` unless a reader reopened it.
     pub fn evict_if_closed(&self, id: i64) {
         let mut inner = self.inner.lock().unwrap();
-        if !inner.sessions.contains_key(&id) {
+        if !inner.sessions.contains_key(&id) && !inner.ready.contains(&id) {
             inner.remove_book(id);
         }
     }
@@ -710,6 +730,30 @@ mod tests {
         assert!(cache.has_session(9));
         assert!(cache.close_session(9));
         assert!(!cache.has_session(9));
+    }
+
+    #[test]
+    fn books_got_ready_are_kept_until_others_take_their_place() {
+        let cache = PageCache::new();
+        let page = || RawPage { bytes: Arc::from(vec![1u8; 64]), mime: "image/jpeg", dims: None };
+        let here = |id: i64| cache.get_raw(id, (1, 1), 0).is_some();
+        for id in 1..=MAX_READY as i64 {
+            assert_eq!(cache.keep_ready(id), None);
+            cache.put_raw(id, (1, 1), 0, page());
+            cache.evict_if_closed(id);
+            assert!(here(id) && cache.only_ready(id));
+        }
+        // Asked for again, a book is the newest: the one after it goes first.
+        assert_eq!(cache.keep_ready(1), None);
+        assert_eq!(cache.keep_ready(99), Some(2));
+        cache.evict_if_closed(2);
+        assert!(!here(2) && here(1));
+        // Read and closed, it isn't ready any more.
+        cache.open_session(1);
+        assert!(!cache.only_ready(1));
+        assert!(cache.close_session(1));
+        cache.evict_if_closed(1);
+        assert!(!here(1));
     }
 
     #[test]

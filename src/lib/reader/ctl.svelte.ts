@@ -3,6 +3,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { COMIC_FILES, STAR_WORDS, api, remote, pageUrl, screenUrl, type GuidedSpot, type Panel, type ReaderInfo } from "$lib/api";
+import { takeReady } from "$lib/ready";
 import { keepView, prefs, viewFor, type Fit, type View } from "./prefs.svelte";
 
 export type Overlay = null | "flow" | "bookmarks" | "shortcuts" | "options" | "extract" | "editor";
@@ -180,6 +181,8 @@ export class Ctl {
     if (!this.resume) this.view.guided = wasGuided;
     this.apart = this.view.guided && !this.resume;
     this.openedAt = this.page;
+    // Pages drawn before the book was opened are there on the first frame (see ready.ts).
+    for (const p of takeReady(info.comic.id)) this.noteDecoded(p.page, p.url, p.img, p.url.includes("/page/"));
     this.seek++;
   }
 

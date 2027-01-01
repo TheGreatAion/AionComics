@@ -159,6 +159,8 @@ pub struct AppState {
     reading: Mutex<Option<(i64, usize)>>,
     /// The book whose page previews are being made (see warm.rs).
     warming: Mutex<Option<warm::Warming>>,
+    /// Goes up with each book asked to be made ready (see ready_comic): only the newest is.
+    readying: std::sync::atomic::AtomicU64,
     /// The library check (see health.rs).
     health: health::Check,
     /// Panels found in books opened from outside the library, by book and page, for this session
@@ -716,6 +718,32 @@ fn after_scan(app: AppHandle, state: Shared, mut c: Connection, root: PathBuf) {
     if Options::load(&c).read_file_details {
         read_comic_info(&app, &state, c, &root);
     }
+    look_through_books(&state, &root);
+}
+
+/// Look through the books never opened yet, newest first, so the first time doesn't wait on it (see
+/// `Archives::look_through`). Paused while you're reading, and stopped by a scan or file job, which
+/// ends in a scan that starts this again.
+fn look_through_books(state: &Shared, root: &Path) {
+    let Ok(conn) = db::open(&state.db_path) else { return };
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, rel_path FROM comics WHERE tall IS NULL AND (mtime IS NULL OR mtime>=0) ORDER BY id DESC")
+        .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .unwrap_or_default();
+    for (id, rel) in rows {
+        while now_ms() - state.last_page.load(Ordering::SeqCst) < 5000 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) || state.away.is_away() {
+            return;
+        }
+        if let Some(tall) = state.archives.look_through(id, &root.join(&rel)) {
+            // A long cover says so too, as when opening one.
+            let _ = conn.execute("UPDATE comics SET tall=(?2 OR COALESCE(cover_ratio, 0)>=2.0) WHERE id=?1 AND tall IS NULL", rusqlite::params![id, tall]);
+        }
+        // Gently: the drive is shared with whatever you do next.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
 }
 
 // ---------- image protocol: aion://localhost/cover/{id}, /print/{id}, /page/{id}/{n} ----------
@@ -878,6 +906,13 @@ fn warm_neighbors(state: &Shared, id: i64, path: PathBuf, n: usize, screen_h: Op
     });
 }
 
+/// Page `n` of book `id` is being read: what's done in the background gives way, and follows it.
+/// (Not for a page only got ready, see `ready_comic`.)
+fn page_asked(state: &Shared, id: i64, n: usize) {
+    state.last_page.store(now_ms(), Ordering::SeqCst);
+    *state.reading.lock().unwrap() = Some((id, n));
+}
+
 /// A cover, print, resume leaf, thumb, or page, by its address ("cover/12", "screen/12/3/1440"):
 /// for the window and for another device reading through the web server (see remote.rs).
 /// Returns `(bytes, mime, allow_http_disk_cache)`.
@@ -915,22 +950,30 @@ fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec
         // A page shown whole on a screen `h` pixels tall: rendered/resized on the fly with SIMD
         // into the unified RAM cache (or passed through raw if it already fits).
         ["screen", id, n, h] => (|| {
-            state.last_page.store(now_ms(), Ordering::SeqCst);
             let (id, n, h): (i64, usize, u32) = (id.parse()?, n.parse()?, h.parse()?);
-            *state.reading.lock().unwrap() = Some((id, n));
+            let ahead = state.archives.cache.only_ready(id);
+            if !ahead {
+                page_asked(state, id, n);
+            }
             let (path, _) = state.comic_path(id)?;
             let (bytes, mime, _) = state.archives.screen_page(id, &path, n, h, pagecache::Priority::Foreground)?;
-            warm_neighbors(state, id, path, n, Some(h), remote_client);
+            if !ahead {
+                warm_neighbors(state, id, path, n, Some(h), remote_client);
+            }
             Ok((bytes, mime, false))
         })(),
         ["page", id, n] => (|| {
-            state.last_page.store(now_ms(), Ordering::SeqCst);
             let id: i64 = id.parse()?;
             let n: usize = n.parse()?;
-            *state.reading.lock().unwrap() = Some((id, n));
+            let ahead = state.archives.cache.only_ready(id);
+            if !ahead {
+                page_asked(state, id, n);
+            }
             let (path, _) = state.comic_path(id)?;
             let (bytes, mime) = state.archives.page_first(id, &path, n)?;
-            warm_neighbors(state, id, path, n, None, remote_client);
+            if !ahead {
+                warm_neighbors(state, id, path, n, None, remote_client);
+            }
             Ok((bytes, mime, false))
         })(),
         _ => Err(anyhow::anyhow!("not found")),
@@ -1127,6 +1170,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         last_page: std::sync::atomic::AtomicI64::new(0),
         open_request: Mutex::new(comic_arg(std::env::args())),
         warming: Mutex::new(None),
+        readying: std::sync::atomic::AtomicU64::new(0),
         reading: Mutex::new(None),
         health: Default::default(),
         outside_panels: Mutex::new(std::collections::HashMap::new()),
@@ -1460,6 +1504,7 @@ pub fn run() {
             commands::library::book_stats,
             commands::library::reading_stats,
             commands::reading::open_comic,
+            commands::reading::ready_comic,
             commands::reading::close_comic,
             commands::reading::book_trouble,
             commands::reading::page_panels,

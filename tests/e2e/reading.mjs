@@ -63,6 +63,39 @@ ok("a short book: a mark for each page", v.marks[0] + v.marks[1] === 30 && v.mar
 await c.check("L3 a short book");
 await next();
 
+// Ready before it's opened (see ready.ts): its page is read ahead, and there as soon as the book is.
+const asked = (id) => q(`performance.getEntriesByType("resource").map((r) => r.name).filter((n) => /\\/(screen|page)\\/${id}\\//.test(n)).length`);
+const openPage = () => q(`(() => { const i = document.querySelector(".reader img[data-page]"); return i && i.complete && i.naturalWidth > 0 ? Number(i.dataset.page) : null; })()`);
+const closeBook = async () => {
+  for (const type of ["keyDown", "keyUp"]) await c.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  return until(() => q(`window.__aionNav.reader.id === null && !document.querySelector(".reader")`), 5000);
+};
+ok("the book on top is ready before it's opened", await until(() => asked(saga.id), 5000));
+const drawn = await q(`(async () => {
+  performance.clearMarks();
+  document.querySelector(".hero .play").click();
+  const t = performance.now();
+  while (performance.now() - t < 4000) { await new Promise(requestAnimationFrame); const m = performance.getEntriesByName("aion:shown")[0]; if (m) return Math.round(m.startTime - t); }
+  return null;
+})()`);
+ok("and its page shows at once", drawn !== null && drawn < 400, `${drawn} ms`);
+ok("on the page it was left on", (await openPage()) !== null);
+ok("it closes again", await closeBook());
+await wait(700);
+await q(`window.__aionNav.nav.go({ name: "series", id: ${kingdom.seriesId} }); 1`);
+const volumes = await books("Manga", "Kingdom");
+const other = volumes.at(-1);
+await until(() => q(`!!document.querySelector('[data-ready="${other.id}"] img')?.naturalWidth`), 8000);
+await wait(900);
+const before = await asked(other.id);
+const spot = await q(`(() => { const r = document.querySelector('[data-ready="${other.id}"]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + 40]; })()`);
+await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: spot[0], y: spot[1] });
+ok("pointing at a book gets it ready", !before && (await until(() => asked(other.id), 4000)), `${before} before`);
+ok("without opening it or marking it read", await q(`window.__aionNav.reader.id === null`) && !(await books("Manga", "Kingdom")).at(-1).read);
+await q(`window.__aionNav.nav.go({ name: "home" }); 1`);
+await until(() => q(`!!document.querySelector(".hero .credits dd")`), 8000);
+await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 895 });
+
 // Everything in the panel, clear of the date and of the books, whatever the window.
 const fits = () =>
   q(`(() => {

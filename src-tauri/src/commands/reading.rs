@@ -175,7 +175,7 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
         let comic = db::card_by_id(&conn, id)?;
         let (prev_id, next_id) = db::neighbors(&conn, id)?;
         let next = next_id.map(|n| db::card_by_id(&conn, n)).transpose()?;
-        let start = if comic.read { 0 } else { (comic.current_page.max(0) as usize).min(n - 1) };
+        let start = opens_on(&comic, n);
         let bookmarks = db::bookmarks(&conn, id)?;
         let guided_spot = db::guided_spot(&conn, id)?;
         let facts = db::reading_facts(&conn, id)?;
@@ -184,18 +184,7 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
         // is already loading while tall-page check / IPC return finish.
         state.last_page.store(now_ms(), Ordering::SeqCst);
         kick_open_prefetch(&state, id, path.clone(), n, start, screen);
-        // Long pages only matter, and are only looked at once, when nothing else has said how it reads.
-        let unsaid = facts.said.is_none();
-        let tall = match facts.tall {
-            Some(tall) => tall,
-            None if unsaid => {
-                let tall = facts.cover_ratio.is_some_and(|r| r >= 2.0) || state.archives.pages_look_tall(id, &path);
-                db::set_tall(&state.conn.lock().unwrap(), id, tall)?;
-                tall
-            }
-            None => false,
-        };
-        let (rtl, webtoon) = db::reads_as(facts.said.as_deref(), tall, comic.is_manga);
+        let (rtl, webtoon) = reads(&state, id, &path, &facts, comic.is_manga)?;
         let start_dims = state.archives.peek_dims(id, &path, start).map(|(w, h)| [w, h]);
         let next_dims = (start + 1 < n)
             .then(|| state.archives.peek_dims(id, &path, start + 1).map(|(w, h)| [w, h]))
@@ -216,6 +205,94 @@ pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option
             start_dims,
             next_dims,
         })
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
+}
+
+/// The page a book opens on.
+fn opens_on(comic: &db::ComicCard, count: usize) -> usize {
+    if comic.read { 0 } else { (comic.current_page.max(0) as usize).min(count - 1) }
+}
+
+/// How a book reads: (right to left, a webtoon). Long pages only matter, and are only looked at once,
+/// when nothing else has said how it reads.
+fn reads(state: &Shared, id: i64, path: &Path, facts: &db::ReadingFacts, is_manga: bool) -> anyhow::Result<(bool, bool)> {
+    let tall = match facts.tall {
+        Some(tall) => tall,
+        None if facts.said.is_none() => {
+            let tall = facts.cover_ratio.is_some_and(|r| r >= 2.0) || state.archives.pages_look_tall(id, path);
+            db::set_tall(&state.conn.lock().unwrap(), id, tall)?;
+            tall
+        }
+        None => false,
+    };
+    Ok(db::reads_as(facts.said.as_deref(), tall, is_manga))
+}
+
+/// A book made ready to open: what the window needs to have its first page drawn beforehand.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Ready {
+    /// The file's size and date: another means the file is.
+    file: String,
+    start_page: usize,
+    page_count: usize,
+    rtl: bool,
+    webtoon: bool,
+    /// It was left on a panel, so it opens in Guided View.
+    guided: bool,
+}
+
+/// Get a book that may be opened next ready: its page list, and the page it opens on with the ones
+/// beside it, in memory. Only the book asked for last is worked on. None when that's another one by
+/// now, or this one can't be read ahead.
+#[tauri::command]
+pub(crate) async fn ready_comic(state: State<'_, Shared>, id: i64, screen: Option<u32>) -> CmdResult<Option<Ready>> {
+    let state = state.inner().clone();
+    let turn = state.readying.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Option<Ready>> {
+        let passed = || state.readying.load(Ordering::SeqCst) != turn;
+        if id < 0 || state.away.is_away() || passed() {
+            return Ok(None);
+        }
+        // The drive is wanted for this now: background work gives way, as it does to reading.
+        state.last_page.store(now_ms(), Ordering::SeqCst);
+        let (path, _) = state.comic_path(id)?;
+        let listing = state.archives.listing(id, &path)?;
+        let n = listing.pages.len();
+        // One that has to be unpacked from its start isn't, until it's opened.
+        if n == 0 || listing.solid || passed() {
+            return Ok(None);
+        }
+        let (comic, facts, spot) = {
+            let conn = state.read();
+            (db::card_by_id(&conn, id)?, db::reading_facts(&conn, id)?, db::guided_spot(&conn, id)?)
+        };
+        let start = opens_on(&comic, n);
+        state.archives.keep_ready(id);
+        match screen.filter(|&h| h > 0) {
+            Some(h) => state.archives.screen_page(id, &path, start, h, pagecache::Priority::Foreground).map(|_| ()),
+            None => state.archives.raw_page(id, &path, start, pagecache::Priority::Foreground).map(|_| ()),
+        }?;
+        let (rtl, webtoon) = reads(&state, id, &path, &facts, comic.is_manga)?;
+        let (size, date) = archive::file_stamp(&path).unwrap_or((0, 0));
+        // The pages beside it follow, without the window waiting on them.
+        let s = state.clone();
+        std::thread::spawn(move || {
+            for page in [Some(start + 1), start.checked_sub(1)].into_iter().flatten().filter(|&p| p < n) {
+                if s.readying.load(Ordering::SeqCst) != turn || !s.archives.cache.only_ready(id) {
+                    break;
+                }
+                let _ = match screen.filter(|&h| h > 0) {
+                    Some(h) => s.archives.screen_page(id, &path, page, h, pagecache::Priority::Prefetch).map(|_| ()),
+                    None => s.archives.raw_page(id, &path, page, pagecache::Priority::Prefetch).map(|_| ()),
+                };
+            }
+            s.archives.close_file(id);
+        });
+        Ok(Some(Ready { file: format!("{size}-{date}"), start_page: start, page_count: n, rtl, webtoon, guided: spot.is_some() }))
     })
     .await
     .map_err(err)?

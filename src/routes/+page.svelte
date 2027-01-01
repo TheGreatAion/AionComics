@@ -3,6 +3,7 @@
   import { saveBackupPreferences } from "$lib/backupPreferences";
   import { api, fileReplaced, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
+  import { watchReady } from "$lib/ready";
   import { beta, lib, loadBoot, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { arrowNav } from "$lib/keynav";
@@ -85,6 +86,7 @@
         sayTrouble(`That didn't work: ${why.length > 140 ? why.slice(0, 137) + "…" : why}`);
       });
     }
+    const stopReady = watchReady();
     // A comic opened from Explorer: at launch, or while AionComics is already running.
     const openFile = (path: string) =>
       api.openPath(path).then((id) => openReader(id)).catch((e) => ((lib.notice = String(e)), (lib.noticeLabel = "Couldn't open")));
@@ -168,6 +170,8 @@
       );
       watchDrive();
       timers.push(setTimeout(() => live && startFiles().catch(() => {}), 300));
+      // Opening a book doesn't wait for the reader itself.
+      if (!remote) timers.push(setTimeout(() => live && warmComponent(loadReader), 200));
       timers.push(setTimeout(() => live && startUpdates().catch(() => {}), 900));
       if (!remote) {
         timers.push(
@@ -186,6 +190,7 @@
     });
     return () => {
       live = false;
+      stopReady();
       cancelAnimationFrame(raf);
       timers.forEach((t) => clearTimeout(t));
       subs.forEach((p) => p.then((un) => un()));

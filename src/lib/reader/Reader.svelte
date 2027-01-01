@@ -29,6 +29,7 @@
   import Cliffhanger from "./Cliffhanger.svelte";
   import SeriesEnd from "$lib/components/SeriesEnd.svelte";
   import { openBook } from "$lib/opening";
+  import { readyLater } from "$lib/ready";
 
   const loadFlow = () => import("./Flow.svelte");
   const loadBookmarks = () => import("./Bookmarks.svelte");
@@ -364,6 +365,11 @@
   });
   $effect(() => {
     c.fromPile = waiting?.id ?? null;
+  });
+  // The next book is ready by the time it's picked.
+  const following = $derived(c.endCard && c.info ? (c.info.next?.id ?? waiting?.id ?? 0) : 0);
+  $effect(() => {
+    if (following) return readyLater([following], 0);
   });
   // The last book of a series known to be over, just read for the first time: the end card is the
   // whole run (see SeriesEnd). Caught up with one still coming out, it's the usual card.

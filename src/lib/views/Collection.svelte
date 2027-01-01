@@ -271,7 +271,7 @@
       <div class="fmeta">{credits(v)}{credits(v) ? " · " : ""}{s.count} {unitWord(s.isManga, s.count)}</div>
       {#if blurb(v, 260)}<p class="fsyn">{blurb(v, width > 200 ? 300 : 190)}</p>{/if}
       {#if next.book}
-        <button class="btn play" onclick={(e) => openReader(next.book.id, (e.currentTarget as HTMLElement).closest(".feature")?.querySelector("img") ?? null)}>
+        <button class="btn play" data-ready={next.book.id} onclick={(e) => openReader(next.book.id, (e.currentTarget as HTMLElement).closest(".feature")?.querySelector("img") ?? null)}>
           <Icon name="play" size={14} />{next.going ? "Continue" : "Read"}
           {next.book.label}
         </button>

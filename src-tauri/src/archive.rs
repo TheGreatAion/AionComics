@@ -373,6 +373,23 @@ pub(crate) fn rar_read_one(path: &Path, want: &str) -> Result<Vec<u8>> {
     bail!("{want} not found in archive")
 }
 
+/// How much of a page is read to learn its size.
+const HEAD: u64 = 64 * 1024;
+
+/// The pages looked at to tell whether a book's pages are long.
+fn samples(n: usize) -> [usize; 3] {
+    [n / 3, n / 2, n * 2 / 3]
+}
+
+fn head_size(bytes: Vec<u8>) -> Option<(u32, u32)> {
+    image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+fn mostly_tall(sizes: &[(u32, u32)]) -> bool {
+    const TALL: f64 = 2.0;
+    sizes.iter().filter(|(w, h)| f64::from(*h) / f64::from((*w).max(1)) >= TALL).count() * 2 > sizes.len()
+}
+
 /// Tiny least-recently-used map; capacities here are single digits.
 struct Lru<V> {
     cap: usize,
@@ -478,6 +495,10 @@ type ZipHandle = Arc<Mutex<Vec<Zip>>>;
 pub struct Archives {
     listings_dir: PathBuf,
     listings: Mutex<Lru<Arc<Listing>>>,
+    /// Books being listed: a second asker waits for the first rather than read it all again.
+    listing_now: Mutex<std::collections::HashMap<i64, Arc<Mutex<()>>>>,
+    /// Pages being shrunk to the screen, in the same way: (book, page, height).
+    shrinking_now: Mutex<std::collections::HashMap<(i64, usize, u32), Arc<Mutex<()>>>>,
     zips: Mutex<Lru<ZipHandle>>,
     solids: Mutex<Lru<Arc<SolidJob>>>,
     /// Cached RAR opening header bytes (tiny, ~20-60 bytes) so `rar_direct` skips re-reading them.
@@ -494,6 +515,8 @@ impl Archives {
         Self {
             listings_dir,
             listings: Mutex::new(Lru::new(16)),
+            listing_now: Mutex::default(),
+            shrinking_now: Mutex::default(),
             zips: Mutex::new(Lru::new(4)),
             solids: Mutex::new(Lru::new(4)),
             rar_heads: Mutex::new(Lru::new(8)),
@@ -551,6 +574,26 @@ impl Archives {
         }
     }
 
+    /// Close a book's file, its pages staying in memory: an open one can't be renamed or moved in
+    /// Explorer. Not while it's being read.
+    pub fn close_file(&self, id: i64) {
+        if self.cache.only_ready(id) {
+            self.zips.lock().unwrap().remove(id);
+            crate::pdf::release(id);
+        }
+    }
+
+    /// Hold on to the first pages of a book that may be opened next, letting go of an earlier one's.
+    pub fn keep_ready(&self, id: i64) {
+        if let Some(old) = self.cache.keep_ready(id)
+            && !self.cache.has_session(old)
+        {
+            self.zips.lock().unwrap().remove(old);
+            crate::pdf::release(old);
+            self.cache.evict_if_closed(old);
+        }
+    }
+
     /// Store an already-parsed listing (e.g. from `open_path`) so `open_comic` doesn't re-list it.
     pub fn cache_listing(&self, id: i64, listing: Listing) {
         self.listings.lock().unwrap().put(id, Arc::new(listing));
@@ -560,16 +603,21 @@ impl Archives {
         if let Some(l) = self.listings.lock().unwrap().get(id) {
             return Ok(l);
         }
-        let l = Arc::new(match self.saved_listing(id, path) {
-            Some(l) => l,
-            None => {
-                let l = list(path)?;
-                self.save_listing(id, path, &l);
-                l
-            }
-        });
-        self.listings.lock().unwrap().put(id, l.clone());
-        Ok(l)
+        let gate = self.listing_now.lock().unwrap().entry(id).or_default().clone();
+        let _turn = gate.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = self.listings.lock().unwrap().get(id) {
+            return Ok(l);
+        }
+        let listed = match self.saved_listing(id, path) {
+            Some(l) => Ok(l),
+            None => list(path).inspect(|l| self.save_listing(id, path, l)),
+        }
+        .map(Arc::new);
+        if let Ok(l) = &listed {
+            self.listings.lock().unwrap().put(id, l.clone());
+        }
+        self.listing_now.lock().unwrap().remove(&id);
+        listed
     }
 
     // Only CBR header listings are kept on disk: listing a large CBR seeks every header, whereas
@@ -706,14 +754,22 @@ impl Archives {
         if let Some(d) = dims {
             self.cache.put_dims(id, stamp, index, d);
         }
-        if let Some(copy) = make_screen_copy_fast(&raw.bytes, height, dims)? {
-            let arc: Arc<[u8]> = Arc::from(copy);
-            self.cache.put_screen(id, stamp, index, height, Some(arc.clone()));
-            Ok((arc.to_vec(), "image/jpeg", dims))
-        } else {
-            self.cache.put_screen(id, stamp, index, height, None);
-            Ok((raw.bytes.to_vec(), raw.mime, dims))
-        }
+        let key = (id, index, height);
+        let gate = self.shrinking_now.lock().unwrap().entry(key).or_default().clone();
+        let _turn = gate.lock().unwrap_or_else(|e| e.into_inner());
+        let copy = match self.cache.get_screen(id, stamp, index, height) {
+            Some(done) => Ok(done),
+            None => make_screen_copy_fast(&raw.bytes, height, dims).map(|copy| {
+                let copy: Option<Arc<[u8]>> = copy.map(Arc::from);
+                self.cache.put_screen(id, stamp, index, height, copy.clone());
+                copy
+            }),
+        };
+        self.shrinking_now.lock().unwrap().remove(&key);
+        Ok(match copy? {
+            Some(copy) => (copy.to_vec(), "image/jpeg", dims),
+            None => (raw.bytes.to_vec(), raw.mime, dims),
+        })
     }
 
     /// Small 320x480 JPEG thumbnail backed by the RAM cache at Background priority. Only the
@@ -906,28 +962,60 @@ impl Archives {
     /// Whether a book's pages are the long kind a webtoon is made of, from a few in the middle.
     /// Asks nothing of a book that would need unpacking first, or of a PDF, which has no such pages.
     pub fn pages_look_tall(&self, id: i64, path: &Path) -> bool {
-        const TALL: f64 = 2.0;
         let Ok(listing) = self.listing(id, path) else { return false };
         let n = listing.pages.len();
         if listing.kind == Kind::Pdf || n < 3 {
             return false;
         }
-        let size = |bytes: Vec<u8>| image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok();
-        let ratios: Vec<f64> = std::thread::scope(|s| {
-            let looks: Vec<_> = [n / 3, n / 2, n * 2 / 3]
+        let sizes: Vec<(u32, u32)> = std::thread::scope(|s| {
+            let looks: Vec<_> = samples(n)
                 .into_iter()
                 .map(|i| {
                     let listing = &listing;
                     s.spawn(move || {
                         self.page_head(id, path, listing, i)
-                            .and_then(size)
-                            .or_else(|| self.page_if_ready(id, path, i).ok().flatten().and_then(size))
+                            .and_then(head_size)
+                            .or_else(|| self.page_if_ready(id, path, i).ok().flatten().and_then(head_size))
                     })
                 })
                 .collect();
-            looks.into_iter().filter_map(|h| h.join().ok().flatten()).map(|(w, h)| f64::from(h) / f64::from(w.max(1))).collect()
+            looks.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
         });
-        ratios.iter().filter(|r| **r >= TALL).count() * 2 > ratios.len()
+        mostly_tall(&sizes)
+    }
+
+    /// What opening a book for the first time has to find out, found out ahead of time: a CBR's page
+    /// list is saved, and whether its pages are long is returned. None when it can't be read. Leaves
+    /// the file closed.
+    pub fn look_through(&self, id: i64, path: &Path) -> Option<bool> {
+        let listing = match self.saved_listing(id, path) {
+            Some(l) => l,
+            None => {
+                let l = list(path).ok()?;
+                self.save_listing(id, path, &l);
+                l
+            }
+        };
+        let n = listing.pages.len();
+        if listing.kind == Kind::Pdf || n < 3 {
+            return Some(false);
+        }
+        let mut zip = if listing.kind == Kind::Zip { Some(open_zip(path).ok()?) } else { None };
+        let sizes: Vec<(u32, u32)> = samples(n)
+            .into_iter()
+            .filter_map(|i| match zip.as_mut() {
+                Some(z) => {
+                    let mut head = Vec::new();
+                    zip_entry(z, &listing.pages[i]).ok()?.take(HEAD).read_to_end(&mut head).ok()?;
+                    head_size(head)
+                }
+                None => self
+                    .page_head(id, path, &listing, i)
+                    .and_then(head_size)
+                    .or_else(|| self.page_if_ready(id, path, i).ok().flatten().and_then(head_size)),
+            })
+            .collect();
+        Some(mostly_tall(&sizes))
     }
 
     /// Let go of a book's file handles, RAM entries, solid temp dir, and saved listing.
@@ -976,7 +1064,6 @@ impl Archives {
     /// can't be got at that way (a compressed CBR page, a solid CB7, a PDF).
     fn page_head(&self, id: i64, path: &Path, listing: &Listing, index: usize) -> Option<Vec<u8>> {
         use std::io::{Seek, SeekFrom};
-        const HEAD: u64 = 64 * 1024;
         let start = |mut f: File, at: u64, len: u64| -> Option<Vec<u8>> {
             f.seek(SeekFrom::Start(at)).ok()?;
             let mut buf = Vec::new();
@@ -1876,6 +1963,11 @@ mod new_kinds {
         assert!(archives.pages_look_tall(4, &book("Webtoon.cbz", 80, 400)));
         assert!(!archives.pages_look_tall(5, &book("Comic.cbz", 200, 300)));
         assert!(!archives.pages_look_tall(6, &book("Wide.cbz", 400, 200)));
+        // The same answers ahead of time, with no file left open.
+        assert_eq!(archives.look_through(8, &d.join("Webtoon.cbz")), Some(true));
+        assert_eq!(archives.look_through(9, &d.join("Comic.cbz")), Some(false));
+        assert_eq!(archives.look_through(10, &d.join("Gone.cbz")), None);
+        assert!(archives.zips.lock().unwrap().get(8).is_none());
         // A big page: only its start is read, and its size is still known from that.
         let big = d.join("Big.cbz");
         let mut z = zip::ZipWriter::new(File::create(&big).unwrap());

@@ -575,6 +575,18 @@ export interface ReaderInfo {
   nextDims: [number, number] | null;
 }
 
+/** A book got ready to open, and how it will. */
+export interface ReadyBook {
+  /** Its file's size and date: another means the file is. */
+  file: string;
+  startPage: number;
+  pageCount: number;
+  rtl: boolean;
+  webtoon: boolean;
+  /** It was left on a panel, so it opens in Guided View. */
+  guided: boolean;
+}
+
 /** A series read to its end: every book read, and known to be over. */
 export interface SeriesEnd {
   name: string;
@@ -917,6 +929,8 @@ export const api = {
   skipSuggestion: (id: number) => call<void>("skip_suggestion", { id }),
   openComic: (id: number) => call<ReaderInfo>("open_comic", { id, screen: screenHeight }),
   closeComic: (id: number) => call<void>("close_comic", { id }),
+  /** Read a book's first pages into memory before it's opened (see ready.ts). Null when it can't be yet. */
+  readyComic: (id: number, screen: number | null) => call<ReadyBook | null>("ready_comic", { id, screen }),
   pagePanels: (id: number, page: number, rtl: boolean) => call<Panel[]>("page_panels", { id, page, rtl }),
   /** Guided View: work out the book's panels in the background, from page `from` on. */
   panelsAhead: (id: number, from: number, rtl: boolean) => call<void>("panels_ahead", { id, from, rtl }),
@@ -1069,6 +1083,8 @@ const replaced = new SvelteMap<number, string>(
   })(),
 );
 const newFile = (id: number, join: "?" | "&") => (replaced.has(id) ? `${join}f=${replaced.get(id)}` : "");
+/** Changes when a book's file does. */
+export const fileStamp = (id: number) => replaced.get(id) ?? "";
 export function fileReplaced(id: number) {
   replaced.delete(id);
   replaced.set(id, Date.now().toString(36));

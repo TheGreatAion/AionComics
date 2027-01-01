@@ -196,7 +196,7 @@
                 <span class="sub">{c.label}</span>
                 <i class="bar"><i style:width="{progressOf(c) * 100}%"></i></i>
               </button>
-              <button class="play" title="Read" aria-label="Read {printed(c.seriesName)} {c.label}" onclick={() => openReader(c.id)}>
+              <button class="play" data-ready={c.id} title="Read" aria-label="Read {printed(c.seriesName)} {c.label}" onclick={() => openReader(c.id)}>
                 <Icon name="play" size={11} />
               </button>
             </div>

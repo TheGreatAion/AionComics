@@ -10,6 +10,7 @@
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
   import { ago, api, listText, printUrl, progressOf, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
+  import { readyLater } from "$lib/ready";
   import { dropSuggestion, lib, loadHome, loadSuggestions, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
@@ -180,6 +181,13 @@
   const pages = new Map<number, HTMLImageElement>();
   const read = (id: number) => openReader(id, pages.get(id) ?? null, units.get(id)?.querySelector<HTMLImageElement>(".cover img"));
   const resume = () => hero && read(hero.id);
+
+  // The book on top is ready to open before you reach for it, and the one under it next. Again when
+  // you come back from reading, on the page you stopped on.
+  const onTop = $derived(reader.id === null && hero ? [hero, pile[(at + 1) % pile.length]].map((c) => `${c.id}:${c.currentPage}`).join(" ") : "");
+  $effect(() => {
+    if (onTop) return readyLater([...new Set(onTop.split(" ").map((k) => parseInt(k)))]);
+  });
 
   // Off the pile, with the page you're on kept; reading the book again brings it back. Taking off
   // the book on top leaves the next one on top.
@@ -477,7 +485,7 @@
               </svg>
             {/if}
             <div class="actions">
-              <button class="btn play" onclick={resume}><Icon name="play" size={14} />Resume</button>
+              <button class="btn play" data-ready={hero.id} onclick={resume}><Icon name="play" size={14} />Resume</button>
               <button
                 class="ico"
                 title="All {unitWord(hero.isManga, 2)}"
@@ -513,6 +521,7 @@
                   class:flying={flying.includes(c.id)}
                   class:top={d === 0}
                   use:regUnit={c.id}
+                  data-ready={c.id}
                   title={d === 0 ? "Resume" : `${printed(c.seriesName)} ${c.label}`}
                   aria-label={d === 0 ? `Resume ${printed(c.seriesName)} ${c.label}` : `${printed(c.seriesName)} ${c.label}`}
                   tabindex={d <= BEHIND ? 0 : -1}
