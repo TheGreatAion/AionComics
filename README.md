@@ -37,7 +37,7 @@ Home opens on the page you left, with the others you're reading piled behind it.
 - **Collections and issues.** Finish a collection and the issues inside it are marked read too. Finish every issue and the collection is done.
 - **What's missing.** Match a series with Comic Vine and the issues you don't have show up in their place among your covers.
 - **Who made it.** Click a writer, an artist or a character to see everything of theirs you own.
-- **What to read next.** Give books stars, and Home picks out series you own and haven't started by the people you rated highest.
+- **What to read next.** Home picks out series you own and haven't started, going by what you've read and rated.
 
 <img src="docs/images/missing-issues.webp" width="100%" alt="A series with issues 5 and 6, and empty spaces marked Missing for 7 and 8">
 
@@ -85,7 +85,9 @@ New libraries use automatic folder detection. If you already have a library, ope
 
 Moving or renaming a book or folder in Explorer keeps its place and details, when there's exactly one book it could be: the same name and size, or for a big file the same size and date.
 
-A scan never empties the library: if the comics folder is missing (a disconnected drive) or holds no comics, it changes nothing and says so in the top bar; if more than a third of the books vanish at once, they're kept until you reconnect and rescan.
+While the drive with your comics is unplugged, Home turns its lights out and hangs up a closed sign, and opening a book shows the page you stopped on. Plug the drive back in and everything returns by itself.
+
+A scan never empties the library: if the comics folder is missing or holds no comics, it changes nothing; if more than a third of the books vanish at once, they're kept until you reconnect and rescan.
 
 </details>
 
@@ -100,7 +102,7 @@ A series reads left to right (most comics), right to left (manga) or top to bott
 <summary><b>Getting around</b></summary>
 
 - **The side panel** (Ctrl+B shows and hides it) is the way around the app: Home, the books you're partway through, the series added lately, Want to read, and every library opening into its series, with a filter over all of them. While it's hidden, the top bar has a Want to read button too. The top bar keeps back, search, your reading and Settings.
-- **Home** fits the window, and only scrolls if you have more libraries than one row holds. It opens on the page you stopped on, over that book's cover printed in its own color, with the writer, the page you're on, how far through you are and how long the rest should take at your pace. The other books you're reading are piled behind it: flip through them with the arrows under the book, ← and →, or the mouse wheel, and Enter resumes the one on top. Below are your libraries, each a fan of covers with its counts. If nothing was read in the last month, the books you most recently put down take the top spot.
+- **Home** fits the window, and only scrolls if you have more libraries than one row holds. It opens on the page you stopped on, over that book's cover printed in its own color, with who made it, the page you're on and how long the rest should take at your pace. Point at the names to see everyone. The other books you're reading are piled behind it: flip through them with the arrows under the book, ← and →, or the mouse wheel, and Enter resumes the one on top. Below are your libraries, each a fan of covers with its counts. If nothing was read in the last month, the books you most recently put down take the top spot.
 - **Library pages** are one grid of series covers, each with a bar showing how much you've read. Filter by name, sort by A to Z, last read, added or your rating, and show only series with books still unread, only ones you've started and not finished, or only your top rated. The headline is spelled out in letters cut from the library's own covers.
 - **Series pages** are a gallery of every volume or issue as a big cover (finished ones ticked). Click one and its details (story, credits, characters, Read or Resume) open in a bar along the bottom of the window; scroll over the bar or press More to see all of them. Click the book again or press Esc to close it. Double-click a cover to read it. Ctrl + the mouse wheel makes the covers bigger or smaller. A series split into formats (issues, collections, omnibus…) has a tab for each; drag the tabs to reorder them, and the series opens on the one in front. With details from Comic Vine, *Show missing* puts the issues you don't have in their place among your covers.
 - **Creators, characters and teams** each have a page: click a name in a book's details to see everything in your library by that creator or with that character, one row per series.
@@ -154,6 +156,7 @@ When the story runs across formats, a series gets an *In order* tab: its collect
 - **Or use a + button.** There's one on series pages, library pages, beside each library on Home and beside an opened library in the side panel. The + beside "Library" in the side panel makes a new library.
 - **Change where a book goes.** *Change* sends one book, or a whole group, to another series, a new series or another library.
 - **Two files with the same name.** Skip the new one, keep both, or replace yours. Keeping both gives the new one another name. Replacing puts your old file in the Recycle Bin, and your place, rating and details move to the new one.
+- **Books you already have.** AionComics says so instead of adding them again. If your copy is damaged, you can replace it with the new one, and your old file goes to the Recycle Bin.
 - **Folders and bundles work too.** A folder brings every comic inside it, at any depth, and a folder of loose pages becomes one .cbz. A .zip, .rar or .7z holding several comics is unpacked, and each book is placed on its own.
 - **Your originals stay where they were**, unless you tick *Move the originals to the Recycle Bin after*.
 - **Or copy them in yourself.** AionComics watches the comics folder and adds new books a few seconds after files stop changing. *Settings › Library › Auto add comics* turns this off.
@@ -351,6 +354,7 @@ src-tauri/src/
   files.rs      the one place that changes files in the comics folder
   jobs.rs       adding, moving and deleting, one job at a time
   missing.rs    books whose files have gone
+  away.rs       noticing the comics drive going and coming back
   removal.rs    hiding and deleting books
   health.rs     the library check
   archive.rs    CBZ/CBR/CB7/EPUB page access, RAR extraction cache, thumbnails
