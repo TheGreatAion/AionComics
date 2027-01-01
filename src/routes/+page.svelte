@@ -55,6 +55,7 @@
   const route = $derived(nav.current);
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let refreshedAt = -4000;
+  let refreshAt = 0;
   let shellReady = $state(false);
   const showActivity = $derived(
     files.panel || files.jobs.some((j) => (j.state === "paused" && j.note === "drive") || (j.state === "waiting" && j.note === "other-window")),
@@ -140,15 +141,21 @@
           }
           if (!holding()) lib.version++;
         }),
-        // Comic Vine details arrive one book at a time: the first shows straight away, and the
-        // screen refreshes at most every few seconds after that.
-        listen("metadata-changed", () => {
-          if (refreshTimer || holding()) return;
+        // Comic Vine details arrive one book at a time, about one a second. The first shows straight
+        // away, and so do all of them on a series' page and the last one anywhere; other pages
+        // refresh at most every few seconds.
+        listen<{ comicId: number; left: number }>("metadata-changed", (e) => {
+          if (holding()) return;
+          const soon = nav.current.name === "series" || e.payload?.left === 0;
+          const at = Math.max(performance.now(), refreshedAt + (soon ? 900 : 4000));
+          if (refreshTimer && refreshAt <= at) return;
+          clearTimeout(refreshTimer);
+          refreshAt = at;
           refreshTimer = setTimeout(() => {
             refreshTimer = undefined;
             refreshedAt = performance.now();
             lib.version++;
-          }, Math.max(0, refreshedAt + 4000 - performance.now()));
+          }, at - performance.now());
         }),
         listen("closing-shared", () => (sheets.closing = true)),
         listen<string>("open-file", (e) => openFile(e.payload)),

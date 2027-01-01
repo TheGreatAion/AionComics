@@ -27,12 +27,15 @@ const issues = [
 ];
 const volume = { id: "9001", name: "Saga", startYear: "1988", publisher: "DC Comics", count: 300, image: cover(books[0].id), deck: "The adventures of John Constantine.", description: null, language: null, firstIssue: "1 · Hunger", lastIssue: "300 · Tainted Love", score: 1 };
 const refused = [];
+// The issues whose details were fetched while the matches were checked.
+const ahead = [];
 let answer = (cmd, args) => {
   if (cmd === "cv_search") return { ok: true, body: { query: "Saga", volumes: [volume] } };
   if (cmd === "cv_volume_issues") return { ok: true, body: issues };
   if (cmd === "cv_plan") return { ok: true, body: { issues, proposals: books.map((b, i) => ({ comicId: b.id, label: b.label, section: "", issueId: issues[i].id, confidence: "sure" })) } };
   if (cmd === "cv_apply_book") return { ok: true, body: 1 };
   if (cmd === "cv_apply") return { ok: true, body: args.pairs.filter((p) => p.issueId).length };
+  if (cmd === "cv_ahead") { ahead.push(args.issueIds); return { ok: true, body: null }; }
   if (cmd.startsWith("cv_") && cmd !== "cv_status" && cmd !== "cv_after_adding") { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 };
@@ -55,6 +58,7 @@ const step = async (label) => {
 await q(`window.__aionNav.sheets.matching = { seriesId: ${series.id}, isManga: false, name: "Saga", comicId: ${books[0].id}, label: ${JSON.stringify(books[0].label)}, count: 2 }; 1`);
 const one = await step("M1 one book matched");
 ok("one book: says what it was matched to", /Matched/.test(one) && /#1 · Hunger/.test(one) && /Saga · 1988 · DC Comics/.test(one) && /fill in by themselves/.test(one), one);
+ok("one book: its details were asked for while it was checked, then no more", JSON.stringify(ahead) === JSON.stringify([[issues[0].id], []]), JSON.stringify(ahead));
 ok("one book: both covers shown", (await q(`[...document.querySelectorAll('${D} .both img')].filter((i) => i.naturalWidth > 0).length`)) === 2);
 await c.clickText(`${D} .foot .pill`, "^Done$");
 await wait(800);
@@ -89,6 +93,7 @@ answer = (cmd, args) => {
   // Comic Vine's plan is for the whole series; the matcher keeps the picked two.
   if (cmd === "cv_plan") return { ok: true, body: { issues: vols, proposals: kb.map((b, i) => ({ comicId: b.id, label: b.label, section: "", issueId: vols[i].id, confidence: "sure" })) } };
   if (cmd === "cv_apply_books") { applied = args; return { ok: true, body: args.pairs.length }; }
+  if (cmd === "cv_ahead") return { ok: true, body: null };
   if (cmd.startsWith("cv_") && cmd !== "cv_status" && cmd !== "cv_after_adding" && cmd !== "cv_book_covers" && cmd !== "cv_book_faces" && cmd !== "cv_book_teams") { refused.push(cmd); return { ok: false, body: "refused in test" }; }
   return null;
 };

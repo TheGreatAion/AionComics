@@ -236,6 +236,16 @@ pub(crate) async fn cv_plan(state: State<'_, Shared>, series_id: i64, volume_id:
     .map_err(err)
 }
 
+/// The issues you're checking the matches of: their details are fetched meanwhile. None stops it.
+#[tauri::command]
+pub(crate) fn cv_ahead(state: State<Shared>, issue_ids: Vec<String>) {
+    let state = state.inner().clone();
+    let turn = state.comicvine.look();
+    if !issue_ids.is_empty() {
+        std::thread::spawn(move || cv::ahead(&state.comicvine, &issue_ids, turn));
+    }
+}
+
 /// Save the matches. Credits and characters follow in the background.
 #[tauri::command]
 pub(crate) async fn cv_apply(state: State<'_, Shared>, series_id: i64, volume_id: String, pairs: Vec<cv::Pair>) -> CmdResult<usize> {

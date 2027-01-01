@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, paragraphs, shortDate, unitWord, type CvIssue, type CvOtherBook, type CvProposal, type CvVolume } from "$lib/api";
+  import { askAgain } from "$lib/pictures";
   import { beta, lib, nav, sheets } from "$lib/state.svelte";
   import { flushSync, untrack } from "svelte";
   import Cover from "./Cover.svelte";
@@ -111,6 +112,18 @@
     step = "done";
     lib.version++;
   }
+
+  // While the matches are checked, their details are fetched, so they're there on saving.
+  const paired = $derived(step === "review" ? rows.flatMap((r) => r.issueId ?? []).join() : "");
+  $effect(() => {
+    if (!paired) return;
+    const ids = paired.split(",");
+    const t = setTimeout(() => api.cvAhead(ids).catch(() => {}), 300);
+    return () => {
+      clearTimeout(t);
+      api.cvAhead([]).catch(() => {});
+    };
+  });
 
   const byId = $derived(new Map(issues.map((i) => [i.id, i])));
   const matched = $derived(rows.filter((r) => r.issueId).length);
@@ -294,7 +307,7 @@
       {#snippet volume(v: CvVolume)}
         {@const line = summary(v)}
         <button class="volume" class:on={chosen?.id === v.id} class:away={!!v.language} onclick={() => (chosen = v)} ondblclick={next}>
-          {#if v.image}<img src={v.image} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
+          {#if v.image}<img src={v.image} onerror={(e) => askAgain(e, v.image!)} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
           <span class="info">
             <span class="vname">{v.name}</span>
             <span class="meta fine">
@@ -327,7 +340,7 @@
           {#if chosen}
             {@const first = split(chosen.firstIssue)}
             {@const last = split(chosen.lastIssue)}
-            {#if chosen.image}<img class="big" src={bigger(chosen.image)} alt="" />{/if}
+            {#if chosen.image}<img class="big" src={bigger(chosen.image)} onerror={(e) => askAgain(e, bigger(chosen!.image)!, chosen!.image)} alt="" />{/if}
             <h3>{chosen.name}</h3>
             <div class="meta">
               {[chosen.startYear, chosen.publisher, chosen.count ? `${chosen.count} ${unit(chosen.count)}` : null].filter(Boolean).join(" · ")}
@@ -349,7 +362,7 @@
               <div class="lbl fine">First {unit(2)}</div>
               <div class="strip">
                 {#each chosenIssues.slice(0, 6) as i (i.id)}
-                  {#if i.image}<img src={i.image} alt="" title={i.number ? mark(i.number) : ""} loading="lazy" />{/if}
+                  {#if i.image}<img src={i.image} onerror={(e) => askAgain(e, i.image!)} alt="" title={i.number ? mark(i.number) : ""} loading="lazy" />{/if}
                 {/each}
               </div>
             {/if}
@@ -373,7 +386,7 @@
             <Cover id={o.comicId} width={40} />
             <span class="local">{o.label}<span class="section">{KIND[o.kind] ?? o.kind}</span></span>
             <span class="arrow">→</span>
-            {#if pic}<img src={pic} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
+            {#if pic}<img src={pic} onerror={(e) => askAgain(e, pic)} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
             <span class="cvname">
               {#if o.volume}
                 {o.volume.name}
@@ -397,7 +410,7 @@
               </form>
               {#each o.found ?? [] as v (v.id)}
                 <button class="hit" onclick={() => pickOther(o, v)}>
-                  {#if v.image}<img src={v.image} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
+                  {#if v.image}<img src={v.image} onerror={(e) => askAgain(e, v.image!)} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
                   <span>{v.name}<span class="fine dim">{[v.startYear, v.publisher, v.count ? `${v.count} ${v.count === 1 ? "issue" : "issues"}` : null].filter(Boolean).join(" · ")}</span></span>
                 </button>
               {/each}
@@ -424,7 +437,7 @@
               }}
               onmouseenter={() => (lookAt = i.id)}
             >
-              {#if i.image}<img src={i.image} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
+              {#if i.image}<img src={i.image} onerror={(e) => askAgain(e, i.image!)} alt="" loading="lazy" />{:else}<span class="noimg small"></span>{/if}
               <span class="iname">
                 <span>{[i.number ? mark(i.number) : null, i.name].filter(Boolean).join(" ")}</span>
                 {#if i.storeDate || i.coverDate}<span class="fine dim">{i.storeDate ? `On sale ${shortDate(i.storeDate)}` : shortDate(i.coverDate)}</span>{/if}
@@ -437,7 +450,7 @@
         </div>
         <div class="detail">
           {#if seen}
-            {#if seen.image}<img class="big" src={bigger(seen.image)} alt="" />{/if}
+            {#if seen.image}<img class="big" src={bigger(seen.image)} onerror={(e) => askAgain(e, bigger(seen!.image)!, seen!.image)} alt="" />{/if}
             <h3>{[seen.number ? mark(seen.number) : null, seen.name].filter(Boolean).join(" ")}</h3>
             <div class="meta">
               {[seen.storeDate ? `On sale ${shortDate(seen.storeDate)}` : null, seen.coverDate ? `cover date ${new Date(seen.coverDate.slice(0, 10) + "T12:00").toLocaleDateString([], { month: "long", year: "numeric" })}` : null].filter(Boolean).join(" · ")}
@@ -456,7 +469,7 @@
               {r.label}{#if r.section}<span class="section">{r.section}</span>{/if}
             </span>
             <span class="arrow">→</span>
-            {#if issue?.image}<img src={issue.image} alt="" loading="lazy" decoding="async" />{:else}<span class="noimg small"></span>{/if}
+            {#if issue?.image}<img src={issue.image} onerror={(e) => askAgain(e, issue.image!)} alt="" loading="lazy" decoding="async" />{:else}<span class="noimg small"></span>{/if}
             <select
               class="field"
               value={r.issueId ?? ""}
@@ -499,7 +512,7 @@
             {#if issue}
               <span class="to"><Icon name="arrowRight" size={22} /></span>
               <figure>
-                {#if issue.image}<img class="cv" src={bigger(issue.image)} alt="" />{:else}<span class="noimg cv"></span>{/if}
+                {#if issue.image}<img class="cv" src={bigger(issue.image)} onerror={(e) => askAgain(e, bigger(issue.image)!, issue.image)} alt="" />{:else}<span class="noimg cv"></span>{/if}
                 <figcaption>Comic Vine</figcaption>
               </figure>
             {/if}

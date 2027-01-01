@@ -31,6 +31,12 @@ const SPARE: usize = 15;
 /// takes two or three requests, and it shouldn't slip in between them.
 const QUIET: Duration = Duration::from_millis(2500);
 
+/// How many books of a series have their details fetched while you check its matches: the rest
+/// follow once it's saved, and a change of mind costs no more of the allowance than this.
+const AHEAD: usize = 30;
+/// Details this fresh needn't be asked for again on saving a match.
+const JUST_NOW: Duration = Duration::from_secs(900);
+
 pub const HOUR: Duration = Duration::from_secs(3600);
 pub const DAY: Duration = Duration::from_secs(86_400);
 
@@ -102,6 +108,8 @@ pub struct Client {
     /// Wakes the background queue when there's new work or a new key; true until it has looked.
     wake: Condvar,
     woken: Mutex<bool>,
+    /// Which look at a series' matches is being fetched ahead for (see `ahead`).
+    looking: AtomicUsize,
 }
 
 impl Client {
@@ -119,6 +127,7 @@ impl Client {
             waiting: AtomicUsize::new(0),
             wake: Condvar::new(),
             woken: Mutex::new(false),
+            looking: AtomicUsize::new(0),
         }
     }
 
@@ -135,6 +144,11 @@ impl Client {
     pub fn nudge(&self) {
         *self.woken.lock().unwrap() = true;
         self.wake.notify_all();
+    }
+
+    /// The matches being checked changed: what was fetched ahead for the last ones stops.
+    pub fn look(&self) -> usize {
+        self.looking.fetch_add(1, Ordering::SeqCst) + 1
     }
 
     /// Wait for a nudge, a minute at most.
@@ -1072,7 +1086,8 @@ pub fn apply(
         if had_id.as_deref() != Some(issue.id.as_str()) {
             db::write_layer(conn, p.comic_id, "cv", &Meta::new(), now)?;
         }
-        if fresh {
+        let here = fresh && client.kept(&format!("issue/4000-{}", issue.id), &details_query(), JUST_NOW).is_some();
+        if fresh && !here {
             client.forget(&format!("issue/4000-{}", issue.id), &details_query());
         }
         let mut m = Meta::new();
@@ -1096,10 +1111,32 @@ pub fn apply(
             "INSERT OR REPLACE INTO cv_queue(comic_id, issue_id, added_at) VALUES(?1, ?2, ?3)",
             params![p.comic_id, issue.id, now],
         )?;
+        // Fetched while you checked the match. An arc's parts may still have to be asked for, so
+        // with those on it's left to the queue.
+        if here
+            && !arcs_on(conn)
+            && let Ok(m) = details(client, &issue.id, false, ask)
+        {
+            save_details(conn, p.comic_id, &issue.id, m, now)?;
+        }
         n += 1;
     }
     client.nudge();
     Ok(n)
+}
+
+/// Fetch the details of the issues you're checking the matches of, so they're here when you save.
+/// Stops once there's a later `turn` (see `Client::look`): other issues, or none when you're done.
+pub fn ahead(client: &Client, issues: &[String], turn: usize) {
+    for (i, id) in issues.iter().take(AHEAD).enumerate() {
+        if !client.has_key() || client.looking.load(Ordering::SeqCst) != turn {
+            return;
+        }
+        let ask = if i == 0 { Ask::Now } else { Ask::Background };
+        if client.get(&format!("issue/4000-{id}"), &details_query(), JUST_NOW, ask).is_err() {
+            return;
+        }
+    }
 }
 
 // ---------- background details ----------
@@ -2330,6 +2367,43 @@ mod tests {
         let pairs = [Pair { comic_id: 2, issue_id: Some("1002".into()) }];
         assert_eq!(apply(&client, &conn, 1, "777", &pairs, true, true, 10).unwrap(), 1);
         assert_eq!(seen.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn details_fetched_while_checking_are_there_on_saving() {
+        let (conn, _) = library("ahead");
+        let (client, seen) = stand_in("ahead", Duration::from_millis(5), Duration::ZERO, |url| match url.split(['/', '?']).nth(1) {
+            Some("volume") => json!({ "results": { "id": 777, "name": "Absolute Batman" } }),
+            Some("issue") => issue_answer(2),
+            _ => json!({ "number_of_total_results": 2, "results": [
+                { "id": 1001, "issue_number": "1", "cover_date": "2024-12-01" }, { "id": 1002, "issue_number": "2", "cover_date": "2024-12-20" } ]}),
+        });
+        let save = || apply(&client, &conn, 1, "777", &[Pair { comic_id: 2, issue_id: Some("1002".into()) }], true, true, 10).unwrap();
+        let asked = || seen.lock().unwrap().iter().filter(|u| u.starts_with("/issue/")).count();
+        ahead(&client, &["1002".into()], client.look());
+        assert_eq!(asked(), 1);
+        save();
+        // All there, with nothing left for the queue and nothing asked twice.
+        assert_eq!(db::read_layer(&conn, 2, "cv").unwrap()["writer"], "Scott Snyder");
+        assert!(queued(&conn).is_empty());
+        assert_eq!(asked(), 1);
+        // Matched again later on, its details are asked for again.
+        let file = std::fs::File::options().write(true).open(client.cache_path("issue/4000-1002", &details_query())).unwrap();
+        file.set_modified(std::time::SystemTime::now() - HOUR).unwrap();
+        save();
+        assert_eq!(queued(&conn), [(2, "1002".to_string())]);
+    }
+
+    #[test]
+    fn fetching_ahead_stops_when_the_choice_changes() {
+        let (client, seen) = stand_in("change", Duration::from_millis(60), Duration::from_millis(20), |_| issue_answer(0));
+        let turn = client.look();
+        std::thread::scope(|s| {
+            s.spawn(|| ahead(&client, &(0..20).map(|i| i.to_string()).collect::<Vec<_>>(), turn));
+            std::thread::sleep(Duration::from_millis(30));
+            client.look();
+        });
+        assert!(seen.lock().unwrap().len() <= 2);
     }
 
     #[test]

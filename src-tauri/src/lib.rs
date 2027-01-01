@@ -1514,6 +1514,7 @@ pub fn run() {
             commands::comicvine::metron_open_license,
             commands::comicvine::metron_set_key,
             commands::comicvine::cv_plan,
+            commands::comicvine::cv_ahead,
             commands::comicvine::cv_apply,
             commands::comicvine::cv_apply_book,
             commands::comicvine::cv_apply_books,
