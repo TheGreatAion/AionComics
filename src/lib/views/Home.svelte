@@ -1,6 +1,8 @@
 <script module lang="ts">
   // Home is drawn on once, as AionComics starts.
   let drawn = false;
+  // Books whose artist has been asked for.
+  const sought = new Set<number>();
 </script>
 
 <script lang="ts">
@@ -9,7 +11,7 @@
   import { SvelteMap } from "svelte/reactivity";
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
-  import { ago, api, listText, printUrl, progressOf, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
+  import { ago, api, listText, printUrl, progressOf, remote, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
   import { readyLater } from "$lib/ready";
   import { dropSuggestion, lib, loadHome, loadSuggestions, nav, openReader, reader, search, sheets, showMenu, undoable } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
@@ -98,6 +100,10 @@
     const [story, art] = [names(m.fields.writer), names(m.fields.penciller)];
     const credits = story && story === art ? [{ role: "Story and art", names: story }] : [{ role: "Story", names: story }, { role: "Art", names: art }];
     about.set(c.id, { credits: credits.filter((x) => x.names), secsPerPage: s && s.pages >= 5 ? s.seconds / s.pages : null });
+    // No artist: Comic Vine may know, and is asked once while AionComics is open.
+    if (art || remote || sought.has(c.id)) return;
+    sought.add(c.id);
+    if (await api.cvDetailsNow(c.id).catch(() => false)) await learn(c);
   }
   $effect(() => {
     if (!hero) return;
