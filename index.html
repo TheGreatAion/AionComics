@@ -281,7 +281,7 @@
       <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.7l-5.12 2.7.98-5.72L3.7 9.64l5.75-.84z"/></svg><span id="why" aria-live="polite">Choose a star rating to try the demo.</span></p>
     </div>
     <dl>
-      <dt>How recommendations work</dt><dd>Once you’ve given three books at least four stars, Home looks for other work by those writers and artists. It only suggests series in your library that you haven’t started.</dd>
+      <dt>How recommendations work</dt><dd>Once you’ve finished three books, or given them at least four stars, Home looks for more by the same writers and artists or about the same characters. It only suggests series in your library that you haven’t started.</dd>
       <dt>Series ratings</dt><dd>Rate a whole series or use the average of your individual book ratings. Sort your library by rating to see your favorites first.</dd>
     </dl>
   </div>
@@ -336,9 +336,10 @@
     <h2>Managing files</h2>
     <dl>
       <dt>Adding comics</dt><dd>Drop a folder or ZIP onto the window to review where each book will go before you click Add. To skip the preview, drop a new issue directly onto its series.</dd>
-      <dt>Duplicate filenames</dt><dd>Skip the new file, keep both copies, or replace the old one. If you replace it, you keep your reading progress and rating.</dd>
+      <dt>Duplicate filenames</dt><dd>Skip the new file, keep both copies, or replace the old one. If you replace it, you keep your reading progress and rating. AionComics also tells you when a book is already in your library, and can replace a damaged copy.</dd>
       <dt>Moving and renaming books</dt><dd>Rename a series folder in File Explorer and its title in AionComics updates by itself. The series keeps its rating, tabs, and your progress. Books you move keep their progress and details when AionComics recognizes them on the next scan.</dd>
       <dt>Missing files</dt><dd>AionComics keeps your progress, bookmarks, ratings, and book details for 30 days. They’re restored if the file turns up during that time.</dd>
+      <dt>Unplugged drives</dt><dd>If your comics are on a drive that isn’t plugged in, Home hangs up a closed sign. Plug it back in and everything returns by itself.</dd>
     </dl>
   </div>
 </section>
@@ -359,7 +360,7 @@
   <div>
     <details><summary>Will AionComics change my files?</summary><p>Scanning leaves your files in place. AionComics saves progress, details, and panel edits in its own database. You can move books or send them to the Recycle Bin from the app.</p></details>
     <details><summary>Can I keep my current folders?</summary><p>Yes. Choose your comics folder during setup. Use Review folders to change which folders appear as libraries, series, or sections without moving anything on disk.</p></details>
-    <details><summary>What is Advanced Guided View?</summary><p>Standard Guided View finds panels with a set of rules. Advanced Guided View uses Kilo 89, a model I trained to find them. On the same 433 comic and manga pages from my library, Standard got 288 right and Advanced got 405. To turn it on, go to Settings › Guided View. It runs on your PC and comes with the Windows installer. <a href="https://github.com/TheGreatAion/AionComics/blob/v1.7.8/docs/advanced-guided-view.md">Read how it works</a>.</p></details>
+    <details><summary>What is Advanced Guided View?</summary><p>Standard Guided View finds panels with a set of rules. Advanced Guided View uses Kilo 89, a model I trained to find them. On the same 433 comic and manga pages from my library, Standard got 288 right and Advanced got 405. To turn it on, go to Settings › Guided View. It runs on your PC and comes with the Windows installer. <a href="https://github.com/TheGreatAion/AionComics/blob/v1.7.9/docs/advanced-guided-view.md">Read how it works</a>.</p></details>
     <details><summary>Can I read offline?</summary><p>Yes. You can browse local books and use Guided View offline. Looking up book details and downloading updates require an internet connection.</p></details>
     <details><summary>Do I need a Comic Vine account?</summary><p>Only if you want to look up details on Comic Vine. Add your free API key during setup or under Settings › Book details. You can also edit book details yourself.</p></details>
     <details><summary>How do I move my library to another PC?</summary><p>Choose Export library in Settings › Backups. Copy the backup and your comics to the new PC, keeping the same folder structure. On the welcome screen, choose Restore from a backup and reconnect your comics folder.</p></details>
@@ -371,12 +372,12 @@
   <div id="download">
     <div>
       <h2>Download for Windows</h2>
-      <p><span id="version">Version 1.7.8</span> · <time datetime="2026-12-30">December 30, 2026</time> · <a id="notes" href="https://github.com/TheGreatAion/AionComics/releases/tag/v1.7.8">Release notes</a></p>
+      <p><span id="version">Version 1.7.9</span> · <time datetime="2027-01-01">January 1, 2027</time> · <a id="notes" href="https://github.com/TheGreatAion/AionComics/releases/tag/v1.7.9">Release notes</a></p>
       <p>Requires 64-bit Windows (x64) and the Microsoft Edge WebView2 Runtime.</p>
     </div>
     <div class="builds">
-      <a id="installer" class="pill" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.8/AionComics_1.7.8_x64-setup.exe">Windows installer <span>51.1 MB</span></a>
-      <a id="portable" class="outlined" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.8/AionComics_1.7.8_x64_portable.exe">Portable version <span>16.2 MB</span></a>
+      <a id="installer" class="pill" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.9/AionComics_1.7.9_x64-setup.exe">Windows installer <span>51.2 MB</span></a>
+      <a id="portable" class="outlined" href="https://github.com/TheGreatAion/AionComics/releases/download/v1.7.9/AionComics_1.7.9_x64_portable.exe">Portable version <span>16.5 MB</span></a>
       <p>The installer includes Advanced Guided View and supports automatic updates. The portable version runs without installation and uses Standard Guided View.</p>
       <p class="tip"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM17 9.5h1.5a2.75 2.75 0 0 1 0 5.5H17"/><path fill="currentColor" stroke="none" d="M10.5 16.3c-2-1.4-2.9-2.3-2.9-3.5 0-1.6 2.1-2 2.9-.6.8-1.4 2.9-1 2.9.6 0 1.2-.9 2.1-2.9 3.5z"/></svg><span>AionComics is free. If you like it, you can <a href="https://ko-fi.com/thegreataion">leave a tip on Ko-fi</a>.</span></p>
     </div>
