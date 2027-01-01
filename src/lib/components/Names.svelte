@@ -120,12 +120,12 @@
     flex: none;
     color: var(--text-2);
   }
-  /* Everyone: a small panel under the line. The space above it belongs to it, so the pointer can
+  /* Everyone: a small panel under the line, over the pile of books too. The space above it belongs to it, so the pointer can
      cross to it. */
   .all {
     position: absolute;
     top: 100%;
-    z-index: 5;
+    z-index: 26;
     padding-top: 10px;
   }
   section {
@@ -144,7 +144,7 @@
     margin: 0;
     padding: 0;
     list-style: none;
-    columns: 3 130px;
+    columns: 3 120px;
     column-gap: 20px;
     font: 400 14px/24px var(--font);
     letter-spacing: 0;

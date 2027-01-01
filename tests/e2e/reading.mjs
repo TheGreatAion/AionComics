@@ -166,6 +166,8 @@ for (const [w, h] of [[2560, 1440], [1400, 900], [1100, 800], [1100, 700], [700,
   ok("  pointing at them lists everyone", (await list()).join("|") === SIXTEEN.join("|"));
   const off = await q(`(() => { const r = document.querySelector(".hero .credits section").getBoundingClientRect(); return r.left < 0 || r.right > innerWidth || r.bottom > innerHeight && document.documentElement.scrollHeight <= innerHeight; })()`);
   ok("  all of it on screen", !off);
+  const under = await q(`[...document.querySelectorAll(".hero .credits li")].filter((e) => { const r = e.getBoundingClientRect(); return !document.elementFromPoint(r.left + 20, r.top + r.height / 2)?.closest(".credits section"); }).length`);
+  ok("  and nothing over it", under === 0, `${under} covered`);
   await c.shot(`N ${w}x${h}`);
   await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 3, y: 3 });
   ok("  and it goes away again", await until(async () => !(await list()).length, 3000));
