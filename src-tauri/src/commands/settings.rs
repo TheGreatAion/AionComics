@@ -372,11 +372,12 @@ pub(crate) fn remote_status(state: State<Shared>) -> CmdResult<remote::Status> {
     remote::status(&state.conn.lock().unwrap(), None).map_err(err)
 }
 
-/// Share only on the selected adapter until switched off or the app quits.
+/// Share only on the selected adapter until switched off (or the app quits, with no phone app paired).
 #[tauri::command(async)]
 pub(crate) fn set_remote(app: AppHandle, state: State<Shared>, on: bool, address: Option<String>) -> CmdResult<remote::Status> {
     let conn = state.conn.lock().unwrap();
     let problem = if on { remote::start(&app, &conn, address.as_deref()).err().map(|e| e.to_string()) } else { remote::stop(); None };
+    remote::remember(&conn, if on && problem.is_none() { address.as_deref() } else { None });
     let status = remote::status(&conn, problem).map_err(err);
     drop(conn);
     tray::sync(&app);
@@ -398,7 +399,7 @@ pub(crate) fn quit(app: AppHandle) {
 #[tauri::command(async)]
 pub(crate) fn new_remote_code(state: State<Shared>) -> CmdResult<remote::Status> {
     let conn = state.conn.lock().unwrap();
-    remote::new_code().map_err(err)?;
+    remote::new_code(&conn).map_err(err)?;
     remote::status(&conn, None).map_err(err)
 }
 

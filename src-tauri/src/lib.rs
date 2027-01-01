@@ -1051,6 +1051,44 @@ fn remote_call(app: &AppHandle, cmd: &str, a: &serde_json::Value) -> Result<serd
         "cv_book_faces" => out(block_on(cv_book_faces(st(), arg(a, "id")?))),
         "cv_book_teams" => out(block_on(cv_book_teams(st(), arg(a, "id")?))),
         "take_open_request" => Ok(serde_json::Value::Null),
+        // The phone app keeping a copy of a book: its file's name and size, and its series.
+        "book_file" => {
+            let id: i64 = arg(a, "id")?;
+            let s = st();
+            let (path, _) = s.comic_path(id).map_err(err)?;
+            let size = std::fs::metadata(&path).map_err(err)?.len();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("book.cbz").to_string();
+            let series: String = s
+                .read()
+                .query_row("SELECT s.name FROM comics c JOIN series s ON s.id=c.series_id WHERE c.id=?1", [id], |r| r.get(0))
+                .map_err(err)?;
+            Ok(serde_json::json!({ "name": name, "size": size, "series": series }))
+        }
+        // Where you are in the books the phone app keeps copies of, to bring both up to date.
+        "progress_of" => {
+            let ids: Vec<i64> = arg(a, "ids")?;
+            let state = st();
+            let conn = state.read();
+            let mut q = conn
+                .prepare_cached("SELECT current_page, num_pages, read, last_read_at FROM comics WHERE id=?1")
+                .map_err(err)?;
+            let found: Vec<serde_json::Value> = ids
+                .iter()
+                .filter_map(|&id| {
+                    q.query_row([id], |r| {
+                        Ok(serde_json::json!({
+                            "id": id,
+                            "page": r.get::<_, i64>(0)?,
+                            "pages": r.get::<_, Option<i64>>(1)?,
+                            "read": r.get::<_, bool>(2)?,
+                            "lastReadAt": r.get::<_, Option<i64>>(3)?,
+                        }))
+                    })
+                    .ok()
+                })
+                .collect();
+            Ok(serde_json::Value::Array(found))
+        }
         _ => Err("That can only be done on the PC.".into()),
     }
 }
@@ -1304,6 +1342,16 @@ pub fn run() {
                 }
             };
             app.manage(state.clone());
+            // A phone app paired with this PC reads from it: sharing comes back on as it was.
+            {
+                let (app, state) = (app.handle().clone(), state.clone());
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    remote::resume(&app, &state.conn.lock().unwrap());
+                    let icon = app.clone();
+                    let _ = app.run_on_main_thread(move || tray::sync(&icon));
+                });
+            }
             {
                 let app = app.handle().clone();
                 state.panel_model.on_better(move |id, page| {

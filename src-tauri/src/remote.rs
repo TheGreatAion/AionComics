@@ -20,6 +20,13 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio_rustls::{TlsAcceptor, rustls};
 
 const PORT_SETTING: &str = "remote_port";
+/// Phones with the AionComics app, paired once: their keys' digests, kept across restarts.
+const DEVICES_SETTING: &str = "remote_devices";
+/// The most apps kept paired at once; pairing one more lets the oldest go.
+const MAX_DEVICES: usize = 10;
+/// The address shared on, while sharing is on: with a phone app paired, it comes back on there
+/// when AionComics starts.
+const ON_SETTING: &str = "remote_on_address";
 const PORT: u16 = 8642;
 const COOKIE: &str = "__Host-aion_key";
 const SESSION: i64 = 86400;
@@ -41,6 +48,33 @@ static WRONG: LazyLock<Mutex<Wrong>> = LazyLock::new(Mutex::default);
 struct Access {
     pairing: Option<(String, i64)>,
     keys: VecDeque<([u8; 32], i64)>,
+    /// The AionComics app on a phone: signed in until "new code", even after AionComics restarts.
+    devices: Vec<Device>,
+}
+
+#[derive(Clone, Serialize, serde::Deserialize)]
+struct Device {
+    /// The key's SHA-256, in hex: the key itself is only ever on the phone.
+    hash: String,
+    name: String,
+    added: i64,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn load_devices(conn: &Connection) -> Vec<Device> {
+    db::get_setting(conn, DEVICES_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
+fn save_devices(conn: &Connection, devices: &[Device]) -> anyhow::Result<()> {
+    db::set_setting(conn, DEVICES_SETTING, &serde_json::to_string(devices)?)?;
+    Ok(())
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -76,16 +110,35 @@ impl Access {
         Ok(key)
     }
 
+    /// A key for the app on a phone, kept until "new code".
+    fn give_device_key(&mut self, name: &str, now: i64) -> anyhow::Result<String> {
+        let key = hex(&random_bytes::<32>()?);
+        if self.devices.len() >= MAX_DEVICES {
+            self.devices.remove(0);
+        }
+        let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+        self.devices.push(Device { hash: hex(&sha256(key.as_bytes())), name, added: now });
+        self.pairing = None;
+        Ok(key)
+    }
+
     fn authenticated(&self, key: &str, now: i64) -> bool {
+        if key.is_empty() {
+            return false;
+        }
         let digest = sha256(key.as_bytes());
+        let hashed = hex(&digest);
         self.keys.iter().any(|(hash, until)| *until > now && *hash == digest)
+            || self.devices.iter().any(|d| d.hash.len() == hashed.len() && d.hash.bytes().zip(hashed.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) == 0)
     }
 }
 
-pub fn new_code() -> anyhow::Result<()> {
+/// A new code, and every device signed out: browsers and paired apps alike.
+pub fn new_code(conn: &Connection) -> anyhow::Result<()> {
     let running = RUNNING.lock().unwrap();
     let server = running.as_ref().ok_or_else(|| anyhow::anyhow!("Sharing is off."))?;
     *server.access.lock().unwrap() = Access::default();
+    save_devices(conn, &[])?;
     Ok(())
 }
 
@@ -200,7 +253,7 @@ pub fn status(_: &Connection, problem: Option<String>) -> anyhow::Result<Status>
         let mut access = r.access.lock().unwrap();
         let now = crate::scan::now();
         access.keys.retain(|(_, until)| *until > now);
-        (access.code(now)?, access.keys.len())
+        (access.code(now)?, access.keys.len() + access.devices.len())
     } else {
         (String::new(), 0)
     };
@@ -262,7 +315,7 @@ pub fn start(app: &AppHandle, conn: &Connection, selected: Option<&str>) -> anyh
     listener.set_nonblocking(true)?;
     let addr = listener.local_addr()?;
     let (tls, fingerprint) = identity(&app.state::<crate::Shared>().data_dir, ip)?;
-    let access = Arc::new(Mutex::new(Access::default()));
+    let access = Arc::new(Mutex::new(Access { devices: load_devices(conn), ..Access::default() }));
     access.lock().unwrap().code(crate::scan::now())?;
     db::set_setting(conn, PORT_SETTING, &addr.port().to_string())?;
     let (stop, mut closed) = tokio::sync::watch::channel(());
@@ -313,12 +366,28 @@ pub fn start(app: &AppHandle, conn: &Connection, selected: Option<&str>) -> anyh
                 };
                 tokio::select! {
                     _ = closed.changed() => (),
-                    _ = tokio::time::timeout(Duration::from_secs(120),serve) => (),
+                    // Long enough for the phone app to take a whole book over a slow connection.
+                    _ = tokio::time::timeout(Duration::from_secs(1800),serve) => (),
                 }
             });
         }
     });
     Ok(())
+}
+
+/// Sharing as it was before AionComics closed, when a phone app is paired: it needs the PC there.
+pub fn resume(app: &AppHandle, conn: &Connection) {
+    let Some(address) = db::get_setting(conn, ON_SETTING).ok().flatten().filter(|a| !a.is_empty()) else {
+        return;
+    };
+    if !load_devices(conn).is_empty() {
+        let _ = start(app, conn, Some(&address));
+    }
+}
+
+/// Remember whether sharing is on, and where, for `resume`.
+pub fn remember(conn: &Connection, address: Option<&str>) {
+    let _ = db::set_setting(conn, ON_SETTING, address.unwrap_or(""));
 }
 
 pub fn on() -> bool {
@@ -370,14 +439,20 @@ async fn dispatch(
     {
         return json(403, &"Wrong origin".into());
     }
-    let key = h(header::COOKIE)
-        .split(';')
-        .filter_map(|s| s.trim().split_once('='))
-        .find_map(|(k, v)| (k == COOKIE).then_some(v))
-        .unwrap_or("")
-        .to_owned();
+    // A browser signs in with a cookie; the AionComics app on a phone sends its key itself.
+    let bearer = h(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or("").to_owned();
+    let key = if !bearer.is_empty() {
+        bearer
+    } else {
+        h(header::COOKIE)
+            .split(';')
+            .filter_map(|s| s.trim().split_once('='))
+            .find_map(|(k, v)| (k == COOKIE).then_some(v))
+            .unwrap_or("")
+            .to_owned()
+    };
     let login_request = path == "/api/login" && post;
-    let private = path.starts_with("/api/") || path.starts_with("/img/");
+    let private = path.starts_with("/api/") || path.starts_with("/img/") || path.starts_with("/file/");
     if private && !login_request && !access.lock().unwrap().authenticated(&key, crate::scan::now()) {
         return json(401, &"Type the code".into());
     }
@@ -397,14 +472,30 @@ async fn dispatch(
     };
     if login_request {
         let typed = args["code"].as_str().unwrap_or("").trim();
-        return login(&mut access.lock().unwrap(), typed, peer, &mut WRONG.lock().unwrap());
+        let device = args["device"].as_str().map(str::to_owned);
+        let reply = login(&mut access.lock().unwrap(), typed, device.as_deref(), peer, &mut WRONG.lock().unwrap());
+        if device.is_some() && reply.status() == 200 {
+            let devices = access.lock().unwrap().devices.clone();
+            let state = app.state::<crate::Shared>();
+            let _ = save_devices(&state.conn.lock().unwrap(), &devices);
+        }
+        return reply;
     }
     if private && !access.lock().unwrap().authenticated(&key, crate::scan::now()) {
         return json(401, &"Type the code".into());
     }
     if path == "/api/logout" && post {
         let digest = sha256(key.as_bytes());
-        access.lock().unwrap().keys.retain(|(hash, _)| *hash != digest);
+        let mut a = access.lock().unwrap();
+        a.keys.retain(|(hash, _)| *hash != digest);
+        let before = a.devices.len();
+        a.devices.retain(|d| d.hash != hex(&digest));
+        if a.devices.len() != before {
+            let devices = a.devices.clone();
+            drop(a);
+            let state = app.state::<crate::Shared>();
+            let _ = save_devices(&state.conn.lock().unwrap(), &devices);
+        }
         return cookie(json(200, &serde_json::json!({})), "", 0);
     }
     if path == "/api/hello" {
@@ -439,6 +530,13 @@ async fn dispatch(
                     json(200, &value)
                 }
                 Err(_) => json(400, &"This request couldn't be completed.".into()),
+            }
+        } else if let Some(id) = path.strip_prefix("/file/") {
+            // A whole book, for the phone app to keep a copy of.
+            let book = id.parse::<i64>().ok().filter(|&id| id > 0).and_then(|id| state.comic_path(id).ok());
+            match book.and_then(|(p, _)| std::fs::read(p).ok()) {
+                Some(bytes) => reply(200, "application/octet-stream", bytes),
+                None => reply(404, "text/plain", b"Not found".to_vec()),
             }
         } else if let Some(img) = path.strip_prefix("/img/") {
             match crate::image(&state, img, true) {
@@ -510,7 +608,7 @@ fn pause_after(n: u32) -> i64 {
     (60_i64 << n.min(6)).min(3600)
 }
 
-fn login(access: &mut Access, typed: &str, from: IpAddr, wrong: &mut Wrong) -> Reply {
+fn login(access: &mut Access, typed: &str, device: Option<&str>, from: IpAddr, wrong: &mut Wrong) -> Reply {
     let now = crate::scan::now();
     wrong.devices.retain(|_, t| t.until > now || now - t.last < 86_400);
     while wrong.recent.front().is_some_and(|&t| now - t >= 3600) {
@@ -552,6 +650,13 @@ fn login(access: &mut Access, typed: &str, from: IpAddr, wrong: &mut Wrong) -> R
         return json(401, &"That code isn't right.".into());
     }
     wrong.devices.remove(&from);
+    // The app on a phone keeps its key itself, and keeps it until "new code".
+    if let Some(name) = device {
+        return match access.give_device_key(name, now) {
+            Ok(key) => json(200, &serde_json::json!({ "key": key })),
+            Err(_) => json(503, &"Can't sign in right now.".into()),
+        };
+    }
     match access.give_key(now) {
         Ok(key) => cookie(json(200, &serde_json::json!({})), &key, SESSION),
         Err(_) => json(503, &"Can't sign in right now.".into()),
@@ -599,6 +704,28 @@ mod tests {
     }
 
     #[test]
+    fn paired_apps_stay_until_new_code() {
+        let mut a = Access::default();
+        let code = a.code(crate::scan::now()).unwrap();
+        let r = login(&mut a, &code, Some("Pixel"), device(1), &mut Wrong::default());
+        assert_eq!(r.status(), 200);
+        assert_eq!(a.devices.len(), 1);
+        assert_eq!(a.devices[0].name, "Pixel");
+        // The code is used up, and no cookie key was handed out.
+        assert!(a.pairing.is_none() && a.keys.is_empty());
+        let key = a.give_device_key("Tablet", 0).unwrap();
+        // Long after a browser's day would be up.
+        assert!(a.authenticated(&key, 400 * 86_400));
+        assert!(!a.authenticated("", 0));
+        assert!(!a.authenticated("nope", 0));
+        for n in 0..MAX_DEVICES {
+            a.give_device_key(&format!("{n}"), 0).unwrap();
+        }
+        assert_eq!(a.devices.len(), MAX_DEVICES);
+        assert!(!a.authenticated(&key, 0), "the oldest lets go");
+    }
+
+    #[test]
     fn codes_and_keys() {
         let mut a = Access::default();
         let code = a.code(1).unwrap();
@@ -612,7 +739,7 @@ mod tests {
         a = Access::default();
         assert!(!a.authenticated(&key, 4));
         a.pairing = Some((code.clone(), 0));
-        assert_eq!(login(&mut a, &code, device(1), &mut Wrong::default()).status(), 401);
+        assert_eq!(login(&mut a, &code, None, device(1), &mut Wrong::default()).status(), 401);
     }
 
     #[test]
@@ -645,15 +772,15 @@ mod tests {
         let mut w = Wrong::default();
         let (them, you) = (device(66), device(20));
         for _ in 0..5 {
-            assert_eq!(login(&mut c, wrong, them, &mut w).status(), 401);
+            assert_eq!(login(&mut c, wrong, None, them, &mut w).status(), 401);
         }
         assert_eq!(
-            login(&mut c, &right, them, &mut w).status(),
+            login(&mut c, &right, None, them, &mut w).status(),
             429,
             "even the right code waits after five wrong ones"
         );
         assert_eq!(
-            login(&mut c, &right, you, &mut w).status(),
+            login(&mut c, &right, None, you, &mut w).status(),
             200,
             "another device doesn't wait for the one guessing"
         );
@@ -661,7 +788,7 @@ mod tests {
         let until = w.devices[&them].until;
         w.devices.get_mut(&them).unwrap().until = 0;
         for _ in 0..5 {
-            login(&mut c, wrong, them, &mut w);
+            login(&mut c, wrong, None, them, &mut w);
         }
         let t = w.devices[&them];
         assert!(
@@ -671,7 +798,7 @@ mod tests {
         assert_eq!(t.pauses, 2);
         w.devices.get_mut(&them).unwrap().until = 0;
         let fresh = c.code(crate::scan::now()).unwrap();
-        assert_eq!(login(&mut c, &fresh, them, &mut w).status(), 200);
+        assert_eq!(login(&mut c, &fresh, None, them, &mut w).status(), 200);
         assert!(!w.devices.contains_key(&them));
     }
 
@@ -683,10 +810,10 @@ mod tests {
         let mut w = Wrong::default();
         // A new address for every guess, so no one device ever reaches five.
         for n in 0..ALL_PER_HOUR as u8 {
-            assert_eq!(login(&mut c, wrong, device(100 + n), &mut w).status(), 401);
+            assert_eq!(login(&mut c, wrong, None, device(100 + n), &mut w).status(), 401);
         }
         assert_eq!(
-            login(&mut c, &right, device(20), &mut w).status(),
+            login(&mut c, &right, None, device(20), &mut w).status(),
             429,
             "then everyone waits out the hour"
         );
@@ -694,7 +821,7 @@ mod tests {
         for t in w.recent.iter_mut() {
             *t -= 3600;
         }
-        assert_eq!(login(&mut c, &right, device(20), &mut w).status(), 200);
+        assert_eq!(login(&mut c, &right, None, device(20), &mut w).status(), 200);
     }
 
     /// What this PC would show: `cargo test --lib remote::tests::these_addresses -- --ignored --nocapture`

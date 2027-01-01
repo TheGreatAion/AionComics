@@ -81,6 +81,13 @@ pub fn migrate(conn: &rusqlite::Connection, dir: &Path, restored: bool) -> Resul
             "DELETE FROM settings WHERE key IN ('cv_api_key','remote_on','remote_keys','remote_code')",
             [],
         )?;
+        if restored {
+            // Devices paired with this PC, or the PC a phone was paired with: each pairs again.
+            conn.execute(
+                "DELETE FROM settings WHERE key IN ('remote_devices','remote_on_address','pc_address','pc_fingerprint','pc_key','pc_kept')",
+                [],
+            )?;
+        }
         // Older versions stored raw HTTP errors in the queue.
         conn.execute(
             "UPDATE cv_queue SET last_error=NULL WHERE last_error IS NOT NULL AND
@@ -108,11 +115,11 @@ mod tests {
         assert_eq!(migrate(&conn, &dir, false).unwrap().as_deref(), Some("private-marker"));
         assert!(crate::db::get_setting(&conn, "cv_api_key").unwrap().is_none());
         set_key(&dir, COMIC_VINE, "").unwrap();
-        for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code"] {
+        for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code", "remote_devices", "pc_key"] {
             crate::db::set_setting(&conn, k, "old").unwrap();
         }
         assert!(migrate(&conn, &dir, true).unwrap().is_none());
-        for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code"] {
+        for k in ["cv_api_key", "remote_keys", "remote_on", "remote_code", "remote_devices", "pc_key"] {
             assert!(crate::db::get_setting(&conn, k).unwrap().is_none());
         }
         drop(conn);

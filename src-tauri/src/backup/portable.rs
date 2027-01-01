@@ -82,7 +82,7 @@ pub fn export_current(conn: &Connection, data: &Path, thumbs: Option<&Path>, des
     let clean = Connection::open(&db)?;
     clean.execute_batch(
         "PRAGMA secure_delete=ON;
-        DELETE FROM settings WHERE key IN ('remote_keys','remote_on','remote_code','remote_awake','close_note_shown','cv_api_key','yac_write_back','library_drive');
+        DELETE FROM settings WHERE key IN ('remote_keys','remote_on','remote_code','remote_awake','remote_devices','remote_on_address','pc_address','pc_fingerprint','pc_key','pc_kept','close_note_shown','cv_api_key','yac_write_back','library_drive');
         DELETE FROM jobs; DELETE FROM file_log; DELETE FROM yac_outbox; UPDATE cv_queue SET last_error=NULL;",
     )?;
     drop(clean);
@@ -162,6 +162,8 @@ fn portable_round_trip() -> Result<()> {
     let c = db::open(&home.path().join("library.db"))?;
     db::set_setting(&c, "reader_preferences", "{}")?;
     db::set_setting(&c, "cv_api_key", "private")?;
+    db::set_setting(&c, "pc_key", "private")?;
+    db::set_setting(&c, "remote_devices", "private")?;
     fs::write(home.path().join("12.jpg"), b"cover")?;
     for password in ["", "testing export"] {
         let path = dest.path().join(format!("set{}.aionbackup", password.len()));
@@ -173,7 +175,9 @@ fn portable_round_trip() -> Result<()> {
         assert_eq!(unpack(&path, scratch.path(), password.into())?, 1);
         let db = db::open_readonly(&scratch.path().join("library.db"))?;
         assert_eq!(db::get_setting(&db, "reader_preferences")?.as_deref(), Some("{}"));
-        assert!(db::get_setting(&db, "cv_api_key")?.is_none());
+        for k in ["cv_api_key", "pc_key", "remote_devices"] {
+            assert!(db::get_setting(&db, k)?.is_none());
+        }
         assert_eq!(fs::read(scratch.path().join("thumbs/12.jpg"))?, b"cover");
     }
     assert!(!art_name("thumbs/../12.jpg"));

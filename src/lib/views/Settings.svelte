@@ -921,7 +921,7 @@
               </select>
             </div>
             <div class="row">
-              <div class="lbl">Read on another device<small>Share your library until you turn this off or quit AionComics. Closing the window keeps it going.</small></div>
+              <div class="lbl">Read on another device<small>Share your library until you turn this off or quit AionComics. Closing the window keeps it going. With the phone app paired, it comes back on when AionComics opens.</small></div>
               {@render toggle(!!remoteSt?.on, () => remoteDo(() => api.setRemote(!remoteSt?.on, selectedAddress)), "Read on another device")}
             </div>
             <div class="row">
@@ -937,7 +937,7 @@
               <p class="hint">This PC uses its own certificate. Before entering the code, compare the browser’s SHA-256 certificate fingerprint with the one below. If you can’t verify it, stop.</p>
               <div class="addr-url fingerprint">{remoteSt.fingerprint}</div>
               <div class="row">
-                <div class="lbl">One-time code<small>{deviceCount(remoteSt.devices)} · code expires in 10 minutes. Devices stay signed in for up to 24 hours.</small></div>
+                <div class="lbl">One-time code<small>{deviceCount(remoteSt.devices)} · code expires in 10 minutes. Browsers stay signed in for up to 24 hours, the AionComics phone app until you get a new code.</small></div>
                 <div class="ctl">
                   <span class="pin">{remoteSt.code}</span>
                   <button class="ico" title="Sign out all devices and get a new code" aria-label="Sign out all devices and get a new code" disabled={remoteBusy} onclick={() => remoteDo(api.newRemoteCode)}>

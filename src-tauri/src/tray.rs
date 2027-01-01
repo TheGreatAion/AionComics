@@ -99,13 +99,16 @@ pub fn open(app: &AppHandle) {
     }
 }
 
-/// With the window closed there's nothing left to stay open for.
+/// Stopped here, it stays off the next time too. With the window closed there's nothing left to stay open for.
 fn stop_sharing(app: &AppHandle) {
     remote::stop();
-    if window::is_hidden() {
-        return quit(app);
-    }
-    sync(app);
+    let app = app.clone();
+    // Off the main thread: a scan can hold the database a while.
+    std::thread::spawn(move || {
+        remote::remember(&app.state::<Shared>().conn.lock().unwrap(), None);
+        let after = app.clone();
+        let _ = app.run_on_main_thread(move || if window::is_hidden() { quit(&after) } else { sync(&after) });
+    });
 }
 
 pub fn quit(app: &AppHandle) {
