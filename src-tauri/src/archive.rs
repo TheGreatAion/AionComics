@@ -1946,6 +1946,64 @@ mod new_kinds {
         let _ = fs::remove_dir_all(&d);
     }
 
+    /// Windows' own "compressed folder" packs big books with Deflate64 (method 9).
+    #[test]
+    fn deflate64_books_open() {
+        let d = dir("deflate64");
+        let file = d.join("Big.cbz");
+        // Packs smaller, without a repeat long enough for the two formats to write it differently.
+        let mut n = 1u32;
+        let page: Vec<u8> = (0..20_000)
+            .map(|_| {
+                n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (n >> 28) as u8
+            })
+            .collect();
+        let mut z = zip::ZipWriter::new(File::create(&file).unwrap());
+        for p in 1..=3 {
+            z.start_file(format!("{p}.png"), zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&page).unwrap();
+        }
+        z.finish().unwrap();
+        // Nothing here writes Deflate64, but a stream without the longest matches reads the same in
+        // both, so the entries are only marked as it, in their own headers and the directory's.
+        let mut bytes = fs::read(&file).unwrap();
+        for (sign, at) in [(b"PK\x03\x04", 8), (b"PK\x01\x02", 10)] {
+            let starts: Vec<usize> = (0..bytes.len() - 4).filter(|&i| &bytes[i..i + 4] == sign).collect();
+            assert_eq!(starts.len(), 3);
+            for i in starts {
+                assert_eq!(bytes[i + at], 8);
+                bytes[i + at] = 9;
+            }
+        }
+        fs::write(&file, bytes).unwrap();
+        let archives = Archives::new(&d.join("cache"));
+        assert!(archives.cover_page(1, &file).unwrap() == page);
+        assert!(archives.page(1, &file, 2).unwrap().0.to_vec() == page);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Every page of the books in AION_TEST_BOOKS (paths, split by ;) unpacks and is a picture. Read-only.
+    #[test]
+    #[ignore]
+    fn real_books_open() {
+        let Some(books) = std::env::var_os("AION_TEST_BOOKS") else { return };
+        for book in std::env::split_paths(&books) {
+            let listing = list(&book).unwrap();
+            let mut z = open_zip(&book).unwrap();
+            for name in &listing.pages {
+                let mut b = Vec::new();
+                zip_entry(&mut z, name).unwrap().read_to_end(&mut b).unwrap_or_else(|e| panic!("{name}: {e}"));
+                image::load_from_memory(&b).unwrap_or_else(|e| panic!("{name}: {e}"));
+            }
+            let (pages, t) = (listing.pages.len(), std::time::Instant::now());
+            let d = dir("real-books");
+            make_thumbnail(&Archives::new(&d).cover_page(1, &book).unwrap()).unwrap();
+            println!("{}: {pages} pages, cover in {:?}", book.display(), t.elapsed());
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
     #[test]
     fn tall_pages_are_noticed() {
         let d = dir("tall");
