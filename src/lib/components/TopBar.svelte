@@ -1,5 +1,6 @@
 <script lang="ts">
   import { remote, door } from "$lib/api";
+  import { away } from "$lib/away.svelte";
   import { lib, nav, search } from "$lib/state.svelte";
   import { warmCollection } from "$lib/preload";
   import Icon from "./Icon.svelte";
@@ -58,7 +59,7 @@
   <div class="right" data-tauri-drag-region>
     {#if lib.scanning}
       <span class="ico" title="Scanning your library"><span class="spin"><Icon name="rescan" size={16} /></span></span>
-    {:else if lib.notice && !remote}
+    {:else if lib.notice && !remote && !away.now}
       <button class="ico on" title={lib.notice} aria-label={lib.noticeLabel} onclick={openNotice}>
         <Icon name="alert" size={17} />
       </button>

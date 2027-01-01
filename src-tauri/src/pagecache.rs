@@ -265,6 +265,21 @@ impl PageCache {
         }
     }
 
+    /// A page of a book as it was last read, whatever has become of the file since: the page itself,
+    /// or its copy for the screen.
+    pub fn any_page(&self, id: i64, page: usize) -> Option<Arc<[u8]>> {
+        let inner = self.inner.lock().unwrap();
+        let (mut raw, mut screen) = (None, None);
+        for (key, e) in &inner.map {
+            match (key, &e.val) {
+                (CacheKey::Raw { id: i, page: p, .. }, CacheVal::Raw(r)) if (*i, *p) == (id, page) => raw = Some(r.bytes.clone()),
+                (CacheKey::Screen { id: i, page: p, .. }, CacheVal::Screen(Some(b))) if (*i, *p) == (id, page) => screen = Some(b.clone()),
+                _ => {}
+            }
+        }
+        raw.or(screen)
+    }
+
     pub fn put_raw(&self, id: i64, stamp: FileStamp, page: usize, raw: RawPage) {
         let mut inner = self.inner.lock().unwrap();
         if let Some(d) = raw.dims {

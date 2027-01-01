@@ -101,6 +101,7 @@ export function exposeTestHooks(testHome: boolean) {
   import("./manage.svelte").then((m) => (w.__aionRemoving = m.removing));
   import("./add.svelte").then((m) => (w.__aionAdding = m.adding));
   import("./updates.svelte").then((m) => (w.__aionUpdates = m.updates));
+  import("./away.svelte").then((m) => (w.__aionAway = m.away));
   import("./state.svelte").then((m) => (w.__aionNav = { nav: m.nav, openReader: m.openReader, reader: m.reader, lib: m.lib, sheets: m.sheets }));
 }
 

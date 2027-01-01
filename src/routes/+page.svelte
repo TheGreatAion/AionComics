@@ -14,6 +14,7 @@
   import WindowEdge from "$lib/components/WindowEdge.svelte";
   import Home from "$lib/views/Home.svelte";
   import { adding } from "$lib/add.svelte";
+  import { NOT_FOUND, away, watchDrive, words } from "$lib/away.svelte";
   import { exposeTestHooks, files, startFiles } from "$lib/files.svelte";
   import { removing } from "$lib/manage.svelte";
   import { motionMs } from "$lib/look.svelte";
@@ -154,9 +155,10 @@
         listen<string>("scan-failed", (e) => {
           lib.scanning = false;
           lib.notice = e.payload;
-          lib.noticeLabel = "Library not found";
+          lib.noticeLabel = NOT_FOUND;
         }),
       );
+      watchDrive();
       timers.push(setTimeout(() => live && startFiles().catch(() => {}), 300));
       timers.push(setTimeout(() => live && startUpdates().catch(() => {}), 900));
       if (!remote) {
@@ -336,12 +338,17 @@
     } else if (e.altKey && e.key === "ArrowLeft") nav.back();
   }
 
+  // With the drive away, pressing a cover swings the sign.
+  function onpointerdown(e: PointerEvent) {
+    if (away.now && (e.target as Element).closest?.("main :is(.cover, [data-nav], .unit, .play, .next)")) away.knocks++;
+  }
+
   function onmouseup(e: MouseEvent) {
     if (e.button === 3 && reader.id === null) nav.back();
   }
 </script>
 
-<svelte:window onkeydown={onkey} {onmouseup} />
+<svelte:window onkeydown={onkey} {onmouseup} {onpointerdown} />
 
 <PageScroll />
 {#if !remote}<WindowEdge />{/if}
@@ -386,6 +393,8 @@
   </div>
 {/if}
 
+<p class="said" role="status">{away.now ? `${words(away.now).gone} ${words(away.now).todo}` : away.back ? words(away.back).back : ""}</p>
+
 {#if reader.id !== null}
   <Lazy
     load={loadReader}
@@ -425,6 +434,15 @@
   /* Only there to switch the page off under the reader; it adds no box of its own. */
   .shell {
     display: contents;
+  }
+  /* The closed sign's words, for screen readers only. */
+  .said {
+    position: fixed;
+    top: 0;
+    left: 0;
+    clip-path: inset(50%);
+    pointer-events: none;
+    white-space: nowrap;
   }
   /* First run has no top bar, but the window still needs a place to drag from and its buttons. */
   .bare {

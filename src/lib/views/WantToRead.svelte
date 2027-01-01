@@ -8,6 +8,8 @@
   import { lib, nav, openReader, showMenu } from "$lib/state.svelte";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
+  import Dark from "$lib/components/Dark.svelte";
+  import ShopSign from "$lib/components/ShopSign.svelte";
   import SeriesTile from "$lib/components/SeriesTile.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import Icon, { type IconName } from "$lib/components/Icon.svelte";
@@ -185,6 +187,8 @@
         <InkPrint id={backdrop.id} hue={backdrop.hue} at={backdrop.at} />
       {/if}
       <LetterHeadline text="Want to read" covers={letterCovers} />
+      <Dark deep={0.66} />
+      <ShopSign small />
     </div>
     <div class="toolbar">
       {#if items.length}<h2 class="section-title">{section}</h2>{/if}

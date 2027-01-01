@@ -1,4 +1,5 @@
 mod archive;
+mod away;
 mod backup;
 mod chapters;
 mod comicinfo;
@@ -11,6 +12,7 @@ mod editions;
 mod files;
 mod frames;
 mod health;
+mod held;
 mod intake;
 mod jobs;
 mod metron;
@@ -142,6 +144,8 @@ pub struct AppState {
     /// Changes seen in the comics folder, rescanned once they settle.
     changes: Arc<intake::Changes>,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// Whether the drive the comics are on is there (see away.rs).
+    away: away::Watch,
     /// The folder names the last scan went by (see `intake::names_stamp`).
     names: Mutex<Option<u64>>,
     /// A ComicInfo.xml pass is running.
@@ -267,6 +271,7 @@ impl AppState {
         self.path_cache.write().unwrap().remove(&id);
         self.archives.release(id);
         clear_resume_thumbs(&self.thumbs_dir, id, None);
+        clear_pages(&held::dir(&self.thumbs_dir), id, None);
         if let Some(set) = self.ready_covers.write().unwrap().as_mut() {
             set.remove(&id);
         }
@@ -428,7 +433,11 @@ impl Options {
 
 /// Remove cached Home resume thumbnails for book `id`, optionally keeping `keep_page`.
 pub(crate) fn clear_resume_thumbs(thumbs_dir: &Path, id: i64, keep_page: Option<usize>) {
-    let dir = thumbs_dir.join("resume");
+    clear_pages(&thumbs_dir.join("resume"), id, keep_page);
+}
+
+/// The same in any folder of pages named by book and page.
+fn clear_pages(dir: &Path, id: i64, keep_page: Option<usize>) {
     let prefix = format!("{id}-");
     let keep = keep_page.map(|p| format!("{id}-{p}.jpg"));
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -677,11 +686,14 @@ fn after_scan(app: AppHandle, state: Shared, mut c: Connection, root: PathBuf) {
         db::up_next(&c, 30),
         db::pick_up_again(&c, now, 30),
     ];
+    let [going, _, earlier] = &likely;
+    let begun: Vec<i64> = going.iter().chain(earlier).flatten().map(|c| c.id).collect();
     for card in likely.into_iter().flatten().flatten() {
         if let Ok((path, _)) = state.comic_path(card.id) {
             let _ = state.archives.listing(card.id, &path);
         }
     }
+    held::fill(&state, begun);
     // The covers pages show first, made now so those pages don't wait on them.
     if let Ok(ids) = db::covers_wanted(&c, true) {
         make_covers(&state, ids);
@@ -891,6 +903,7 @@ fn image(state: &Shared, path: &str, remote_client: bool) -> anyhow::Result<(Vec
             let n: usize = n.parse()?;
             Ok((resume_thumb(state, id, n)?, "image/jpeg", true))
         })(),
+        ["held", id, n] => (|| Ok((held::picture(state, id.parse()?, n.parse()?)?, "image/jpeg", false)))(),
         ["thumb", id, n] => (|| {
             let id: i64 = id.parse()?;
             let n: usize = n.parse()?;
@@ -1048,7 +1061,7 @@ fn predicted_dirs() -> Option<(PathBuf, PathBuf)> {
 }
 
 fn clear_restored_thumbnails(thumbs: &Path) {
-    for dir in [thumbs.to_owned(), thumbs.join("prints"), thumbs.join("resume")] {
+    for dir in [thumbs.to_owned(), thumbs.join("prints"), thumbs.join("resume"), held::dir(thumbs)] {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = entry.file_name();
             if let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".jpg"))
@@ -1108,6 +1121,7 @@ fn init_state(data_dir: PathBuf, cache_dir: PathBuf) -> anyhow::Result<Shared> {
         metron: metron::Client::new(&cache_dir),
         changes: intake::Changes::new(),
         watcher: Mutex::new(None),
+        away: Default::default(),
         names: Mutex::new(None),
         reading_info: AtomicBool::new(false),
         last_page: std::sync::atomic::AtomicI64::new(0),
@@ -1317,13 +1331,14 @@ pub fn run() {
                 // Watch the comics folder off the main thread so a sleeping external drive never
                 // delays window startup.
                 watch_library(&state_bg);
+                away::start(app_bg.clone(), state_bg.clone());
                 {
                     let (state, app) = (state_bg.clone(), app_bg.clone());
                     std::thread::spawn(move || loop {
                         std::thread::sleep(std::time::Duration::from_secs(1));
                         if state.changes.settled(4000) {
-                            // Not in the middle of a scan or a file job: once it's done.
-                            if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) {
+                            // Not in the middle of a scan or a file job, or with the drive away: after that.
+                            if state.scanning.load(Ordering::SeqCst) || state.jobs.busy.load(Ordering::SeqCst) || state.away.is_away() {
                                 state.changes.touch();
                             } else {
                                 start_scan(&app, &state);
@@ -1528,6 +1543,8 @@ pub fn run() {
             commands::filework::missing_forget,
             commands::filework::missing_restore,
             commands::filework::drive_status,
+            away::drive_away,
+            held::held_page,
             commands::filework::recycle_bin,
             commands::settings::start_fresh,
             commands::library::set_series_reading,

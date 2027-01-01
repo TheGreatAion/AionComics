@@ -804,6 +804,21 @@ export type MissingBook = { id: number; label: string; series: string; relPath: 
 export type WindowShape = "plain" | "round" | "full";
 export type DriveStatus = { answers: boolean; drive: Drive | null; sameDrive: boolean; elsewhere: Drive | null; folderGone: boolean };
 
+/** Why the comics can't be reached: their drive is out, has another letter, lost the folder, or is on
+ *  a network that isn't answering. */
+export type Away = { why: "unplugged" | "moved" | "folder" | "offline"; letter: string | null; elsewhere: string | null };
+/** A book that can't be opened until the drive is back. `shown`: the page there's a picture of (see
+ *  heldUrl), `panel` the part of it to show; without one its cover stands in. */
+export type Held = {
+  series: string;
+  label: string;
+  pageCount: number | null;
+  page: number;
+  shown: number | null;
+  size: [number, number] | null;
+  panel: { x: number; y: number; w: number; h: number } | null;
+};
+
 /** The kinds of file that are comics, for file pickers. */
 export const COMIC_FILES = [{ name: "Comics", extensions: ["cbz", "cbr", "cb7", "pdf", "epub", "zip", "rar", "7z"] }];
 
@@ -855,6 +870,8 @@ export const api = {
   missingForget: (ids: number[]) => call<void>("missing_forget", { ids }),
   missingRestore: (ids: number[]) => call<number>("missing_restore", { ids }),
   driveStatus: () => call<DriveStatus>("drive_status"),
+  driveAway: (look: boolean) => call<Away | null>("drive_away", { look }),
+  heldPage: (id: number) => call<Held>("held_page", { id }),
   /** The Recycle Bin on the comics folder's drive. */
   recycleBin: () => call<RecycleBin>("recycle_bin"),
   hiddenList: () => call<{ label: string; at: number }[]>("hidden_list"),
@@ -1045,6 +1062,7 @@ const base = remote ? "/img" : navigator.userAgent.includes("Windows") ? "http:/
 export const coverUrl = (id: number) => `${base}/cover/${id}?v=2`;
 /** A cover made from a file on the review before adding. */
 export const planCoverUrl = (plan: number, index: number) => `${base}/plancover/${plan}/${index}`;
+export const heldUrl = (id: number, n: number) => `${base}/held/${id}/${n}`;
 export const pageUrl = (id: number, n: number) => `${base}/page/${id}/${n}`;
 export const thumbUrl = (id: number, n: number) => `${base}/thumb/${id}/${n}`;
 export const printUrl = (id: number) => `${base}/print/${id}`;

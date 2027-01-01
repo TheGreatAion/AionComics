@@ -757,6 +757,11 @@ impl Archives {
         Some(d)
     }
 
+    /// A page already in memory, even if its file can't be reached anymore.
+    pub fn page_in_ram(&self, id: i64, index: usize) -> Option<Vec<u8>> {
+        self.cache.any_page(id, index).map(|b| b.to_vec())
+    }
+
     /// A page for background work (panels, Home resume thumbs) without starting a solid unpack or
     /// keeping the page in RAM.
     pub fn page_if_ready(&self, id: i64, path: &Path, index: usize) -> Result<Option<Vec<u8>>> {
@@ -1507,6 +1512,21 @@ pub fn make_print(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 72).encode_image(&print)?;
     Ok(out)
+}
+
+/// A page to show large while its book can't be reached (see held.rs): a sharp copy, not a full one.
+pub fn make_held_page(bytes: &[u8]) -> Result<Vec<u8>> {
+    const WIDE: u32 = 1800;
+    let tall = page_size(bytes).map_or(1600, |(w, h)| if h as f64 / w as f64 > 2.2 { 9000 } else { 1600 });
+    let long_side = page_size(bytes)
+        .map(|(w, h)| {
+            let (tw, th) = fit_dims(w, h, WIDE, tall);
+            tw.max(th)
+        })
+        .unwrap_or(WIDE);
+    let rgb = decode_at_least(bytes, long_side)?.to_rgb8();
+    let (tw, th) = fit_dims(rgb.width(), rgb.height(), WIDE, tall);
+    encode_jpeg_simd(&resize_rgb_simd(rgb.as_raw(), rgb.width(), rgb.height(), tw, th)?, tw, th, 84)
 }
 
 /// Small JPEG of a page for the reader's page strip, ticks hover, bookmarks, and Home resume pile.

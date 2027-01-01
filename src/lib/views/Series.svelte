@@ -17,6 +17,9 @@
   import { printed, splitTitle } from "$lib/titles";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
+  import { away } from "$lib/away.svelte";
+  import Dark from "$lib/components/Dark.svelte";
+  import ShopSign from "$lib/components/ShopSign.svelte";
   import { hue } from "$lib/color";
   import { look } from "$lib/look.svelte";
   import { carryBack, laidOut, mostlyVisible, setDown, takeCarried, tileOf } from "$lib/flight";
@@ -1054,7 +1057,8 @@
   $effect(() => {
     if (!data || !book || landed === id || !gallery) return;
     landed = id;
-    const fresh = !nav.stack[nav.stack.length - 1].scroll;
+    // With the drive away it stays at the top, where the closed sign hangs, unless a book was asked for.
+    const fresh = !nav.stack[nav.stack.length - 1].scroll && !(untrack(() => away.now) && startBook === undefined);
     const show = (behavior: ScrollBehavior) => {
       const card = gallery?.querySelector<HTMLElement>(`[data-book="${book!.id}"]`);
       if (fresh && card && card.getBoundingClientRect().bottom > window.innerHeight - BAR) card.scrollIntoView({ block: "center", behavior });
@@ -1195,6 +1199,8 @@
       {/if}
       <LetterHeadline text={headline.title} covers={letterCovers} series flick={runs} wait={grown ? growMs() * 0.9 : 0} onsettle={() => (settled = true)} />
       {#if headline.by}<div class="caption byline">{headline.by}</div>{/if}
+      <Dark deep={0.66} />
+      <ShopSign small />
     </div>
     <!-- Where it lives and who made it; fetching its details, and more. -->
     <header class="series">

@@ -4,6 +4,7 @@
   import { beta, lib, nav, openReader } from "$lib/state.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import ArcOrder from "$lib/components/ArcOrder.svelte";
+  import ShopSign from "$lib/components/ShopSign.svelte";
   import { printed } from "$lib/titles";
 
   // Everything in the library by one creator, with one character or team in it, or in one story arc,
@@ -105,6 +106,7 @@
   </div>
 {:else if data}
   <div class="page">
+    <div class="porch"><ShopSign small /></div>
     <header class:rich={!!cv?.image}>
       {#if cv?.image}
         <img class="portrait" class:photo={kind === "creator"} src={cv.image} alt="" onerror={(e) => (e.currentTarget as HTMLElement).remove()} />
@@ -185,6 +187,18 @@
   }
   header {
     padding: 0 var(--pad);
+  }
+  /* What the closed sign hangs from, under the top bar. */
+  .porch {
+    position: absolute;
+    inset: 64px 0 auto;
+    height: 220px;
+    pointer-events: none;
+  }
+  @media (max-width: 760px) {
+    .porch {
+      display: none;
+    }
   }
   /* With a picture from Comic Vine: it beside the name, their story under it. */
   header.rich {

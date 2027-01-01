@@ -472,6 +472,50 @@ img {
   white-space: nowrap;
 }
 
+/* The comics drive is away (see away.svelte.ts): covers with the lights low, blinking back on as it
+   returns. Home's are under its panels' own dark (see Dark). */
+:root[data-lights] main .cover:not(:is(.hero, .racks, .shelves) .cover)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: #08090a;
+  opacity: 0.5;
+  pointer-events: none;
+}
+/* And the edge of its pages, past the cover. */
+:root[data-lights] main .cover.book:not(:is(.hero, .racks, .shelves) .cover)::after {
+  right: calc(-1 * var(--edge));
+}
+:root[data-lights="back"] main .cover:not(:is(.hero, .racks, .shelves) .cover)::after {
+  opacity: 0;
+  animation: lights-on 0.75s linear var(--lit, 0.95s) backwards;
+}
+:root[data-lights="back"] main .grid > :nth-child(4n + 2) {
+  --lit: 1.25s;
+}
+:root[data-lights="back"] main .grid > :nth-child(4n + 3) {
+  --lit: 1.05s;
+}
+:root[data-lights="back"] main .grid > :nth-child(4n) {
+  --lit: 1.45s;
+}
+@keyframes lights-on {
+  0%,
+  26% {
+    opacity: 0.5;
+  }
+  12% {
+    opacity: 0.1;
+  }
+  62% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* The title of a part of a page, in the title font. */
 .section-title {
   font: 400 var(--t-sec)/1 var(--display);

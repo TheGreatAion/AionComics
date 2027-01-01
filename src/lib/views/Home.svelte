@@ -15,7 +15,10 @@
   import { hue } from "$lib/color";
   import Cover from "$lib/components/Cover.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
+  import Dark from "$lib/components/Dark.svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import ShopSign from "$lib/components/ShopSign.svelte";
+  import { away } from "$lib/away.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
   import { look, motionMs } from "$lib/look.svelte";
   import { printed } from "$lib/titles";
@@ -509,14 +512,18 @@
             {/if}
           {/if}
         </div>
+        <Dark />
+        <ShopSign />
       </section>
+    {:else if away.now || away.back}
+      <div class="porch"><ShopSign /></div>
     {/if}
 
     {#if lib.collections.length}
       <!-- The library as a tier of panels, each collection's name and counts in a caption box. -->
       <section class="library racks" aria-label="Library">
         <div class="cols" bind:clientWidth={colsW}>
-          {#each lib.collections as c (c.id)}
+          {#each lib.collections as c, i (c.id)}
             <div class="slot" role="group" oncontextmenu={(e) => libraryMenu(e, c, false)}>
               <button class="col" data-nav data-panel="c{c.id}" title={c.name} onclick={(e) => (growFrom(e.currentTarget, `c${c.id}`), nav.root({ name: "collection", id: c.id }))}>
                 <div class="caption">
@@ -529,6 +536,7 @@
                     </div>
                   {/each}
                 </div>
+                <Dark at={0.95 + Math.min(i, 9) * 0.16} />
               </button>
               <button class="ico add pc-only" title="Add a series to {c.name}" aria-label="Add a series to {c.name}" onclick={(e) => addMenu(e, { collection: c.id, title: c.name })}>
                 <Icon name="plus" size={16} />
@@ -547,7 +555,7 @@
           <span class="fine">Not started yet, picked from what you have read and rated</span>
         </div>
         <div class="cols">
-          {#each shelves as s (s.seriesId)}
+          {#each shelves as s, i (s.seriesId)}
             <div class="slot" role="group">
               <button class="col" data-nav data-panel="s{s.seriesId}" title={printed(s.name)} onclick={(e) => (growFrom(e.currentTarget, `s${s.seriesId}`), nav.go({ name: "series", id: s.seriesId }))}>
                 <div class="caption">
@@ -560,6 +568,7 @@
                   <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d={s.loved ? STAR : OPEN_BOOK} /></svg>
                   <span>{s.character ? "More " : ""}{s.who} · you {s.loved ? "loved" : "read"} {printed(s.because)}</span>
                 </div>
+                <Dark at={1.25 + Math.min(i, 9) * 0.16} />
               </button>
               <div class="shelf-tools">
                 <button class="ico" title="Want to read" aria-label="Put {printed(s.name)} on Want to read" onclick={() => want({ series: s.seriesId }, true, printed(s.name))}>
@@ -607,6 +616,12 @@
   .screen.solo {
     padding-top: max(76px, 14vh);
   }
+  /* With nothing in progress, room for the closed sign to hang over the library. */
+  .porch {
+    position: relative;
+    container-type: inline-size;
+    height: 340px;
+  }
   /* The splash panel: inked frame, the cover printed behind, when you last read in a caption box
      on its corner. */
   .hero {
@@ -635,6 +650,13 @@
   .print {
     position: absolute;
     inset: 0;
+  }
+  /* Over the whole pile, and a book on its way round it. */
+  .hero > :global(.dark) {
+    z-index: 24;
+  }
+  .hero > :global(.door) {
+    z-index: 25;
   }
   .hero > .when {
     position: absolute;

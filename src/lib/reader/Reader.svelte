@@ -24,6 +24,9 @@
   import Ticks from "./Ticks.svelte";
   import { printed } from "$lib/titles";
 
+  import { fade } from "svelte/transition";
+  import { askDrive, away } from "$lib/away.svelte";
+  import Cliffhanger from "./Cliffhanger.svelte";
   import SeriesEnd from "$lib/components/SeriesEnd.svelte";
   import { openBook } from "$lib/opening";
 
@@ -127,11 +130,54 @@
     damaged: "The file is damaged, or isn't a comic AionComics can read.",
   };
 
+  // The comics drive is away: the book is held on a cliffhanger (see Cliffhanger) until it's back,
+  // then opened under it.
+  let cliff = $state(false);
+  /** A page on screen wouldn't load, which may be the drive going. */
+  let pageLost = $state(false);
+  $effect(() => {
+    void c.page;
+    void c.id;
+    pageLost = false;
+  });
+  function onerrorcapture(e: Event) {
+    const page = (e.target as HTMLElement).closest?.("img[data-page]") as HTMLElement | null;
+    if (!page || !c.shown.includes(Number(page.dataset.page)) || c.info?.external) return;
+    pageLost = true;
+    askDrive();
+  }
+  $effect(() => {
+    if (!away.now || cliff || id < 0) return;
+    if (!pageLost && !c.error) return;
+    untrack(() => {
+      flush();
+      flushSpot();
+      arriving = false;
+      if (c.fullscreen) c.setFullscreen(false);
+      c.info = null;
+      cliff = true;
+    });
+  });
+  let heldBack = false;
+  $effect(() => {
+    if (!cliff) return;
+    if (away.now) return void (heldBack = true);
+    if (!heldBack) return;
+    heldBack = false;
+    untrack(() => attempt++);
+  });
+
   $effect(() => {
     const book = id;
     void attempt;
     c.error = null;
     trouble = null;
+    if (book > 0 && untrack(() => away.now)) {
+      c.info = null;
+      arriving = false;
+      cliff = true;
+      return;
+    }
     c.steps = null;
     c.overlay = null;
     c.rotation = 0;
@@ -154,7 +200,11 @@
         c.info = null;
         c.error = String(e);
         arriving = false;
-        api.bookTrouble(book).then((t) => book === id && (trouble = t), () => {});
+        api.bookTrouble(book).then((t) => {
+          if (book !== id) return;
+          trouble = t;
+          if (t.kind === "drive") askDrive();
+        }, () => {});
       });
     return () => {
       if (opened) api.closeComic(book).catch(() => {});
@@ -410,7 +460,7 @@
     // Shrink back only when the page is shown plainly; from a zoomed or turned page it would jump, and
     // leaving full screen moves everything mid-flight. Otherwise the reader fades away.
     const plain =
-      !wasFull && c.zoom === 1 && c.rotation === 0 && (c.mode === "pages" || (c.mode === "guided" && c.step === -1));
+      !wasFull && !cliff && c.zoom === 1 && c.rotation === 0 && (c.mode === "pages" || (c.mode === "guided" && c.step === -1));
     if (to?.isConnected && pageImg?.isConnected && plain && visible(to.getBoundingClientRect())) {
       leaveMs = closeMs();
       leaving = true;
@@ -431,7 +481,7 @@
   function onkey(e: KeyboardEvent) {
     // A box over the reader (a report, the note about sharing) has the keyboard.
     if (menu.open || leaving || reportUp() || sheets.closing) return;
-    if (c.error) {
+    if (c.error || cliff) {
       if (e.key === "Escape") {
         e.preventDefault();
         close();
@@ -585,7 +635,7 @@
     return k ? `${a.label} (${pretty(k)})` : a.label;
   };
   const marked = $derived(!!byId.bookmark.checked?.(c));
-  const showChrome = $derived((chrome || c.endCard || !!c.overlay) && !arriving && !leaving);
+  const showChrome = $derived((chrome || c.endCard || !!c.overlay) && !arriving && !leaving && !cliff);
 </script>
 
 <svelte:window onkeydown={onkey} />
@@ -595,7 +645,7 @@
 <div
   class="reader"
   class:has-flow={c.overlay === "flow"}
-  class:hide-cursor={!chrome && !c.magnifier}
+  class:hide-cursor={!chrome && !c.magnifier && !cliff}
   class:leaving
   class:arriving
   style:--fade="{flightMs()}ms"
@@ -604,8 +654,14 @@
   style:--page-filter={pageFilter()}
   onmousemove={(e) => bars(!!(e.target as Element).closest?.(".readbar.shown, .bottom.shown"))}
   oncontextmenu={openMenu}
+  {onerrorcapture}
   role="presentation"
 >
+  {#if cliff}
+    <div class="cliff" out:fade={{ duration: motionMs(200, 300) }}>
+      <Cliffhanger {id} ready={!!c.info || !!c.error} onclose={close} ondone={() => (cliff = false)} />
+    </div>
+  {/if}
   {#if c.error}
     <div class="center msg trouble" role="alert">
       <h2>Can’t open {trouble?.title || "this book"}</h2>
@@ -839,7 +895,7 @@
     {/if}
 
     <div class="note glass" class:on={!!c.note}>{c.note}</div>
-    {#if !arriving}<Hints {c} {overrides} />{/if}
+    {#if !arriving && !cliff}<Hints {c} {overrides} />{/if}
   {:else if !arriving}
     <div class="center spinner"></div>
   {/if}
@@ -877,6 +933,11 @@
     cursor: none;
   }
 
+  .cliff {
+    position: absolute;
+    inset: 0;
+    z-index: var(--rz-box);
+  }
   .center {
     position: absolute;
     left: 50%;

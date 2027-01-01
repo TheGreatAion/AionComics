@@ -18,12 +18,12 @@ param(
   [int]$Port = 9333
 )
 $ErrorActionPreference = "Stop"
-$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "back", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "sharing", "sharing-quit", "a11y", "a11y-light", "motion")
+$all = @("welcome", "folders", "adding", "archives", "two-windows", "home-library", "back", "notice", "drop", "comicvine", "matcher", "versions", "picking", "arcs", "details", "sheets", "sharing", "sharing-quit", "drive", "a11y", "a11y-light", "motion")
 # The longest, started first so none is left running by itself at the end.
 $long = @("a11y", "adding", "a11y-light", "matcher", "sheets", "arcs")
 # These check animations and messages at set moments, so they wait for the PC to be quiet. Sharing
 # opens a menu of Windows' own, which closes when another window comes in front.
-$alone = @("notice", "motion", "sharing")
+$alone = @("notice", "motion", "sharing", "drive")
 if ($Test -contains "all") { $Test = $all }
 $Exe = (Resolve-Path $Exe).Path
 New-Item -ItemType Directory -Force $Work | Out-Null
@@ -190,6 +190,7 @@ foreach ($t in $Test) {
     "title-look" { Fixture "library"; $o = Run $h "title-look.mjs" }
     "a11y" { Fixture "library"; $o = Run $h "a11y.mjs" @("dark") }
     "a11y-light" { Fixture "library"; $o = Run $h "a11y.mjs" @("light") }
+    "drive" { Fixture "library"; $o = Run $h "drive.mjs" }
     "motion" { Fixture "library"; $o = Run $h "motion.mjs" }
     "reader-look" { Fixture "library"; Fixture "look" @((Join-Path $Work "io-comics\DC\Look")); $o = Run $h "reader-look.mjs" }
     default { $results[$t] = "unknown test"; continue }

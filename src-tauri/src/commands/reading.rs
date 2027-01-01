@@ -141,6 +141,8 @@ pub(crate) fn external_card(path: &Path, id: i64, pages: usize) -> db::ComicCard
 pub(crate) async fn open_comic(state: State<'_, Shared>, id: i64, screen: Option<u32>) -> CmdResult<ReaderInfo> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<ReaderInfo> {
+        // Its page list may still be in memory, but there'd be no pages to show.
+        anyhow::ensure!(id < 0 || !state.away.is_away(), "The drive isn't connected");
         let (path, _) = state.comic_path(id)?;
         let listing = state.archives.listing(id, &path)?;
         let n = listing.pages.len();
@@ -246,6 +248,7 @@ fn kick_open_prefetch(state: &Shared, id: i64, path: PathBuf, count: usize, star
 /// unpacks and idle handles can be released (ref-counted across desktop + remote clients).
 #[tauri::command]
 pub(crate) fn close_comic(state: State<'_, Shared>, id: i64) {
+    held::keep(state.inner(), id);
     warm::stop_for(state.inner(), id);
     state.archives.close_session(id);
 }

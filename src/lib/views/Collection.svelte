@@ -17,6 +17,8 @@
   import SeriesTile from "$lib/components/SeriesTile.svelte";
   import LetterHeadline from "$lib/components/LetterHeadline.svelte";
   import InkPrint from "$lib/components/InkPrint.svelte";
+  import Dark from "$lib/components/Dark.svelte";
+  import ShopSign from "$lib/components/ShopSign.svelte";
   import { look } from "$lib/look.svelte";
   import { CLOSE_EASE, carryIn, carrying, closeMs, laidOut, setDown, takeCarried } from "$lib/flight";
   import { growFrom, growMs, growOnto, growingInto, shrinkFrom, shrinkOnto, shrinking } from "$lib/grow";
@@ -301,6 +303,8 @@
     {:else}
       <LetterHeadline text={data.name} covers={letterCovers} flick={runs} wait={headerWait} />
     {/if}
+    <Dark deep={0.66} />
+    <ShopSign small />
   </div>
   <div class="toolbar">
     {#if data.series.length && !few}<h2 class="section-title">{section}</h2>{/if}

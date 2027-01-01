@@ -42,6 +42,7 @@
 </script>
 
 <script lang="ts">
+  import { away } from "$lib/away.svelte";
   // A side panel for getting around fast: the books you're partway through, the series added
   // lately, and every collection opening into its series, with a filter over all of them. While
   // it's open it is the app's navigation: the top bar keeps only back, search, stats and settings.
@@ -150,7 +151,7 @@
 </script>
 
 <!-- Always there, slid away when hidden, so it can glide in and out. -->
-<aside class:open={side.open} class:glass={viewport.narrow || beneath.count > 0} inert={!side.open} aria-label="Library">
+<aside class:open={side.open} class:dim={route.name === "home" && away.now} class:glass={viewport.narrow || beneath.count > 0} inert={!side.open} aria-label="Library">
   <!-- The panel's top is the window's top: where the app's name sits, and where it's dragged from. -->
   <div class="top" data-tauri-drag-region>
     <button class="ico" title="Hide the side panel (Ctrl+B)" aria-label="Hide the side panel" onclick={toggleSide}>
@@ -326,6 +327,17 @@
     transition:
       transform var(--slow) var(--ease),
       visibility 0s;
+  }
+  /* Home's lights are out while the comics drive is away: the panel is left dim beside them, until
+     it's wanted. */
+  aside > * {
+    transition: opacity 0.5s;
+  }
+  aside.dim:not(:hover, :focus-within) > * {
+    opacity: 0.35;
+  }
+  :global(:root[data-lights="back"]) aside > * {
+    transition-delay: 0.9s;
   }
   /* Glass over the page on a phone, or over the shadow of a book's details. Else there's nothing
      underneath to blur, and blurring that anyway is most of the work of a scroll on a PC without
