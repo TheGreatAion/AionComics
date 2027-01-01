@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, s, w};
@@ -177,6 +177,18 @@ unsafe extern "system" fn main_proc(main: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 drop(Box::from_raw(edge));
                 return done;
             }
+            // Only full screen takes the sizing frame off the window. From maximized, the window library
+            // would still leave the taskbar its room there, with a border of Windows' own in it.
+            WM_NCCALCSIZE if GetWindowLongW(main, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 => return LRESULT(0),
+            // And back to maximized, it would stay as large as the screen.
+            WM_STYLECHANGED if wp.0 as i32 == GWL_STYLE.0 => {
+                let style = &*(lp.0 as *const STYLESTRUCT);
+                let done = DefSubclassProc(main, msg, wp, lp);
+                if style.styleOld & WS_THICKFRAME.0 == 0 && style.styleNew & WS_THICKFRAME.0 != 0 && style.styleNew & WS_MAXIMIZE.0 != 0 {
+                    fit_maximized(main);
+                }
+                return done;
+            }
             WM_WINDOWPOSCHANGED => {
                 let done = DefSubclassProc(main, msg, wp, lp);
                 update(main, &mut *edge, false);
@@ -300,6 +312,21 @@ unsafe fn full_screen(main: HWND, r: &RECT) -> bool {
             && r.top <= m.rcMonitor.top
             && r.right >= m.rcMonitor.right
             && r.bottom >= m.rcMonitor.bottom
+    }
+}
+
+/// Puts a maximized window where Windows does: over the screen less the taskbar, its border just outside.
+unsafe fn fit_maximized(main: HWND) {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() {
+            return;
+        }
+        let dpi = GetDpiForWindow(main).max(96);
+        let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        let (x, y) = (GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad, GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad);
+        let r = m.rcWork;
+        let _ = SetWindowPos(main, None, r.left - x, r.top - y, r.right - r.left + x * 2, r.bottom - r.top + y * 2, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
 }
 
