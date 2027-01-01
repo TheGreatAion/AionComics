@@ -121,6 +121,20 @@ pub enum Source {
     Packed { arc: PathBuf, dir: String },
 }
 
+impl Source {
+    /// The file or folder on disk it's read from.
+    fn path(&self) -> &Path {
+        match self {
+            Source::File(p)
+            | Source::Pages(p)
+            | Source::Zipped { zip: p, .. }
+            | Source::Rarred { rar: p, .. }
+            | Source::SevenZipped { arc: p, .. }
+            | Source::Packed { arc: p, .. } => p,
+        }
+    }
+}
+
 /// Where a dropped file will go, worked out before anything is copied.
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -157,6 +171,23 @@ pub struct Placement {
     /// A book the series has already under another name with the same number ("Kingdom v05
     /// (KojoZero Scans).cbz" for "Kingdom v05 (2026) (Digital).cbz"), that this one can replace.
     pub replaces: Option<OldVersion>,
+    /// For a book that's already there: the one the library has (see `mark_there`).
+    pub there: Option<There>,
+}
+
+/// The library's own copy of a book that's already there.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct There {
+    /// None until a scan has found it.
+    pub id: Option<i64>,
+    pub label: Option<String>,
+    /// Its place inside the comics folder, spelled as it is there.
+    #[serde(skip)]
+    pub rel: String,
+    /// The new file can take its place. Not one that is itself in the comics folder, the second of
+    /// two in a drop that go to the same place, or one Windows won't take the name of.
+    pub can_replace: bool,
 }
 
 /// A book already in the library that a new one is another version of.
@@ -711,6 +742,7 @@ pub fn plan(
                 guess: String::new(),
                 section: None,
                 replaces: None,
+                there: None,
             });
             continue;
         }
@@ -744,6 +776,7 @@ pub fn plan(
                 guess: guess.clone(),
                 section: None,
                 replaces: None,
+                there: None,
             };
             let same = |c: Option<&str>| match_book(&known, c, &guess, b.hint.as_deref(), &b.file_name);
             let (folder, new) = if let Some(rel) = &target_series {
@@ -796,16 +829,7 @@ pub fn plan(
                 continue;
             }
             // Already in the comics folder (dragged from it): nothing to copy.
-            let inside = match &b.from {
-                Source::File(p)
-                | Source::Pages(p)
-                | Source::Zipped { zip: p, .. }
-                | Source::Rarred { rar: p, .. }
-                | Source::SevenZipped { arc: p, .. }
-                | Source::Packed { arc: p, .. } => {
-                    std::fs::canonicalize(p).is_ok_and(|p| p.starts_with(&root_real))
-                }
-            };
+            let inside = std::fs::canonicalize(b.from.path()).is_ok_and(|p| p.starts_with(&root_real));
             let dest = root.join(&folder).join(&b.file_name);
             // Two books in this drop that would land on the same name: the same file, or the second
             // left out rather than renamed.
@@ -944,6 +968,38 @@ fn check_place(p: &mut Placement, root: &Path) {
     if p.status == "name-taken" {
         p.there_size = dir.join(&p.file_name).metadata().map(|m| m.len()).ok();
     }
+}
+
+/// Finds the library's own copy of each book of a plan that's already there, so it can be shown and
+/// replaced (by a good copy of a damaged file, say).
+pub fn mark_there(conn: &Connection, root: &Path, places: &mut [Placement]) -> Result<()> {
+    let root_real = std::fs::canonicalize(root).ok();
+    let mut seen = std::collections::HashSet::new();
+    for p in places.iter_mut() {
+        p.there = None;
+        let (Some(folder), Some(from)) = (&p.folder, &p.from) else { continue };
+        let rel = format!("{folder}/{}", p.file_name);
+        let first = seen.insert(rel.to_lowercase());
+        if p.status != "exists" {
+            continue;
+        }
+        let find = |sql: &str| conn.prepare_cached(sql)?.query_row([&rel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional();
+        let book: Option<(i64, String, String)> = match find("SELECT id, label, rel_path FROM comics WHERE rel_path=?1")? {
+            Some(b) => Some(b),
+            None => find("SELECT id, label, rel_path FROM comics WHERE rel_path=?1 COLLATE NOCASE")?,
+        };
+        let (id, label, rel) = match book {
+            Some((id, label, rel)) => (Some(id), Some(label), rel),
+            None => (None, None, rel),
+        };
+        let inside = match (std::fs::canonicalize(from.path()), &root_real) {
+            (Ok(f), Some(r)) => f.starts_with(r),
+            _ => true,
+        };
+        let can_replace = first && !inside && p.problem.is_none() && root.join(&rel).is_file();
+        p.there = Some(There { id, label, rel, can_replace });
+    }
+    Ok(())
 }
 
 /// How many characters a file name can have in `dir` before the whole path is too long.
@@ -1507,6 +1563,40 @@ mod tests {
         let placed = plan(&conn, &root, gather_all(&paths, &root), None, Some(manga), None).unwrap();
         let got: Vec<_> = placed.iter().map(|p| (p.file_name.as_str(), p.how)).collect();
         assert_eq!(got, [("Saga 001.cbz", "copy"), ("Saga 002.cb7", "copy")]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_book_already_there_can_be_replaced() {
+        let base = std::env::temp_dir().join(format!("aion-there-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (root, src) = (base.join("Comics"), base.join("Downloads"));
+        for (dir, name) in [(root.join("DC/Saga"), "Saga 001.cbz"), (src.join("a"), "saga 001.cbz"), (src.join("b"), "Saga 001.cbz"), (src.join("b"), "Saga 002.cbz")] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(name), b"PK").unwrap();
+        }
+        let mut conn = crate::db::open(&base.join("t.db")).unwrap();
+        crate::scan::scan(&mut conn, &root).unwrap();
+        let series: i64 = conn.query_row("SELECT id FROM series", [], |r| r.get(0)).unwrap();
+        let book: i64 = conn.query_row("SELECT id FROM comics", [], |r| r.get(0)).unwrap();
+        let of = |p: &Path| p.to_string_lossy().into_owned();
+        let paths = [of(&src.join("a/saga 001.cbz")), of(&src.join("b/Saga 001.cbz")), of(&src.join("b/Saga 002.cbz")), of(&root.join("DC/Saga/Saga 001.cbz"))];
+        let marked = |paths: &[String]| {
+            let mut p = plan(&conn, &root, gather_all(paths, &root), Some(series), None, None).unwrap();
+            mark_there(&conn, &root, &mut p).unwrap();
+            p
+        };
+        let p = marked(&paths[..3]);
+        assert_eq!(p.iter().map(|p| p.status).collect::<Vec<_>>(), ["exists", "exists", "add"]);
+        // Known however its name is spelled, and it keeps the library's spelling.
+        let t = p[0].there.as_ref().unwrap();
+        assert_eq!((t.id, t.rel.as_str(), t.can_replace), (Some(book), "DC/Saga/Saga 001.cbz", true));
+        // Two for one place: only the first can go there.
+        assert!(!p[1].there.as_ref().unwrap().can_replace);
+        assert_eq!(p[2].there, None);
+        // The library's own file can't take its own place.
+        let own = marked(&paths[3..]);
+        assert_eq!(own[0].there.as_ref().map(|t| (t.id, t.can_replace)), Some((Some(book), false)));
         let _ = std::fs::remove_dir_all(&base);
     }
 

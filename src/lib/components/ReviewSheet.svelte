@@ -4,7 +4,7 @@
   // written until you press Add; then it's a job, done one book at a time (see the activity panel).
   import { api, coverUrl, planCoverUrl, type AddChoices, type AddPlan, type Placement, type SeriesSummary } from "$lib/api";
   import { addTitle, bytes, files } from "$lib/files.svelte";
-  import { lib } from "$lib/state.svelte";
+  import { lib, nav } from "$lib/state.svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import SeriesPicker from "./SeriesPicker.svelte";
@@ -30,6 +30,7 @@
     replaceOld = [];
     error = "";
     changing = null;
+    picking = null;
     have = {};
     asking.clear();
     if (!r || r.plan) return;
@@ -42,6 +43,16 @@
   const places = $derived(plan?.places ?? []);
   const counted = (s: Placement["status"]) => places.filter((p) => p.status === s);
   const taken = $derived(counted("name-taken"));
+  // Books the library has already, each once, with the ones that can be put in place of it.
+  const here = $derived.by(() => {
+    const seen = new Set<string>();
+    return counted("exists").filter((p) => {
+      const k = `${p.folder}/${p.fileName}`.toLowerCase();
+      return !seen.has(k) && !!seen.add(k);
+    });
+  });
+  const swappable = $derived(here.filter((p) => p.there?.canReplace));
+  const swapping = $derived(swappable.filter((p) => clashes[p.index] === "replace"));
   const named = $derived(places.filter((p) => p.problem && p.fixedName && ["add", "new-series", "name-taken"].includes(p.status)));
   const refused = $derived(counted("refused"));
   // New series dropped where no library was picked (on Home): they wait for one.
@@ -68,6 +79,7 @@
     places.filter((p) => {
       if (p.problem && !fixes.includes(p.index)) return false;
       if (p.status === "add" || p.status === "new-series") return true;
+      if (p.status === "exists") return !!p.there?.canReplace && clashes[p.index] === "replace";
       return p.status === "name-taken" && (clashes[p.index] === "both" || clashes[p.index] === "replace");
     }),
   );
@@ -75,6 +87,56 @@
   const drive = $derived(plan?.checks.drive ?? null);
   const roomy = $derived(!drive || drive.free - needed >= (plan?.checks.spare ?? 0));
   const ready = $derived(!!plan && going.length > 0 && roomy && plan.checks.answers && !busy);
+
+  // Every book picked is one the library has: that's said instead, with the way to them.
+  const allHere = $derived(here.length > 0 && !calls && places.every((p) => p.status === "exists" || p.status === "not-comic"));
+  const one = $derived(here.length === 1);
+  const hereIn = $derived([...new Set(here.map((p) => seriesOf({ folder: p.folder!, section: p.section })))]);
+  const hereLine = $derived.by(() => {
+    if (!here.some((p) => p.there?.canReplace)) return `Nothing to add. ${one ? "This file is" : "These files are"} already in your comics folder.`;
+    // A folder of pages is known by its name alone.
+    const same = here.some((p) => p.how === "pack") ? (one ? "the same name" : "the same names") : one ? "the same name and size" : "the same names and sizes";
+    return `Nothing to add. ${one ? "It's" : "They're"} in ${hereIn.length === 1 ? where(hereIn[0]) : `${hereIn.length} of your series`}, with ${same}.`;
+  });
+  let hereSeries = $state<number | null>(null);
+  $effect(() => {
+    const folder = allHere && hereIn.length === 1 ? hereIn[0] : null;
+    hereSeries = null;
+    if (!folder) return;
+    let live = true;
+    api
+      .seriesAt(folder)
+      .then((id) => live && (hereSeries = id))
+      .catch(() => {});
+    return () => (live = false);
+  });
+  function goThere() {
+    const id = hereSeries;
+    close();
+    if (id !== null) nav.go({ name: "series", id });
+  }
+
+  // "Replace them anyway": which of the books already there the new files take the place of.
+  let picking = $state<number[] | null>(null);
+  const pickingAll = $derived(!!picking && picking.length === swappable.length);
+  const pickedSize = $derived(swappable.reduce((n, p) => n + (picking?.includes(p.index) ? p.size : 0), 0));
+  // With the rest of what's going in, when there is more.
+  const pickRoom = $derived(!drive || drive.free - pickedSize - going.reduce((n, p) => n + (p.status === "exists" ? 0 : p.size), 0) >= (plan?.checks.spare ?? 0));
+  const startPicking = () => (picking = swappable.length === 1 ? [swappable[0].index] : swapping.map((p) => p.index));
+  const pick = (i: number) => (picking = picking!.includes(i) ? picking!.filter((x) => x !== i) : [...picking!, i]);
+  async function usePicked() {
+    if (!picking) return;
+    const chosen = picking;
+    const next = { ...clashes };
+    for (const p of swappable) {
+      if (chosen.includes(p.index)) next[p.index] = "replace";
+      else delete next[p.index];
+    }
+    clashes = next;
+    if (allHere) await add();
+    // Stays open to say what went wrong.
+    if (!error) picking = null;
+  }
 
   // One line per destination folder, with covers made from the files themselves.
   const groups = $derived.by(() => {
@@ -204,6 +266,7 @@
     if (e.key === "Escape") {
       e.stopPropagation();
       if (changing) changing = null;
+      else if (picking) picking = null;
       else close();
     }
   }
@@ -211,7 +274,56 @@
 
 <svelte:window onkeydowncapture={onkey} />
 
-{#if review}
+{#snippet shelf(books: Placement[], choose: boolean)}
+  <div class="shelf">
+    {#each books as p (p.index)}
+      {@const on = !!picking?.includes(p.index)}
+      {@const name = p.there?.label ?? p.fileName}
+      {#snippet art()}
+        <span class="art">
+          <img
+            src={p.there?.id ? coverUrl(p.there.id) : planCoverUrl(plan!.id, p.index)}
+            alt=""
+            loading="lazy"
+            onerror={(e) => ((e.currentTarget as HTMLElement).style.visibility = "hidden")}
+          />
+        </span>
+      {/snippet}
+      {#if choose}
+        <button class="bk check" class:on role="checkbox" aria-checked={on} aria-label={name} title={p.fileName} onclick={() => pick(p.index)}>
+          {@render art()}
+          <span class="lb"><i>{#if on}<Icon name="check" size={12} />{/if}</i><span>{name}</span></span>
+        </button>
+      {:else}
+        <div class="bk" title={p.fileName}>
+          {@render art()}
+          <span class="lb"><Icon name="check" size={12} /><span>{name}</span></span>
+        </div>
+      {/if}
+    {/each}
+  </div>
+{/snippet}
+
+{#if review && plan && allHere}
+  <Sheet label="Adding comics" caption="Adding" title={one ? "You already have this book" : `You already have these ${here.length} books`} sub={hereLine} onclose={close}>
+    <div class="body">
+      {@render shelf(here, false)}
+      {#if counted("not-comic").length}
+        <div class="quiet"><span>Not comics, left out · {counted("not-comic").length}</span><span>{counted("not-comic")[0].fileName}</span></div>
+      {/if}
+    </div>
+    {#snippet foot()}
+      {#if swappable.length}<button class="link" onclick={startPicking}>{one ? "Replace it anyway" : "Replace them anyway"}</button>{/if}
+      <span class="grow"></span>
+      {#if hereSeries !== null}
+        <button class="link" onclick={close}>Close</button>
+        <button class="pill" onclick={goThere}>Go to {nameOf(hereIn[0])}</button>
+      {:else}
+        <button class="pill" onclick={close}>Close</button>
+      {/if}
+    {/snippet}
+  </Sheet>
+{:else if review}
   <Sheet label="Adding comics" caption="Adding" title={plan ? `${total} ${total === 1 ? "book" : "books"}` : "Looking…"} sub="{from ? `From ${from} · ` : ""}into {review.target.title}" size="large" onclose={close}>
     <div class="body">
       {#if !plan}
@@ -407,7 +519,13 @@
         {/each}
 
         {#if counted("exists").length}
-          <div class="quiet"><span>Already there, left out · {counted("exists").length}</span><span>{counted("exists")[0].fileName}{counted("exists").length > 1 ? "…" : ""}</span></div>
+          <div class="quiet">
+            <span>
+              {#if swapping.length}Already there · {counted("exists").length}, {swapping.length} to be replaced{:else}Already there, left out · {counted("exists").length}{/if}
+              {#if swappable.length}<button class="link again" onclick={startPicking}>{swapping.length ? "Change" : swappable.length === 1 ? "Replace it anyway" : "Replace them anyway"}</button>{/if}
+            </span>
+            <span>{counted("exists")[0].fileName}{counted("exists").length > 1 ? "…" : ""}</span>
+          </div>
         {/if}
         {#if counted("not-comic").length}
           <div class="quiet"><span>Not comics, left out · {counted("not-comic").length}</span><span>{counted("not-comic")[0].fileName}</span></div>
@@ -437,6 +555,32 @@
       {/snippet}
     </Sheet>
   {/if}
+{/if}
+{#if review && plan && picking}
+  {@const single = swappable.length === 1}
+  <Sheet
+    label="Replace books"
+    caption="Replacing"
+    title={single ? "Replace this book?" : "Replace which ones?"}
+    sub="Your old {single ? 'file goes' : 'files go'} to the Recycle Bin once the new {single ? 'one is' : 'ones are'} in and checked. Your place, ratings and details stay."
+    closeTitle="Back"
+    onclose={() => (picking = null)}
+  >
+    <div class="body">
+      {@render shelf(swappable, !single)}
+      {#if !pickRoom}<p class="err"><Icon name="alert" size={14} />Not enough room on {drive?.letter} for {picking.length === 1 ? "it" : "these"}.</p>{/if}
+      {#if !plan.checks.answers}<p class="err"><Icon name="alert" size={14} />The drive with your comics isn't answering.</p>{/if}
+      {#if error}<p class="err"><Icon name="alert" size={14} />{error}</p>{/if}
+    </div>
+    {#snippet foot()}
+      {#if !single}<button class="link" onclick={() => (picking = pickingAll ? [] : swappable.map((p) => p.index))}>{pickingAll ? "Pick none" : "Pick all"}</button>{/if}
+      <span class="grow"></span>
+      <button class="link" onclick={() => (picking = null)}>Back</button>
+      <button class="pill" disabled={busy || !pickRoom || !plan?.checks.answers || (!picking?.length && !swapping.length)} onclick={usePicked}>
+        {picking?.length || !swapping.length ? `Replace${single || !picking?.length ? "" : ` ${picking.length}`}` : "Replace none"}
+      </button>
+    {/snippet}
+  </Sheet>
 {/if}
 
 <style>
@@ -793,6 +937,63 @@
     padding: 10px 0 0;
     color: var(--text-3);
     font-size: var(--u-fine);
+  }
+  .again {
+    margin-left: 10px;
+    color: var(--text);
+  }
+  /* The books you have already, six across. */
+  .shelf {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 18px 14px;
+    padding: 14px 0 6px;
+  }
+  .bk,
+  .bk.check {
+    display: block;
+    min-width: 0;
+    text-align: left;
+  }
+  .art {
+    display: block;
+    aspect-ratio: 2 / 3;
+    overflow: hidden;
+    background: var(--track);
+    box-shadow: var(--shadow-small);
+  }
+  .art img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: opacity var(--quick);
+  }
+  .bk.check:not(.on) img {
+    opacity: 0.4;
+  }
+  .bk.check:not(.on):hover img {
+    opacity: 0.7;
+  }
+  .lb {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    color: var(--text-2);
+    font-size: var(--u-fine);
+  }
+  .lb > :global(:first-child) {
+    flex: none;
+  }
+  .lb span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .on .lb {
+    color: var(--text);
   }
   .err {
     display: flex;

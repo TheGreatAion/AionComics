@@ -136,7 +136,7 @@ pub struct Outcome {
     pub binned: usize,
     pub restored: usize,
     pub originals_binned: usize,
-    /// Older versions replaced by the books added.
+    /// Files replaced by the books added: older versions, or ones of the same name.
     #[serde(default)]
     pub replaced: usize,
     pub skipped: Vec<Note>,
@@ -550,10 +550,16 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                         progress(i, &name);
                     }
                 };
+                let mut swapped = false;
                 let result = files::rel_ok(&item.dest).and_then(|_| files::inside(&root, &dest)).and_then(|_| {
                     if item.replace {
                         anyhow::ensure!(!dest.is_dir(), "A folder with this name is already here.");
-                        replace(state, conn, id, &root, &dest, &item.from, &mut noted, &mut moved)
+                        let book = replace(state, conn, id, &root, &dest, &item.from, &mut swapped, &mut noted, &mut moved)?;
+                        if let Some(b) = book {
+                            new_file(state, conn, b)?;
+                            let _ = app.emit("book-replaced", b);
+                        }
+                        Ok(())
                     } else if dest.exists() {
                         bail!("Something with this name got there first")
                     } else {
@@ -563,11 +569,13 @@ fn run(app: &AppHandle, state: &Shared, conn: &Connection, id: i64) -> Result<Fi
                 match result {
                     Ok(()) => {
                         out.added += 1;
+                        out.replaced += usize::from(swapped);
                         out.went(item.dest.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default());
                         out.log.push(log(conn, id, "added", &dest, Some(Path::new(&item.origin)), Some(item.size), &[])?);
                         if let Some(old) = item.old {
                             match take_over(state, conn, id, &root, old, &item.dest) {
                                 Ok(log_id) => {
+                                    let _ = app.emit("book-replaced", old);
                                     out.replaced += 1;
                                     out.log.extend(log_id);
                                 }
@@ -856,19 +864,31 @@ fn take_over(state: &Shared, conn: &Connection, job: i64, root: &Path, old: i64,
         None => base.remove("year"),
     };
     conn.execute(
-        "UPDATE comics SET rel_path=?2, file_name=?3, size=NULL, mtime=NULL, fp=NULL, num_pages=NULL,
-           cover_ratio=NULL, cover_color=NULL, tall=NULL, meta_base=?4 WHERE id=?1",
+        "UPDATE comics SET rel_path=?2, file_name=?3, meta_base=?4 WHERE id=?1",
         params![old, new_rel, file_name, serde_json::Value::Object(base).to_string()],
     )?;
-    for table in ["panels", "user_panels", "guided_spots", "comicinfo_seen"] {
+    for table in ["user_panels", "guided_spots"] {
         conn.execute(&format!("DELETE FROM {table} WHERE comic_id=?1"), [old])?;
     }
+    new_file(state, conn, old)?;
     crate::db::apply_meta(conn, Some(&[old]))?;
-    state.archives.release(old);
-    state.invalidate_book(old);
-    let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{old}.jpg")));
-    let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{old}.jpg")));
     Ok(entry)
+}
+
+/// Book `id` has another file now: what was worked out from the old one (its size and pages, the
+/// panels found in it, its cover, and the pages held for it) starts again.
+fn new_file(state: &Shared, conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE comics SET size=NULL, mtime=NULL, fp=NULL, num_pages=NULL, cover_ratio=NULL, cover_color=NULL, tall=NULL WHERE id=?1",
+        [id],
+    )?;
+    for table in ["panels", "comicinfo_seen"] {
+        conn.execute(&format!("DELETE FROM {table} WHERE comic_id=?1"), [id])?;
+    }
+    state.invalidate_book(id);
+    let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{id}.jpg")));
+    let _ = std::fs::remove_file(state.thumbs_dir.join("prints").join(format!("{id}.jpg")));
+    Ok(())
 }
 
 /// A job's file log entries that Undo puts back, newest first.
@@ -896,6 +916,7 @@ pub fn queue_undo_job(conn: &Connection, control: &Control, job: i64, title: &st
 
 /// Replace the file at `dest`: the new one is written and checked under a second name first, then
 /// the old one goes to the Recycle Bin, then the new one takes the name. Never the other way round.
+/// Returns the book it was, if the library knows it; `swapped` says there was an old one.
 #[allow(clippy::too_many_arguments)]
 fn replace(
     state: &Shared,
@@ -904,9 +925,10 @@ fn replace(
     root: &Path,
     dest: &Path,
     from: &Source,
+    swapped: &mut bool,
     noted: &mut dyn FnMut(&Path),
     moved: &mut dyn FnMut(u64),
-) -> Result<()> {
+) -> Result<Option<i64>> {
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let staged = dest.with_file_name(format!("{name}.aion-new"));
     if staged.exists() {
@@ -915,26 +937,27 @@ fn replace(
     files::write_new(&staged, noted, &mut |part| crate::intake::write_book(from, part, moved))?;
     noted(&staged);
     let old_size = dest.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut book: Option<i64> = None;
     if dest.exists() {
         if !files::bin(root).fits(old_size) {
             let _ = std::fs::remove_file(&staged);
             bail!("The Recycle Bin has no room for the one it would replace, so nothing was changed");
         }
-        let book: Option<i64> = crate::rel_of(root, dest)
+        book = crate::rel_of(root, dest)
             .and_then(|rel| conn.query_row("SELECT id FROM comics WHERE rel_path=?1", [rel], |r| r.get(0)).optional().ok().flatten());
         if let Some(b) = book {
             state.archives.release(b);
             state.invalidate_cover(b);
-            // The new file's cover, not the old one's.
-            let _ = std::fs::remove_file(state.thumbs_dir.join(format!("{b}.jpg")));
         }
         if let Err(e) = files::recycle(dest) {
             let _ = std::fs::remove_file(&staged);
             return Err(e);
         }
         log(conn, job, "binned", dest, None, Some(old_size), &book.into_iter().collect::<Vec<_>>())?;
+        *swapped = true;
     }
-    files::rename_new(&staged, dest)
+    files::rename_new(&staged, dest)?;
+    Ok(book)
 }
 
 /// The database follows a move, so the book (or series) keeps its number and everything with it.

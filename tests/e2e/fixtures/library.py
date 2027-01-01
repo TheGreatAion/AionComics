@@ -103,6 +103,18 @@ for v in range(11, 23):
 book(os.path.join(DL, "official", "Kingdom v02 (2026) (Digital).cbz"), (240, 40, 40), pages=5)
 book(os.path.join(DL, "official", "Kingdom v03 (2026) (Digital).cbz"), (40, 40, 240), pages=5)
 book(os.path.join(DL, "official", "Kingdom v04 (2026) (Digital).cbz"), (40, 240, 40), pages=5)
+# The Kingdom volumes the library has, again: v02 with other pages in a file of the same size, as a
+# good copy of a damaged one would be.
+os.makedirs(os.path.join(DL, "again"), exist_ok=True)
+for v in (1, 3):
+    shutil.copyfile(os.path.join(ROOT, "Manga", "Kingdom", f"Kingdom v0{v}.cbz"), os.path.join(DL, "again", f"Kingdom v0{v}.cbz"))
+same_size = os.path.getsize(os.path.join(ROOT, "Manga", "Kingdom", "Kingdom v02.cbz"))
+for g in range(236):
+    book(os.path.join(DL, "again", "Kingdom v02.cbz"), (20, g, 210))
+    if os.path.getsize(os.path.join(DL, "again", "Kingdom v02.cbz")) == same_size:
+        break
+else:
+    sys.exit("no color gave a book of the same size")
 
 # Archives: a bundle of books, a zip of folders of pages, and a bundle inside a bundle.
 os.makedirs(os.path.join(DL, "bundles"), exist_ok=True)

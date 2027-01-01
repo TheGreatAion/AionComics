@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { SvelteMap } from "svelte/reactivity";
 import { gate } from "./gate.svelte";
 
 export { gate };
@@ -708,6 +709,8 @@ export type Placement = {
   section: string | null;
   /** A book the series has already under another name with the same number, that this one can replace. */
   replaces: { id: number; fileName: string; size: number } | null;
+  /** For a book that's already there: the library's own, and whether this one can take its place. */
+  there: { id: number | null; label: string | null; canReplace: boolean } | null;
 };
 
 /** A series books were just added to, and whether it's matched on Comic Vine (see cv_after_adding). */
@@ -1053,17 +1056,37 @@ export interface RemoteStatus {
 // Custom protocol: Windows' WebView2 exposes it as http://aion.localhost. On another device, the
 // same pictures come from AionComics' web server.
 const base = remote ? "/img" : navigator.userAgent.includes("Windows") ? "http://aion.localhost" : "aion://localhost";
+// Books whose file was replaced, and when: their pictures get a new address, or the window would go on
+// showing the old file's. Remembered, since the window keeps them between starts.
+const REPLACED = "aion.replaced";
+const replaced = new SvelteMap<number, string>(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem(REPLACED) ?? "[]");
+    } catch {
+      return [];
+    }
+  })(),
+);
+const newFile = (id: number, join: "?" | "&") => (replaced.has(id) ? `${join}f=${replaced.get(id)}` : "");
+export function fileReplaced(id: number) {
+  replaced.delete(id);
+  replaced.set(id, Date.now().toString(36));
+  try {
+    localStorage.setItem(REPLACED, JSON.stringify([...replaced].slice(-2000)));
+  } catch {}
+}
 // "?v=2": some covers once came through broken, and the window keeps a cover for a year, so the
 // address changed for it to ask again.
-export const coverUrl = (id: number) => `${base}/cover/${id}?v=2`;
+export const coverUrl = (id: number) => `${base}/cover/${id}?v=2${newFile(id, "&")}`;
 /** A cover made from a file on the review before adding. */
 export const planCoverUrl = (plan: number, index: number) => `${base}/plancover/${plan}/${index}`;
 export const heldUrl = (id: number, n: number) => `${base}/held/${id}/${n}`;
 export const pageUrl = (id: number, n: number) => `${base}/page/${id}/${n}`;
 export const thumbUrl = (id: number, n: number) => `${base}/thumb/${id}/${n}`;
-export const printUrl = (id: number) => `${base}/print/${id}`;
+export const printUrl = (id: number) => `${base}/print/${id}${newFile(id, "?")}`;
 /** Cached resume-page leaf for Home's Continue Reading pile (never triggers full-book unpacks). */
-export const resumeUrl = (id: number, n: number) => `${base}/resume/${id}/${n}`;
+export const resumeUrl = (id: number, n: number) => `${base}/resume/${id}/${n}${newFile(id, "?")}`;
 /** The screen's height in pixels, rounded up to a multiple of 120: big pages get copies this tall. */
 export const screenHeight = Math.ceil((screen.height * devicePixelRatio) / 120) * 120;
 /** A page to show whole: resized on the fly in RAM if oversized, else the page itself. */

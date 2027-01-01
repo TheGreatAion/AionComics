@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { saveBackupPreferences } from "$lib/backupPreferences";
-  import { api, gate, remote, door, report, type ScanStats } from "$lib/api";
+  import { api, fileReplaced, gate, remote, door, report, type ScanStats } from "$lib/api";
   import { listen } from "$lib/events";
   import { beta, lib, loadBoot, menu, nav, openReader, reader, sayTrouble, search, sheets, takeBack, undo } from "$lib/state.svelte";
   import { boxOpen } from "$lib/modal";
@@ -128,6 +128,7 @@
       shellReady = true;
       subs.push(
         listen("scan-started", () => (lib.scanning = true)),
+        listen<number>("book-replaced", (e) => fileReplaced(e.payload)),
         listen<ScanStats | null>("library-changed", (e) => {
           const kept = e.payload?.keptMissing ?? 0;
           // Only a scan's own report means it's finished: covers worked out after one also send this,

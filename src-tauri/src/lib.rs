@@ -1616,6 +1616,7 @@ mod adding {
             guess: String::new(),
             section: None,
             replaces: None,
+            there: None,
         }
     }
 

@@ -143,6 +143,7 @@ pub(crate) async fn plan_add(
         if let Some(r) = regroup {
             intake::retarget(&st.conn.lock().unwrap(), &root, &mut places, &r.indices, r.series, r.name.as_deref(), collection_id)?;
         }
+        intake::mark_there(&st.conn.lock().unwrap(), &root, &mut places)?;
         let checks = add_checks(&st, &root, &places);
         let mut plans = PLANS.lock().unwrap();
         plans.0 += 1;
@@ -161,7 +162,8 @@ pub(crate) async fn plan_add(
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AddChoices {
-    /// For a book whose name is taken by a different file: "skip", "both" or "replace".
+    /// For a book whose name is taken by a different file: "skip", "both" or "replace". For one
+    /// that's already there: "replace", to put the new file in place of the library's.
     #[serde(default)]
     clashes: std::collections::HashMap<usize, String>,
     /// Books to add under the name Windows will take.
@@ -221,6 +223,15 @@ pub(crate) fn queue_add(app: AppHandle, state: State<Shared>, plan: i64, choices
             ("add" | "new-series", _) => (false, p.file_name.clone()),
             ("name-taken", "both") => (false, free_name(&root.join(folder), &p.file_name, &taken)),
             ("name-taken", "replace") => (true, p.file_name.clone()),
+            ("exists", "replace") => match &p.there {
+                Some(t) if t.can_replace => {
+                    taken.insert(root.join(&t.rel));
+                    added.insert(p.index);
+                    items.push(jobs::AddItem { from: from.clone(), dest: t.rel.clone(), size: p.size, replace: true, origin: p.origin.clone(), old: None });
+                    continue;
+                }
+                _ => continue,
+            },
             _ => continue,
         };
         if p.problem.is_some() {
