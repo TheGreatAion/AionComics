@@ -24,14 +24,21 @@ const [vagabond] = await books("Manga", "Vagabond");
 const kingdom = (await books("Manga", "Kingdom"))[1];
 const [saga] = await books("DC", "Saga");
 await inv("edit_comic_meta", { id: saga.id, changes: { writer: "Brian K. Vaughan", penciller: "Fiona Staples" } });
-await inv("edit_comic_meta", { id: kingdom.id, changes: { writer: "Yasuhisa Hara", penciller: "Yasuhisa Hara" } });
+await inv("edit_comic_meta", { id: kingdom.id, changes: { writer: "Yasuhisa Hara" } });
 // Read a second apart, Saga last, so it's on top.
 for (const [b, page, pageCount] of [[vagabond, 2, 30], [kingdom, 84, 1200], [saga, 5, 151]]) {
   await inv("save_progress", { id: b.id, page, pageCount });
   await wait(1100);
 }
-// A minute a page for Saga; the others have no reading to go by.
-await c.intercept((cmd, args) => (cmd === "book_stats" && args.id === saga.id ? { ok: true, body: { pages: 20, sittings: 2, seconds: 1200, firstAt: 1, lastAt: 2 } } : null));
+// A minute a page for Saga; the others have no reading to go by. Kingdom's artist is on Comic Vine.
+const sought = [];
+await c.intercept(async (cmd, args) => {
+  if (cmd === "book_stats" && args.id === saga.id) return { ok: true, body: { pages: 20, sittings: 2, seconds: 1200, firstAt: 1, lastAt: 2 } };
+  if (cmd !== "cv_details_now") return null;
+  sought.push(args.id);
+  if (args.id === kingdom.id) await inv("edit_comic_meta", { id: kingdom.id, changes: { penciller: "Yasuhisa Hara" } });
+  return { ok: true, body: args.id === kingdom.id };
+});
 await c.reload();
 await until(() => q(`!!document.querySelector(".hero .credits dd") && !!document.querySelector(".hero .pile .unit")`), 15000);
 await wait(2500);
@@ -54,7 +61,7 @@ await c.check("L1 a comic");
 
 const next = async () => { await q(`document.querySelector('.hero [title="Next book"]').click(); 1`); await wait(1400); return hero(); };
 const b = await next();
-ok("one person did both: said once", b.name === "Kingdom" && b.credits.join("|") === "Story and art|Yasuhisa Hara", JSON.stringify(b));
+ok("a missing artist is looked up, and one person who did both is said once", b.name === "Kingdom" && b.credits.join("|") === "Story and art|Yasuhisa Hara", JSON.stringify(b));
 ok("a long book's pages share the marks", b.marks[0] + b.marks[1] <= 160 && near(b.marks, 85, 1200), b.marks.join());
 await c.check("L2 a long manga");
 const v = await next();
@@ -62,6 +69,7 @@ ok("no names: nothing where they'd be", v.name === "Vagabond" && v.credits.lengt
 ok("a short book: a mark for each page", v.marks[0] + v.marks[1] === 30 && v.marks[1] === 3, v.marks.join());
 await c.check("L3 a short book");
 await next();
+ok("only books without an artist are looked up, once each", sought.sort().join() === [vagabond.id, kingdom.id].sort().join(), sought.join());
 
 // Ready before it's opened (see ready.ts): its page is read ahead, and there as soon as the book is.
 const asked = (id) => q(`performance.getEntriesByType("resource").map((r) => r.name).filter((n) => /\\/(screen|page)\\/${id}\\//.test(n)).length`);
