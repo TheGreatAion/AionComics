@@ -2172,7 +2172,7 @@ pub fn write_layer(conn: &Connection, id: i64, source: &str, data: &Meta, now: i
 pub const METRON: &str = "metron";
 
 /// The fields Metron may fill in.
-const CREDIT_FIELDS: [&str; 6] = ["writer", "penciller", "inker", "colorist", "letterer", "cover_artist"];
+pub const CREDIT_FIELDS: [&str; 6] = ["writer", "penciller", "inker", "colorist", "letterer", "cover_artist"];
 
 fn blank(v: Option<&serde_json::Value>) -> bool {
     v.and_then(|v| v.as_str()).is_none_or(|s| s.trim().is_empty())

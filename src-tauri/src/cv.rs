@@ -1375,14 +1375,51 @@ fn save_details(conn: &Connection, comic_id: i64, issue_id: &str, mut m: Meta, n
     Ok(true)
 }
 
+/// A book that names its Comic Vine issue but has no artist, and never had its details from Comic
+/// Vine itself: older imports and some files leave the artist out. Not one you left unpaired.
+fn no_artist() -> String {
+    format!(
+        "TRIM(COALESCE(c.penciller, ''))='' AND c.cv_id GLOB '[0-9]*' AND NOT {HAS_CV}
+         AND NOT EXISTS (SELECT 1 FROM cv_queue q WHERE q.comic_id=c.id)
+         AND NOT EXISTS (SELECT 1 FROM cv_auto a WHERE a.comic_id=c.id AND a.settled>=1)"
+    )
+}
+
+/// Ask Comic Vine who made a book that has no artist, and fill in the credits it's missing. Nothing
+/// else about the book changes, its label included. It's asked about once, whatever comes. Returns
+/// whether it was such a book.
+fn fill_credits(client: &Client, conn: &Connection, comic_id: i64, now: i64, ask: Ask) -> Result<bool> {
+    let lacking = || conn.query_row(&format!("SELECT c.cv_id FROM comics c WHERE c.id=?1 AND {}", no_artist()), [comic_id], |r| r.get::<_, String>(0)).optional();
+    let Some(issue_id) = lacking()? else { return Ok(false) };
+    let mut m = details(client, &issue_id, false, ask)?;
+    // Matched, edited or removed while the answer was on its way.
+    if lacking()?.as_ref() != Some(&issue_id) {
+        return Ok(false);
+    }
+    let has = db::credits(conn, comic_id)?;
+    m.retain(|k, _| db::CREDIT_FIELDS.contains(&k.as_str()) && !has.contains_key(k));
+    m.insert("cv_id".into(), Value::String(issue_id));
+    m.insert("details_at".into(), Value::String(now.to_string()));
+    db::merge_cv(conn, comic_id, &m, now)?;
+    Ok(true)
+}
+
+/// The next book without an artist to ask about, leaving out `skip`: the ones read last first, as
+/// those are on Home, then the newest. With how many there are.
+fn next_without_artist(conn: &Connection, skip: &HashSet<i64>) -> Result<Option<(i64, i64)>> {
+    let mut st = conn.prepare(&format!("SELECT c.id FROM comics c WHERE {} ORDER BY COALESCE(c.last_read_at, 0) DESC, c.id DESC", no_artist()))?;
+    let ids = st.query_map([], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids.iter().find(|id| !skip.contains(id)).map(|id| (*id, ids.len() as i64)))
+}
+
 /// The details of a book you're looking at, if they're still to come: fetched ahead of the rest of
-/// the queue. Returns whether they came.
+/// the queue. So are the credits of one without an artist. Returns whether they came.
 pub fn details_now(client: &Client, conn: &Connection, comic_id: i64, now: i64) -> Result<bool> {
     if !client.has_key() {
         return Ok(false);
     }
     let queued: Option<String> = conn.query_row("SELECT issue_id FROM cv_queue WHERE comic_id=?1", [comic_id], |r| r.get(0)).optional()?;
-    let Some(issue_id) = queued else { return Ok(false) };
+    let Some(issue_id) = queued else { return fill_credits(client, conn, comic_id, now, Ask::Now) };
     let m = details(client, &issue_id, arcs_on(conn), Ask::Now)?;
     save_details(conn, comic_id, &issue_id, m, now)
 }
@@ -1410,6 +1447,8 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
         && let Err(e) = fix_all_arc_orders(&conn, crate::scan::now()) {
         eprintln!("comic vine arc order: {e}");
     }
+    // Books without an artist that couldn't be asked about: left for the next start.
+    let mut missed = HashSet::new();
     loop {
         let next = if client.has_key() { next_queued(&conn).unwrap_or(None) } else { None };
         let Some((comic_id, issue_id, tries)) = next else {
@@ -1440,6 +1479,18 @@ pub fn run_queue(client: &Client, db_path: &Path, changed: impl Fn(i64, i64)) {
                     }
                     Ok(None) => {}
                     Err(e) => eprintln!("comic vine new issues: {e}"),
+                }
+                // Last, a book without an artist. One at a time with a rest after each, so most of
+                // the hourly allowance stays free for what you ask for yourself.
+                if let Ok(Some((id, left))) = next_without_artist(&conn, &missed) {
+                    match fill_credits(client, &conn, id, crate::scan::now(), Ask::Patient) {
+                        Ok(true) => changed(id, left),
+                        Ok(false) => {}
+                        Err(e) => {
+                            eprintln!("comic vine credits: {e}");
+                            missed.insert(id);
+                        }
+                    }
                 }
             }
             client.rest();
@@ -2860,6 +2911,52 @@ mod tests {
         conn.execute("UPDATE cv_queue SET tries=3", []).unwrap();
         assert_eq!(requeue_missing(&conn, 1_002).unwrap(), 0);
         assert_eq!(requeue_missing(&conn, 1_000 + 86_401).unwrap(), 1);
+    }
+
+    #[test]
+    fn books_without_an_artist_get_their_credits() {
+        let (conn, _) = library("artists");
+        // 1 is matched already, and 4 was left unpaired; 2 and 3 came with a writer alone.
+        let base = |label: &str, id: &str| json!({ "label": label, "cv_id": id, "writer": "As imported", "title": "My title" }).to_string();
+        for (id, label) in [(2, "#2"), (3, "The Zoo"), (4, "#1")] {
+            conn.execute(
+                "UPDATE comics SET label=?2, cv_id=?3, writer='As imported', title='My title', meta_base=?4, last_read_at=?5 WHERE id=?1",
+                params![id, label, format!("100{id}"), base(label, &format!("100{id}")), (id == 2).then_some(50)],
+            )
+            .unwrap();
+        }
+        conn.execute("INSERT INTO cv_auto(comic_id, tried_at, settled) VALUES(4, 0, 1)", []).unwrap();
+        let (client, seen) = stand_in("artists", Duration::from_millis(5), Duration::ZERO, |url| {
+            let who = if url.contains("1002") {
+                json!([{ "name": "Scott Snyder", "role": "writer" }, { "name": "James Harren", "role": "artist, cover" }, { "name": "Meredith McClaren", "role": "penciler" }])
+            } else {
+                json!([])
+            };
+            json!({ "results": { "id": 1, "name": "Another title", "issue_number": "7", "person_credits": who } })
+        });
+        // The one read last first.
+        let mut skip = HashSet::new();
+        assert_eq!(next_without_artist(&conn, &skip).unwrap(), Some((2, 2)));
+        skip.insert(2);
+        assert_eq!(next_without_artist(&conn, &skip).unwrap(), Some((3, 2)));
+        assert!(details_now(&client, &conn, 2, 10).unwrap());
+        let book = |id: i64| {
+            conn.query_row("SELECT label, title, writer, penciller, cover_artist FROM comics WHERE id=?1", [id], |r| {
+                Ok((0..5).map(|i| r.get::<_, Option<String>>(i).unwrap().unwrap_or_default()).collect::<Vec<_>>())
+            })
+            .unwrap()
+        };
+        // Its artists came, and what it had stays.
+        assert_eq!(book(2), ["#2", "My title", "As imported", "James Harren\nMeredith McClaren", "James Harren"]);
+        // No one credited there either: asked about once.
+        assert!(details_now(&client, &conn, 3, 10).unwrap());
+        assert_eq!(book(3), ["The Zoo", "My title", "As imported", "", ""]);
+        for id in 1..=4 {
+            assert!(!details_now(&client, &conn, id, 11).unwrap());
+        }
+        assert_eq!(next_without_artist(&conn, &HashSet::new()).unwrap(), None);
+        assert_eq!(requeue_missing(&conn, 12).unwrap(), 1); // only book 1, which has none of its details
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]
