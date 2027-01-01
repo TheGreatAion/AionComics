@@ -6,6 +6,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
+  import { SvelteMap } from "svelte/reactivity";
   import { addMenu, adding } from "$lib/add.svelte";
   import { libraryMenu, want } from "$lib/manage.svelte";
   import { ago, api, listText, printUrl, progressOf, resumeUrl, storyTitle, unitWord, type ComicCard, type Home, type Suggestion } from "$lib/api";
@@ -13,6 +14,7 @@
   import { boxOpen } from "$lib/modal";
   import { bareEnter } from "$lib/keynav";
   import { hue } from "$lib/color";
+  import BlockTitle from "$lib/components/BlockTitle.svelte";
   import Cover from "$lib/components/Cover.svelte";
   import { viewport } from "$lib/components/SidePanel.svelte";
   import Dark from "$lib/components/Dark.svelte";
@@ -85,30 +87,29 @@
     const c = hue(hero?.coverColor);
     return c && c.chroma > 0.12 && !(c.h >= 150 && c.h <= 200) ? c.h : null;
   });
-  // Who made the book on top, and how long the rest of it should take at the pace you've read it.
-  let about = $state<{ id: number; by: string; secsPerPage: number | null } | null>(null);
+  // Who made each book, and how long the rest of it should take at the pace you've read it. The
+  // books either side are asked about too, so flipping to one shows all of it at once.
+  type About = { credits: { role: string; names: string }[]; secsPerPage: number | null };
+  const about = new SvelteMap<number, About>();
+  async function learn(c: ComicCard) {
+    const [m, s] = await Promise.all([api.comicMeta(c.id), api.bookStats(c.id).catch(() => null)]);
+    const names = (v: string | null | undefined) => listText(v).split(", ").filter(Boolean).slice(0, 2).join(", ");
+    const [story, art] = [names(m.fields.writer), names(m.fields.penciller)];
+    const credits = story && story === art ? [{ role: "Story and art", names: story }] : [{ role: "Story", names: story }, { role: "Art", names: art }];
+    about.set(c.id, { credits: credits.filter((x) => x.names), secsPerPage: s && s.pages >= 5 ? s.seconds / s.pages : null });
+  }
   $effect(() => {
-    const id = hero?.id;
-    if (!id) return;
-    let live = true;
-    Promise.all([api.comicMeta(id), api.bookStats(id).catch(() => null)]).then(([m, s]) => {
-      if (!live) return;
-      const names = [m.fields.writer, m.fields.penciller].flatMap((v) => listText(v).split(", ")).filter(Boolean);
-      about = {
-        id,
-        by: [...new Set(names)].slice(0, 2).join(" · "),
-        secsPerPage: s && s.pages >= 5 ? s.seconds / s.pages : null,
-      };
-    }).catch(() => {
-      // The book's gone (removed just now); the pile is about to change.
-    });
-    return () => (live = false);
+    if (!hero) return;
+    const near = new Set([hero, pile[(at + 1) % pile.length], pile[(at - 1 + pile.length) % pile.length]]);
+    // A book that's gone (removed just now) leaves the pile in a moment.
+    for (const c of near) learn(c).catch(() => {});
   });
-  const shown = $derived(about && about.id === hero?.id ? about : null);
+  const shown = $derived(hero ? about.get(hero.id) : undefined);
   const timeLeft = $derived.by(() => {
     if (!hero?.numPages || !shown?.secsPerPage) return null;
     const mins = Math.round(((hero.numPages - hero.currentPage - 1) * shown.secsPerPage) / 60);
     if (mins < 3) return "A few minutes left";
+    if (mins >= 600) return `About ${Math.round(mins / 60)} hr left`;
     return mins < 60 ? `About ${mins} min left` : `About ${Math.floor(mins / 60)} hr ${mins % 60} min left`;
   });
 
@@ -120,8 +121,43 @@
   const LIBRARY_PAD = 30; // under the last row
   const HERO_MARGINS = 96; // above the hero (the top bar's room) and below it
   let winH = $state(0);
+  let winW = $state(0);
   const fanH = $derived(Math.max(FAN_MIN, Math.floor(Math.min(FAN_MAX, winH * 0.32 - LIBRARY_PAD - PANEL_FRAME))));
   const heroH = $derived(Math.max(300, winH - HERO_MARGINS - (lib.collections.length ? fanH + PANEL_FRAME + LIBRARY_PAD : 0)));
+
+  /* The words beside the book are drawn for a panel 654px tall and grow and shrink with it, as wide
+     as 600px there, or the room they have. */
+  const scale = $derived(viewport.narrow ? Math.min(1, winW / 640) : Math.min(1.4, Math.max(0.5, heroH / 654)));
+  let textW = $state(0);
+  const wordsW = $derived(Math.min(600 * scale, textW));
+  /* How much smaller the page number is set when its line would run past the marks, and whether the
+     time left still has room: a letter takes about 0.38 of its size in the title's type and half of
+     it in the other. */
+  const pageLine = $derived.by(() => {
+    if (!hero || !wordsW) return { fit: 1, left: false };
+    const of = hero.numPages ? `of ${hero.numPages}`.length * 0.38 * Math.max(18, 34 * scale) + 16 * scale : 0;
+    const left = timeLeft ? timeLeft.length * 0.5 * Math.min(17, Math.max(12, 14 * scale)) + 16 * scale : 0;
+    const full = `Page ${hero.currentPage + 1}`.length * 0.38 * 86 * scale;
+    const fit = (wordsW - of - left) / full;
+    return fit >= 0.6 ? { fit: Math.min(1, fit), left: true } : { fit: Math.max(0.6, Math.min(1, (wordsW - of) / full)), left: false };
+  });
+  /* A mark for each page, tall up to the one you're on, as wide as the title. A longer book shares
+     them out, and close ones stand on whole screen pixels so they're evenly spaced. */
+  const marks = $derived.by(() => {
+    if (!hero?.numPages || !wordsW) return null;
+    const dpr = devicePixelRatio || 1;
+    const px = (v: number) => Math.max(1, Math.round(v * dpr)) / dpr;
+    let step = px(4);
+    while (step < 8 && Math.floor(wordsW / step) > hero.numPages) step += 1 / dpr;
+    const close = step < 8;
+    if (!close) step = wordsW / hero.numPages;
+    const n = close ? Math.floor(wordsW / step) : hero.numPages;
+    const wide = close ? px(step * 0.6) : step * 0.62;
+    const on = Math.min(n - 1, Math.floor((hero.currentPage / hero.numPages) * n));
+    const bar = (i: number, h: number) => `M${+(i * step).toFixed(3)} ${30 - h}h${+wide.toFixed(3)}V30H${+(i * step).toFixed(3)}z`;
+    const some = (from: number, to: number, h: number) => Array.from({ length: Math.max(0, to - from) }, (_, k) => bar(from + k, h)).join("");
+    return { read: some(0, on, 18) + bar(on, 30), rest: some(on + 1, n, 12) };
+  });
 
   /* A library's panel is a shop rack: the series you read last along the front, and two rows behind
      with only their tops showing. As many go side by side as the panel has room for at a cover's shape. */
@@ -402,7 +438,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onkey} bind:innerHeight={winH} />
+<svelte:window onkeydown={onkey} bind:innerHeight={winH} bind:innerWidth={winW} />
 
 {#if data}
   <!-- The first screen: the book you're in, with your library along the bottom. -->
@@ -420,19 +456,26 @@
         {/if}
         <div class="caption when">{ago(hero.lastReadAt)}</div>
         {#key hero.id}
-          <div class="text" in:fly={{ y: 10, duration: motionMs(200, 420) }}>
-            <h1 title={printed(hero.seriesName)}>{printed(hero.seriesName)}</h1>
+          <div class="text" style:--s={scale} bind:clientWidth={textW} in:fly={{ y: 10, duration: motionMs(200, 420) }}>
+            <BlockTitle text={printed(hero.seriesName)} width={wordsW} height={246 * scale} />
             <div class="vol" title={sub ? `${hero.label} — ${sub}` : hero.label}>{hero.label}{#if sub}&ensp;&mdash;&ensp;{sub}{/if}</div>
-            <div class="by">{shown?.by ?? ""}</div>
-            <div class="where">
-              <div class="prog"><i style:width="{progressOf(hero) * 100}%"></i></div>
-              {#if hero.numPages}
-                <div class="nums fine">
-                  <span>Page {hero.currentPage + 1} of {hero.numPages}</span><span>{Math.round(progressOf(hero) * 100)}%</span>
-                </div>
-              {/if}
-              <div class="left">{timeLeft ?? ""}</div>
+            <dl class="credits" class:waiting={!shown}>
+              {#each shown?.credits ?? [] as c}
+                <dt>{c.role}</dt>
+                <dd title={c.names}>{c.names}</dd>
+              {/each}
+            </dl>
+            <div class="where" style:width="{wordsW}px" style:--fit={pageLine.fit}>
+              <span class="page">Page {hero.currentPage + 1}</span>
+              {#if hero.numPages}<span class="of">of {hero.numPages}</span>{/if}
+              <span class="left">{pageLine.left ? timeLeft : ""}</span>
             </div>
+            {#if marks}
+              <svg class="marks" viewBox="0 0 {wordsW} 30" width={wordsW} preserveAspectRatio="none" aria-hidden="true">
+                <path d={marks.rest} opacity="0.31" />
+                <path d={marks.read} />
+              </svg>
+            {/if}
             <div class="actions">
               <button class="btn play" onclick={resume}><Icon name="play" size={14} />Resume</button>
               <button
@@ -672,64 +715,76 @@
     position: relative;
     grid-column: 1;
     grid-row: 1;
-    padding-bottom: 16px;
     min-width: 0;
   }
-  h1 {
-    margin-top: 18px;
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: clamp(40px, min(6.8vw, 10.5vh, 21cqh), 108px);
-    line-height: 0.94;
-    letter-spacing: 0.01em;
-    overflow-wrap: anywhere;
-    /* Two lines at most, so the panel always has room for the rest. */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+  .vol {
+    margin-top: calc(20px * var(--s));
+    white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: clamp(14px, calc(20px * var(--s)), 24px);
+    line-height: 1.3;
+    color: var(--text-2);
+    letter-spacing: -0.01em;
   }
-  .vol,
-  .by {
+  /* Who made it: what they did, small, and their name in the title's letters. */
+  .credits {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: calc(5px * var(--s)) 16px;
+    align-items: baseline;
+    margin: calc(14px * var(--s)) 0 0;
+    --name: clamp(18px, calc(26px * var(--s)), 34px);
+  }
+  /* Their room is kept while they're looked up. */
+  .credits.waiting {
+    height: calc(var(--name) * 2 + 5px * var(--s));
+  }
+  .credits dt {
+    font-size: clamp(12px, calc(13px * var(--s)), 16px);
+    line-height: 1;
+    color: var(--text-2);
+  }
+  .credits dd {
+    margin: 0;
+    font: 400 var(--name) / 1 var(--display);
+    letter-spacing: 0.03em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .vol {
-    margin-top: 10px;
-    font-weight: 400;
-    font-size: var(--u-sub);
-    color: var(--text-2);
-    letter-spacing: -0.01em;
-  }
-  .by {
-    margin-top: 8px;
-    min-height: 1.4em;
-    font-size: var(--u-body);
-    color: var(--text-2);
-  }
-  /* How far along: the line, the page and share, and the time the rest should take. */
+  /* How far along: the page in large numbers, the time the rest should take, and a mark a page. */
   .where {
-    margin-top: min(36px, 3.4vh);
-    max-width: 360px;
-    color: var(--text-2);
-  }
-  .where .prog {
-    height: 2px;
-  }
-  .nums {
-    margin-top: 9px;
+    margin-top: calc(24px * var(--s));
     display: flex;
-    justify-content: space-between;
+    align-items: baseline;
+    gap: calc(16px * var(--s));
+    line-height: 0.74;
+    white-space: nowrap;
+  }
+  .page {
+    font-family: var(--display);
+    font-size: calc(86px * var(--s) * var(--fit));
+  }
+  .of {
+    font-family: var(--display);
+    font-size: max(18px, calc(34px * var(--s)));
+    color: var(--text-2);
   }
   .left {
-    margin-top: 4px;
-    min-height: 1.4em;
-    font-size: var(--u-body);
+    margin-left: auto;
+    font-size: clamp(12px, calc(14px * var(--s)), 17px);
+    line-height: 1;
+    color: var(--text-2);
+  }
+  .marks {
+    display: block;
+    height: calc(30px * var(--s));
+    margin-top: calc(12px * var(--s));
+    fill: var(--text);
   }
   .actions {
-    margin-top: min(36px, 3.4vh);
+    margin-top: calc(20px * var(--s));
     display: flex;
     align-items: center;
     gap: 16px;
@@ -741,23 +796,13 @@
   }
   /* A short panel lets the extras go, the least needed first. */
   @container (max-height: 430px) {
-    h1 {
-      margin-top: 0;
-    }
-    .left {
+    .credits {
       display: none;
     }
   }
-  @container (max-height: 340px) {
-    .text {
-      padding-bottom: 0;
-    }
-    .by {
-      display: none;
-    }
+  @container (max-height: 300px) {
     .vol {
-      margin-top: 6px;
-      font-size: var(--u-body);
+      display: none;
     }
   }
 
@@ -1122,11 +1167,8 @@
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto auto;
       gap: 20px;
-      padding: 36px 18px 8px;
+      padding: 50px 18px 8px;
       margin-top: 64px;
-    }
-    .text {
-      padding-bottom: 0;
     }
     .stage {
       grid-column: 1;

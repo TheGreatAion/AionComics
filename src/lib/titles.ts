@@ -87,3 +87,37 @@ export function setSub(sub: string, width: number, at100: (text: string) => numb
   }
   return best;
 }
+
+/** Space between a block's lines, as a share of the widest line's letters. */
+const BLOCK_LEAD = 0.13;
+
+/** A name set as a block: each line as wide as the block, so a short line stands taller than a long
+ *  one. Of all the ways to break it, the one whose letters cover the most within `height`, with the
+ *  name itself leading and "by" someone, or what follows a colon, starting a line. `at100` measures
+ *  text at 100px; `box` is the letters' full height as a share of the font size. */
+export function setBlock(name: string, width: number, height: number, at100: (text: string) => number, box: number): { rows: { text: string; fs: number }[]; gap: number } {
+  const words = name.split(/\s+/).filter(Boolean);
+  const tallest = (height * 0.6) / box;
+  let best: { rows: { text: string; fs: number }[]; gap: number; score: number } | null = null;
+  for (let n = 1; n <= Math.min(MAX_LINES, words.length); n++) {
+    for (const lines of breaks(words, n)) {
+      const ends = lines.slice(0, -1).map(last);
+      if (ends.some((w) => NEVER_LAST.test(w.toUpperCase()))) continue;
+      const wide = lines.map(at100);
+      const full = wide.map((w) => Math.min(tallest, (width / w) * 100));
+      const lead = n > 1 ? Math.max(...full) * box * BLOCK_LEAD : 0;
+      const tall = full.reduce((sum, fs) => sum + fs * box, 0) + lead * (n - 1);
+      const k = Math.min(1, height / tall);
+      const fs = full.map((f) => f * k);
+      const clings = ends.filter((w) => CLINGS.test(w.toUpperCase())).length;
+      const clean = lines.slice(1).filter((l, i) => /^by\s/i.test(l) || /[:–]$/.test(lines[i])).length;
+      const split = lines.filter((l, i) => /\sby\s/i.test(l) || (/^by\s/i.test(l) && i < n - 1 && !/[:–]$/.test(l))).length;
+      const shouts = Math.max(0, Math.max(...fs) / fs[0] - 1.1);
+      const uneven = Math.max(0, Math.max(...fs) / Math.min(...fs) - 1.7);
+      const suits = 1 + 0.15 * clean - 0.14 * clings - 0.35 * split - 0.5 * shouts - 0.3 * uneven;
+      const score = fs.reduce((sum, f, i) => sum + f * box * ((wide[i] * f) / 100), 0) * Math.max(0.05, suits);
+      if (!best || score > best.score) best = { rows: lines.map((text, i) => ({ text, fs: fs[i] })), gap: lead * k, score };
+    }
+  }
+  return best ?? { rows: [], gap: 0 };
+}
